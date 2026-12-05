@@ -18,7 +18,7 @@ function check(condition, label, detail = '') {
   else failures.push(detail ? `${label} — ${detail}` : label);
 }
 
-const REVIEW_WORD_RE = /(测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
+const REVIEW_WORD_RE = /(深度体验|体验报告|首选|选购建议|选购推荐|天梯图|测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
 
 function read(relativePath) {
   const full = path.join(webRoot, relativePath);
@@ -294,9 +294,10 @@ check(!/fetch\(\s*["']https?:\/\//.test(files.mock), 'mock performs no external 
    v0.3 evidence cards / quote reader / decision pool
    ------------------------------------------------------------------------- */
 
-check(files.app.includes('const MAX_EVIDENCE = 3'), 'v0.3 evidence cap is exactly 3');
-check(/\.slice\(0,\s*MAX_EVIDENCE\)/.test(files.app), 'evidence normalization slices to the 3-card cap');
+check(files.app.includes('const MAX_EVIDENCE = 8'), 'v0.4 display cap is 8 (buy<=6/compare<=8)');
+check(/\.slice\(0,\s*MAX_EVIDENCE\)/.test(files.app), 'evidence normalization slices to the display cap');
 check(/source_kind/.test(files.app) && /highlight_quote/.test(files.app), 'v0.3 source_kind and highlight_quote are parsed');
+check(/evidence_id/.test(files.app) && /source_id/.test(files.app), 'v0.4 atomic evidence/source ids are parsed');
 check(/function normalizeQuote/.test(files.app), 'quotes are normalized to one line');
 check(/QUOTE_FALLBACK/.test(files.app), 'missing quote has one explicit fallback');
 check(!/class:\s*'card-summary'/.test(files.app), 'evidence cards never render summary paragraphs');
@@ -328,8 +329,12 @@ check(
   'text fragment is encoded from a clean snippet',
 );
 check(
-  /function textFragmentSnippet/.test(files.app) && /length < 12/.test(files.app) && /slice\(0, 24\)/.test(files.app),
-  'fragment snippet is 12–24 chars',
+  /function textFragmentSnippet/.test(files.app) && /length >= 10/.test(files.app) && /slice\(0, 24\)/.test(files.app),
+  'fragment snippet is a native 10–24 char clause',
+);
+check(
+  /split\(\/\[，。！？、；：/.test(files.app),
+  'fragment snippet splits on native punctuation instead of deleting it mid-sentence',
 );
 check(
   /const name = zhihu \? SIDECAR_NAME : SOURCE_SIDECAR_NAME/.test(files.app),
@@ -357,22 +362,22 @@ check(
 );
 
 const mockCards = files.mock.slice(files.mock.indexOf('const SEED_CARDS = ['), files.mock.indexOf('const SEED_REGRET = ['));
-check((mockCards.match(/\bn:\s*[123],/g) || []).length === 3, 'mock has exactly 3 evidence cards');
+check((mockCards.match(/\bn:\s*\d+,/g) || []).length >= 3, 'mock has at least 3 evidence cards');
 check(
   /source_kind:\s*'zhihu_argument'/.test(mockCards) &&
     /source_kind:\s*'zhihu_comment'/.test(mockCards) &&
     /source_kind:\s*'global'/.test(mockCards),
   'mock cards cover argument, comment rescue and global sources',
 );
-check((mockCards.match(/\bquote:\s*'/g) || []).length === 3, 'every mock card carries one quote');
+check((mockCards.match(/\bquote:\s*'/g) || []).length >= 3, 'every mock card carries one quote');
 const mockTitles = Array.from(mockCards.matchAll(/\btitle:\s*'([^']*)'/g), (match) => match[1]);
 check(
-  mockTitles.length === 3 &&
+  mockTitles.length >= 3 &&
     mockTitles.every((title) => !REVIEW_WORD_RE.test(title)),
   'mock card titles are real-regret, not review titles',
 );
 check(
-  Array.from(mockCards.matchAll(/\bcontent_text:\s*'/g)).length === 3,
+  Array.from(mockCards.matchAll(/\bcontent_text:\s*'/g)).length >= 3,
   'every mock card keeps real body content for the reader',
 );
 check(/category:\s*'feedback'/.test(files.mock), 'mock hot pool pins real-feedback topics');
@@ -380,10 +385,181 @@ for (const category of ['purchase', 'career', 'tech', 'life']) {
   check(new RegExp(`category:\\s*'${category}'`).test(files.mock), `mock hot pool has ${category} items`);
 }
 check(
-  /buildSearchPayload\(\{ empty: MOCK_PARAMS\.get\('empty'\) === '1' \}\)/.test(files.mock),
-  'mock can simulate empty evidence honestly',
+  /empty: MOCK_PARAMS\.get\('empty'\) === '1'/.test(files.mock) &&
+    /reviewTitle: MOCK_PARAMS\.get\('reviewtitle'\) === '1'/.test(files.mock) &&
+    /mostlyAvoided: MOCK_PARAMS\.get\('mostlyavoided'\) === '1'/.test(files.mock),
+  'mock can simulate empty evidence, review titles and mostly-avoided risks honestly',
 );
 check(/SEED_DATASET_EMPTY/.test(files.mock), 'empty evidence also carries an empty dataset');
+
+/* ---------------------------------------------------------------------------
+   v0.4 acceptance: compare, risk badges/fold, external titles, 10-round chat
+   ------------------------------------------------------------------------- */
+
+// Review-like real title from the vacuum audit, incl. 深度体验报告/首选.
+const AUDIT_REVIEW_TITLE =
+  '科沃斯T90S Pro扫地机器人深度体验报告|扫拖机器人为什么首选滚筒洗地?科沃斯的滚筒强在哪? - 知乎';
+check(
+  /const REVIEW_TITLE_RE = \/\(深度体验\|体验报告[\s\S]{0,160}选购建议[\s\S]{0,60}首选\)/.test(files.app),
+  'review-title guard covers 深度体验/体验报告/首选/选购建议',
+);
+check(
+  /const REVIEW_TITLE_RE = \/\([\s\S]{0,220}选购推荐[\s\S]{0,40}天梯图/.test(files.app),
+  'review-title guard covers 选购推荐/天梯图',
+);
+check(
+  /function displayEvidenceTitle[\s\S]{0,520}reviewLike[\s\S]{0,180}REVIEW_TITLE_FALLBACK_EXTERNAL[\s\S]{0,120}REVIEW_TITLE_FALLBACK_DEFAULT/.test(files.app),
+  'review-like titles fall back to a neutral title instead of posing as regret',
+);
+check(
+  /const reviewLike = Boolean\(title\) && REVIEW_TITLE_RE\.test\(title\);/.test(files.app),
+  'review-like detection is conservative (no regret-word exception bypasses the guard)',
+);
+check(
+  /if \(title && !reviewLike\) return title;/.test(files.app),
+  'external evidence keeps its cleaned real title unless it is review-like',
+);
+check(
+  !productFiles['app.js'].includes('外站用户的原话') &&
+    !productFiles['mock.js'].includes('外站用户的原话') &&
+    !productFiles['index.html'].includes('外站用户的原话'),
+  'no generic 外站用户的原话 hostile-title fallback remains',
+);
+check(files.mock.includes(AUDIT_REVIEW_TITLE), 'mock seeds the real vacuum audit review title');
+check(
+  /reviewTitle: MOCK_PARAMS\.get\('reviewtitle'\) === '1'/.test(files.mock) &&
+    /SEED_REVIEW_TITLE_CARD/.test(files.mock),
+  'review-title card is opt-in and marked with the real audit title',
+);
+check(
+  files.mock.includes('Robot vacuums help, but they are not a hands-off appliance'),
+  'mock keeps a genuine external title for provenance checks',
+);
+
+// Compare mode groups.
+check(files.app.includes('compare-axis') && files.css.includes('.compare-axis'), 'compare axis (选A vs 选N) exists in DOM and CSS');
+check(
+  /class: 'compare-axis-side'[\s\S]{0,120}选\$\{option\.label\}最可能后悔/.test(files.app),
+  'compare axis states 选X最可能后悔 for each option',
+);
+check(/h\('h3', \{ class: 'regret-group-title' \}, `选\$\{group\.label\}最可能后悔`\)/.test(files.app), 'per-option regret group titles separate A/N');
+check(/h\('h3', \{ class: 'cost-group-title' \}, `选\$\{item\.option\.label\}的反悔代价`\)/.test(files.app), 'per-option 反悔代价 group titles');
+check(/class: 'cost-group', dataset: \{ option: item\.option\.label \}/.test(files.app), 'cost groups carry the option label');
+check(/class: 'evidence-group', dataset: \{ option: option\.label \}/.test(files.app), 'evidence cards are grouped by option');
+check(
+  /const cardNsByOption = new Map\(\)/.test(files.app) &&
+    /assigned\.has\(card\.n\)/.test(files.app) &&
+    /card_ns/.test(files.app),
+  'option_regrets.card_ns assigns evidence when cards carry no option label',
+);
+check(
+  /function optionKey/.test(files.app) &&
+    /optionKey\(card\.option\) === optionKey\(option\.label\)/.test(files.app) &&
+    /optionKey\(point\.option\) === optionKey\(option\.label\)/.test(files.app),
+  'option labels are matched ignoring spaces/case across plan/cards/regrets',
+);
+
+// Risk badges and avoided fold.
+check(files.app.includes('贴合你的情况') && /risk-badge-hit/.test(files.css), 'hit risks are labelled 贴合你的情况 and styled');
+check(files.app.includes('需你核对') && /risk-badge-uncertain/.test(files.css), 'uncertain risks are labelled 需你核对 and styled');
+check(
+  /risk-badge-hit \{ color: #8a4b35; background: #f4e5dd;/.test(files.css),
+  'hit badge uses the warm terracotta surface',
+);
+check(!/\$\{riskBadge\(/.test(files.app), 'risk badges are appended as DOM nodes, never stringified');
+check(
+  /class: 'avoided-fold'/.test(files.app) && !/class: 'avoided-fold'[^)]*open: true/.test(files.app),
+  'avoided fold is a closed <details> by default',
+);
+check(
+  /已为你排除 \$\{avoided\.length\} 个常见坑/.test(files.app) &&
+    files.app.includes("'· 展开核对'"),
+  'avoided fold summary has the exact one-line exclusion + 展开核对 copy',
+);
+check(
+  /function buildAvoidedEvidence/.test(files.app) &&
+    /class: 'avoided-evidence-card'/.test(files.app) &&
+    /\.avoided-evidence-card/.test(files.css),
+  'expanded avoided fold carries clickable evidence cards',
+);
+check(
+  /function buildAvoidedEvidence[\s\S]{0,900}openEvidence\(decision\.id, card\.n/.test(files.app),
+  'avoided-fold evidence cards open the reader',
+);
+check(
+  /\.avoided-fold-summary \{[\s\S]{0,320}background: #f1efe8/.test(files.css) &&
+    /\.avoided-fold-text \{[\s\S]{0,200}white-space: nowrap/.test(files.css),
+  'avoided fold summary is warm-gray and stays one line with truncation',
+);
+
+// Honest summary when most risks are avoided.
+check(
+  /const majorityAvoided = allPoints\.length > 0 && avoidedTotal \* 2 > allPoints\.length/.test(files.app),
+  'summary computes whether most risks were avoided',
+);
+check(
+  /const honestSummary =[\s\S]{0,220}已排除 \$\{avoidedTotal\} 个[\s\S]{0,120}不硬劝你买/.test(files.app),
+  'majority-avoided summary honestly says pitfalls were excluded, no hard sell',
+);
+check(
+  /if \(rawSummary && !HARD_SELL_RE\.test\(rawSummary\)/.test(files.app) && /HARD_SELL_RE/.test(files.app),
+  'hard-sell model summary is suppressed when the data says most pitfalls were avoided',
+);
+check(
+  /mostlyAvoided/ .test(files.mock) &&
+    /建议谨慎购买，这些风险不小，别急着下单。/.test(files.mock),
+  'mock exercises a hard-sell summary with most risks avoided',
+);
+
+// Free-form 10-round chat.
+check(files.app.includes('const MAX_ROUNDS = 10'), 'future chat guard is 10 rounds');
+check(!/3\s*轮对话|最多 3 轮|三句/.test(files.app), 'no stale 3-round lock copy remains');
+check(
+  /const round = Number\(chat\.round\) \+ 1;/.test(files.app) && /if \(round > MAX_ROUNDS\) return;/.test(files.app),
+  'client blocks an 11th chat round',
+);
+check(!/const (DEFAULT_)?SUGGESTIONS\s*=\s*\[/.test(files.app), 'no fixed SUGGESTIONS template array');
+check(
+  /function dynamicSuggestions/.test(files.app) && /function turnSuggestions/.test(files.app),
+  'suggestions are generated per decision/turn',
+);
+check(
+  /if \(cleaned\.length >= 2\) return cleaned;/.test(files.app) &&
+    /uniqueStrings\(\[\.\.\.cleaned, \.\.\.dynamic\]\)\.slice\(0, 3\)/.test(files.app),
+  'each active chat turn shows 2–3 suggestions',
+);
+check(
+  /#future-cta \{ position: sticky; bottom: 0;/.test(files.css) &&
+    /\.outcome-panel-sticky/.test(files.css),
+  '劝退/决定冲 CTA is sticky and persistent while chatting',
+);
+check(
+  /function detectCorrection/.test(files.mock) &&
+    /这条我记下了/.test(files.mock) &&
+    /不再拿它劝你|不再重复劝/.test(files.mock),
+  'mock model visibly acknowledges user corrections instead of repeating the risk',
+);
+check(!/微软小冰/.test(Object.values(productFiles).join('\n')), 'no 微软小冰 template copy anywhere');
+check(
+  /round < 1 \|\| round > 10/.test(files.mock),
+  'mock server also guards the 10-round chat limit',
+);
+
+// Text fragments must be native or keep punctuation, never concatenated.
+check(
+  /const cleaned = normalizeQuote\(quote\);\n  if \(!cleaned\) return '';/.test(files.app),
+  'fragment snippet keeps the native quote text (does not strip spaces first)',
+);
+check(
+  /return runes\.slice\(0, 24\)\.join\(''\);/.test(files.app) &&
+    /native slice of the original text/.test(files.app),
+  'fragment fallback preserves punctuation instead of deleting it mid-sentence',
+);
+check(
+  /const cleaned = normalizeQuote\(quote\);/.test(files.app) &&
+    !/normalizeQuote\(quote\)[\s\S]{0,80}\.replace\(\/\[\\s\\u3000\]\+\/g, ''\)/.test(files.app),
+  'fragment snippet never concatenates punctuation-stripped text',
+);
 
 /* ---------------------------------------------------------------------------
    README and state mapping

@@ -44,22 +44,24 @@ const VERDICT_LABELS = {
   regret_mild: '有点后悔',
   worth_it: '不后悔，值得',
 };
-const SUGGESTIONS = ['我觉得我能克服', '展开说说这个坑', '有点劝退了'];
 const LOCAL_EVERGREEN = [
   '扫地机器人到底值不值得买？',
   '想换新手机，但旧的还能用',
   '冲动办了健身年卡怎么办？',
 ];
-const MAX_ROUNDS = 3;
-/* v0.3 evidence funnel: the backend curates exactly three quotable cards. */
-const MAX_EVIDENCE = 3;
+const MAX_ROUNDS = 10;
+/* v0.4 minimum-covering set: buy_or_not <=6, compare <=8. */
+const MAX_EVIDENCE = 8;
 const QUOTE_FALLBACK = '正文里没有可单独引用的原句，点开右侧核对原文的具体说法。';
 const SOURCE_KIND_LABELS = {
   zhihu_argument: '知乎真实吐槽',
   zhihu_comment: '知乎高赞评论',
   global: '外站反馈',
 };
-const REVIEW_TITLE_RE = /(测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
+const REVIEW_TITLE_RE = /(深度体验|体验报告|深度评测|选购建议|选购推荐|天梯图|测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购|首选)/;
+const REVIEW_TITLE_FALLBACK_EXTERNAL = '外站讨论里的一条真实反馈';
+const REVIEW_TITLE_FALLBACK_DEFAULT = '一条真实使用反馈';
+const HARD_SELL_RE = /(建议(?:不要|别)|不建议|别买|不要买|谨慎购买|劝退你|风险很大|风险不小|别急着下单|先别下单)/;
 const HOME_CATEGORIES = [
   { key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },
   { key: 'career', label: '职业升学', note: '工作、读研与转行' },
@@ -187,6 +189,10 @@ function emptySearch() {
     stageOrder: [],
     cards: [],
     regret: [],
+    optionRegrets: [],
+    plan: null,
+    summary: '',
+    verification: null,
     dataset: null,
     exitCost: null,
     done: null,
@@ -378,15 +384,92 @@ function evidenceHost(card) {
   return url ? url.hostname.replace(/^www\./i, '') : '';
 }
 
+/* Option labels come from two places (plan.options and option_regrets[].option),
+   so compare them without spaces/case: "A 卡" and "A卡" are the same option. */
+function optionKey(value) {
+  return textValue(value, '').replace(/[\s\u3000]+/g, '').toLowerCase();
+}
+
+function uniqueStrings(list) {
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const value = textValue(item, '').trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    out.push(value);
+  }
+  return out;
+}
+
+/* Suggestions are generated from this decision's own evidence and the user's
+   latest correction, so the chips change as the conversation moves. There is
+   no fixed three-string template and there are always 2–3 chips. */
+function dynamicSuggestions(decision, chat) {
+  const search = (decision && decision.search) || {};
+  const points = search.regret || [];
+  const cards = search.cards || [];
+  const options = search.plan && Array.isArray(search.plan.options) ? search.plan.options : [];
+  const messages = (chat && chat.messages) || [];
+  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant' && message.content);
+  const cited = new Set((lastAssistant && lastAssistant.citations) || []);
+  const citedPoints = points.filter((point) => (point.citations || []).some((n) => cited.has(n)));
+  const pool = citedPoints.length ? citedPoints : points;
+  const hit = pool.find((point) => point.user_match === 'hit');
+  const uncertain = pool.find((point) => point.user_match === 'uncertain');
+  const avoided = pool.find((point) => point.user_match === 'avoided');
+  const suggestions = [];
+  if (hit) suggestions.push(`${shortText(hit.title, 14)}，我能避开吗？`);
+  if (uncertain) suggestions.push(`${shortText(uncertain.title, 14)}，我该怎么核对？`);
+  if (avoided) suggestions.push(`我确认能接受${shortText(avoided.title, 12)}，这个坑不用再劝`);
+  if (options.length >= 2) suggestions.push(`选${options[0].label}和选${options[1].label}，我最该怕哪个？`);
+  const citedCard = cards.find((card) => cited.has(card.n)) || cards[cards.length - 1];
+  if (citedCard) suggestions.push(`第 ${citedCard.n} 条原话，具体说了什么？`);
+  if (decision && decision.text) suggestions.push(`${shortText(decision.text, 14)}，我是不是在说服自己？`);
+  if (suggestions.length < 2) suggestions.push('先把最坏的结果说清楚？');
+  return uniqueStrings(suggestions).slice(0, 3);
+}
+
+function turnSuggestions(decision, chat) {
+  const messages = (chat && chat.messages) || [];
+  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
+  const provided =
+    lastAssistant && Array.isArray(lastAssistant.suggestions) && lastAssistant.suggestions.length
+      ? lastAssistant.suggestions
+      : Array.isArray(chat && chat.suggestions)
+        ? chat.suggestions
+        : [];
+  const cleaned = uniqueStrings(provided).slice(0, 3);
+  if (cleaned.length >= 2) return cleaned;
+  const dynamic = dynamicSuggestions(decision, chat).filter((item) => !cleaned.includes(item));
+  return uniqueStrings([...cleaned, ...dynamic]).slice(0, 3);
+}
+
 /* A review/ad title is never shown as a v0.3 quote card title. Comment-rescued
    cards keep the comment, not the promotional headline. */
+function searchModePill(search) {
+  if (!search || !search.plan) return null;
+  const mode = search.plan.decision_mode;
+  if (mode === 'compare' && Array.isArray(search.plan.options) && search.plan.options.length) {
+    return h('span', { class: 'pill is-compare' }, `对比：${search.plan.options.map((option) => option.label).join(' vs ')}`);
+  }
+  if (mode === 'buy_or_not') return h('span', { class: 'pill' }, '买不买');
+  return null;
+}
+
+/* Review/ad headlines (including the real vacuum title "科沃斯T90S Pro…深度体验
+   报告|…为什么首选滚筒洗地?") never pose as a genuine regret post. They get a
+   neutral generic title, but the card itself is kept: the backend already
+   decided that the source's quoted sentence is usable evidence. Real external
+   titles are otherwise rendered verbatim (cleaned, never a generic host label). */
 function displayEvidenceTitle(card) {
   if (!card) return '证据';
   const title = textValue(card.title, '');
-  if (title && !REVIEW_TITLE_RE.test(title)) return title;
+  const reviewLike = Boolean(title) && REVIEW_TITLE_RE.test(title);
+  if (title && !reviewLike) return title;
   if (card.source_kind === 'zhihu_comment') return '该回答下的一条高赞评论';
-  if (card.source_kind === 'global') return '外站用户的原话';
-  return '一条真实后悔原话';
+  if (card.source_kind === 'global') return REVIEW_TITLE_FALLBACK_EXTERNAL;
+  return REVIEW_TITLE_FALLBACK_DEFAULT;
 }
 
 function displayQuote(card) {
@@ -563,6 +646,10 @@ function normalizeStoredDecision(raw) {
       stageOrder: Array.isArray(search.stageOrder) ? search.stageOrder : [],
       cards: normalizeCards(search.cards),
       regret: normalizeRegret(search.regret),
+      optionRegrets: normalizeOptionRegrets(search.optionRegrets),
+      plan: search.plan && typeof search.plan === 'object' ? search.plan : null,
+      summary: textValue(search.summary, ''),
+      verification: search.verification && typeof search.verification === 'object' ? search.verification : null,
       dataset: search.dataset || null,
       exitCost: search.exitCost || null,
       done: search.done || null,
@@ -657,6 +744,9 @@ function normalizeCards(cards) {
     normalized.push({
       ...card,
       n,
+      evidence_id: textValue(card.evidence_id, ''),
+      source_id: textValue(card.source_id, ''),
+      option: textValue(card.option, ''),
       title,
       url: typeof card.url === 'string' ? card.url : '',
       source_type: textValue(card.source_type, ''),
@@ -678,12 +768,36 @@ function normalizeRegret(points) {
     .filter((point) => point && typeof point === 'object')
     .map((point) => ({
       ...point,
+      id: textValue(point.id, ''),
+      option: textValue(point.option, ''),
       title: textValue(point.title, '后悔点'),
       detail: textValue(point.detail, ''),
+      evidence_ids: Array.isArray(point.evidence_ids) ? point.evidence_ids.map((id) => textValue(id)).filter(Boolean) : [],
+      support_reason: textValue(point.support_reason, ''),
+      user_match: normalizeUserMatch(point.user_match),
+      match_reason: textValue(point.match_reason, ''),
       citations: Array.isArray(point.citations)
         ? point.citations.map((n) => Number(n)).filter((n) => Number.isFinite(n))
         : citationNumbers(point.detail),
     }));
+}
+
+function normalizeUserMatch(value) {
+  const text = textValue(value, '').toLowerCase();
+  if (text === 'hit' || text === 'avoided') return text;
+  return 'uncertain';
+}
+
+function normalizeOptionRegrets(incoming) {
+  return (Array.isArray(incoming) ? incoming : [])
+    .filter((item) => item && typeof item === 'object')
+    .map((item) => ({
+      option: item.option && typeof item.option === 'object' ? item.option : { label: '', expanded: '' },
+      regret_points: normalizeRegret(item.regret_points || item.regretPoints),
+      regret_cost: item.regret_cost || item.regretCost || null,
+      card_ns: Array.isArray(item.card_ns) ? item.card_ns.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [],
+    }))
+    .filter((item) => item.option && item.option.label);
 }
 
 function normalizeArchiveItem(raw) {
@@ -1189,7 +1303,7 @@ function titleFor(route) {
     case 'clarify-new':
       return `准备问题 · ${base}`;
     case 'clarify':
-      return `先问三句 · ${base}`;
+      return `先问清楚 · ${base}`;
     case 'search': {
       const dec = getDecision(route.id);
       return dec && dec.text ? `反搜：${shortText(dec.text, 28)} · ${base}` : `反搜结果 · ${base}`;
@@ -1362,7 +1476,7 @@ function buildHomeView(ticket) {
     { class: 'home-hero' },
     h('p', { class: 'hero-kicker' }, 'REVERSE SEARCH / 反着搜'),
     h('h1', { class: 'home-title', id: 'view-title', tabindex: '-1' }, '买之前，先看看别人怎么后悔。'),
-    h('p', { class: 'home-sub' }, '把犹豫拆开：真实的后悔点、退出成本，再和未来的自己聊三句。不替你决定，只把代价说清楚。'),
+    h('p', { class: 'home-sub' }, '把犹豫拆开：真实的后悔点、反悔代价，再和未来的自己接着聊。不替你决定，只把代价说清楚。'),
   );
 
   const textarea = h('textarea', {
@@ -1758,7 +1872,7 @@ function buildClarifyPendingView() {
   view.append(
     buildBackLink('回到首页修改', '/home'),
     h('div', { class: 'view-head with-back' },
-      h('h1', { class: 'view-title', id: 'view-title', tabindex: '-1' }, '先问三句'),
+      h('h1', { class: 'view-title', id: 'view-title', tabindex: '-1' }, '先问清楚'),
       h('p', { class: 'view-sub' }, '问题正在按你的纠结生成。先看看是不是这件事，再决定怎么反搜。'),
     ),
     text ? h('div', { class: 'decision-quote' }, text) : null,
@@ -1962,7 +2076,7 @@ function buildClarifyView(id) {
     h(
       'div',
       { class: 'clarify-foot' },
-      h('p', { class: 'clarify-note' }, '反搜只使用公开内容与本站真实反馈；退出成本没有来源时会标注“需自行核实”。'),
+      h('p', { class: 'clarify-note' }, '反搜只使用公开内容与本站真实反馈；反悔代价没有来源时会标注“需自行核实”。'),
       h(
         'div',
         { class: 'clarify-actions' },
@@ -2131,6 +2245,10 @@ function handleSearchEvent(decision, event, data) {
     search.meta = data && typeof data === 'object' ? { ...(search.meta || {}), ...data } : search.meta;
     updateQuotaFromPayload(data);
     if (data && data.cache_hit !== undefined) search.cacheHit = Boolean(data.cache_hit);
+  } else if (event === 'plan') {
+    search.plan = data && typeof data === 'object' ? data : null;
+  } else if (event === 'summary') {
+    search.summary = data && typeof data === 'object' ? textValue(data.summary, '') : '';
   } else if (event === 'stage') {
     if (!data || typeof data !== 'object') return;
     const key = textValue(data.stage, '');
@@ -2150,8 +2268,32 @@ function handleSearchEvent(decision, event, data) {
     search.cards = Array.from(merged.values())
       .sort((a, b) => a.n - b.n)
       .slice(0, MAX_EVIDENCE);
+  } else if (event === 'evidence_append') {
+    const incoming = normalizeCards(data && data.cards);
+    if (data && data.replace) {
+      // The gap round rebuilds the minimum-cover set and can renumber cards.
+      // Replace the whole list so every citation points at the refreshed card.
+      search.cards = incoming.sort((a, b) => a.n - b.n).slice(0, MAX_EVIDENCE);
+    } else {
+      const merged = new Map((search.cards || []).map((card) => [card.n, card]));
+      for (const card of incoming) merged.set(card.n, card);
+      search.cards = Array.from(merged.values())
+        .sort((a, b) => a.n - b.n)
+        .slice(0, MAX_EVIDENCE);
+    }
   } else if (event === 'regret') {
     search.regret = normalizeRegret(data && data.points);
+  } else if (event === 'regret_append') {
+    const incoming = normalizeRegret(data && data.points);
+    if (data && data.replace) {
+      search.regret = incoming;
+    } else {
+      const merged = new Map((search.regret || []).map((point) => [point.id || point.title + point.detail, point]));
+      for (const point of incoming) {
+        merged.set(point.id || point.title + point.detail, point);
+      }
+      search.regret = Array.from(merged.values());
+    }
   } else if (event === 'exit_cost') {
     search.exitCost = data && typeof data === 'object' ? data : null;
   } else if (event === 'done') {
@@ -2159,6 +2301,18 @@ function handleSearchEvent(decision, event, data) {
     search.status = 'done';
     if (search.done) {
       if (search.done.cache_hit !== undefined) search.cacheHit = Boolean(search.done.cache_hit);
+      if (search.done.decision_mode) {
+        search.plan = {
+          ...(search.plan || {}),
+          decision_mode: search.done.decision_mode,
+          options: Array.isArray(search.done.options) ? search.done.options : (search.plan && search.plan.options) || [],
+        };
+      }
+      if (search.done.summary) search.summary = search.done.summary;
+      if (search.done.verification) search.verification = search.done.verification;
+      if (Array.isArray(search.done.option_regrets) && search.done.option_regrets.length) {
+        search.optionRegrets = normalizeOptionRegrets(search.done.option_regrets);
+      }
       updateQuotaFromPayload(search.done);
     }
   } else if (event === 'error') {
@@ -2210,8 +2364,9 @@ function buildSearchView(decisionId) {
             'div',
             { class: 'search-decision-meta' },
             h('span', { class: 'pill is-accent-dot' }, decision.source === 'zhihu' ? '知乎问题' : decision.source === 'hot' ? '热门话题' : '手动输入'),
+            searchModePill(decision.search),
             cards.length ? h('span', { class: 'mono' }, `${cards.length} 条证据`) : null,
-            h('span', {}, '证据与退出成本均来自公开内容或真实反馈'),
+            h('span', {}, '证据与反悔代价均来自公开内容或真实反馈'),
           ),
         ),
       ),
@@ -2571,7 +2726,7 @@ function renderDataset(decision, slot) {
             'div',
             { class: 'dataset-cell' },
             h('p', { class: 'dataset-value' }, formatMoney(dataset.avg_exit_cost_cny)),
-            h('p', { class: 'dataset-label' }, '平均退出成本'),
+            h('p', { class: 'dataset-label' }, '平均反悔代价'),
           ),
         ),
         h('p', { class: 'dataset-note' }, '统计来自用户主动提交的真实反馈，样本有限，不代表所有人。'),
@@ -2661,52 +2816,90 @@ function renderEvidence(decision, slot) {
   }
 
   const list = h('div', { class: 'evidence-list', dataset: { evidenceCount: String(cards.length) } });
-  for (const card of cards) {
-    const title = displayEvidenceTitle(card);
-    const quote = displayQuote(card);
-    const validUrl = Boolean(card.url) && Boolean(safeHttpsUrl(card.url));
-    const main = h(
-      'div',
-      { class: 'card-main', dataset: { openCard: String(card.n) } },
-      h('p', { class: 'card-meta-line' }, evidenceMetaParts(card).join(' · ')),
+  const groupMode = search.plan && search.plan.decision_mode === 'compare' && Array.isArray(search.plan.options) && search.plan.options.length > 0;
+  if (groupMode) {
+    const used = new Set();
+    const cardNsByOption = new Map();
+    for (const item of search.optionRegrets || []) {
+      if (!item || !item.option || !item.option.label) continue;
+      cardNsByOption.set(optionKey(item.option.label), new Set(item.card_ns || []));
+    }
+    for (const option of search.plan.options) {
+      const groupCards = cards.filter((card) => {
+        if (card.option) return optionKey(card.option) === optionKey(option.label);
+        // v0.4 option_regrets carry card_ns; use it when the card itself has no option.
+        const assigned = cardNsByOption.get(optionKey(option.label));
+        return Boolean(assigned && assigned.has(card.n));
+      });
+      groupCards.forEach((card) => used.add(card.evidence_id || String(card.n)));
+      if (!groupCards.length) continue;
+      const block = h('div', { class: 'evidence-group', dataset: { option: option.label } });
+      block.append(
+        h(
+          'div',
+          { class: 'evidence-group-head' },
+          h('h3', { class: 'evidence-group-title' }, `选${option.label}的证据`),
+          option.expanded ? h('span', { class: 'mono' }, option.expanded) : null,
+        ),
+      );
+      const groupList = h('div', { class: 'evidence-list' });
+      for (const card of groupCards) groupList.append(buildEvidenceCard(decision, card));
+      block.append(groupList);
+      section.append(block);
+    }
+    const rest = cards.filter((card) => !used.has(card.evidence_id || String(card.n)));
+    if (rest.length) {
+      section.append(h('h3', { class: 'evidence-group-title' }, '补充证据'));
+      const restList = h('div', { class: 'evidence-list' });
+      for (const card of rest) restList.append(buildEvidenceCard(decision, card));
+      section.append(restList);
+    }
+  } else {
+    for (const card of cards) list.append(buildEvidenceCard(decision, card));
+    section.append(list);
+  }
+  section.append(
+    h('p', { class: 'evidence-footnote' }, '每张卡只保留一句原文；同一篇文章若支撑两条结论，会出现两张指向不同原句的卡。'),
+  );
+  slot.append(section);
+}
+
+function buildEvidenceCard(decision, card) {
+  const title = displayEvidenceTitle(card);
+  const quote = displayQuote(card);
+  const validUrl = Boolean(card.url) && Boolean(safeHttpsUrl(card.url));
+  const main = h(
+    'div',
+    { class: 'card-main', dataset: { openCard: String(card.n) } },
+    h('p', { class: 'card-meta-line' }, evidenceMetaParts(card).join(' · ')),
+    h(
+      'button',
+      {
+        class: 'card-title',
+        type: 'button',
+        dataset: { openCard: String(card.n) },
+        'aria-label': `打开证据 ${card.n}：${title}`,
+      },
+      title,
+    ),
+    h('blockquote', { class: 'card-quote', title: quote }, quote),
+  );
+  const actions = h('div', { class: 'card-actions' });
+  if (validUrl) {
+    actions.append(
       h(
         'button',
         {
-          class: 'card-title',
+          class: 'orig-link',
           type: 'button',
-          dataset: { openCard: String(card.n) },
-          'aria-label': `打开证据 ${card.n}：${title}`,
+          dataset: { origN: String(card.n) },
+          title: state.directSidecar ? '打开原文并联动右侧附属窗口' : '打开原文（右侧阅读）',
         },
-        title,
+        '原文',
       ),
-      h('blockquote', { class: 'card-quote', title: quote }, quote),
-    );
-
-    const actions = h('div', { class: 'card-actions' });
-    if (validUrl) {
-      actions.append(
-        h(
-          'button',
-          {
-            class: 'orig-link',
-            type: 'button',
-            dataset: { origN: String(card.n) },
-            title: state.directSidecar ? '打开原文并联动右侧附属窗口' : '打开原文（右侧阅读）',
-          },
-          '原文',
-        ),
-      );
-    }
-
-    list.append(
-      h('article', { class: 'evidence-card', dataset: { cardN: String(card.n) } }, main, actions),
     );
   }
-  section.append(list);
-  section.append(
-    h('p', { class: 'evidence-footnote' }, '卡片只保留来源原句；作者、年份、赞同数来自原页面。'),
-  );
-  slot.append(section);
+  return h('article', { class: 'evidence-card', dataset: { cardN: String(card.n) } }, main, actions);
 }
 
 function renderRegret(decision, slot) {
@@ -2715,9 +2908,9 @@ function renderRegret(decision, slot) {
   const points = search.regret || [];
   if (!points.length) {
     if (search.status === 'streaming') {
-      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在归纳后悔点…'));
+      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在整理已被逐句核验的后悔点…'));
     } else if (search.status === 'done' || search.status === 'partial') {
-      slot.append(h('p', { class: 'dataset-note' }, '本次没有生成后悔点。'));
+      slot.append(h('p', { class: 'dataset-note' }, '本次没有生成能被原句支撑的后悔点，不拿空话凑数。'));
     }
     return;
   }
@@ -2727,28 +2920,168 @@ function renderRegret(decision, slot) {
       'div',
       { class: 'results-head' },
       h('h2', { class: 'results-title', id: 'regret-title' }, '最可能后悔的地方'),
-      h('span', { class: 'results-count mono' }, `${points.length} 条 · 点 [n] 看证据`),
+      h('span', { class: 'results-count mono' }, `${points.length} 条 · 点 [n] 看原句`),
     ),
   );
-  const panel = h('div', { class: 'regret-panel' });
-  for (const point of points) {
-    const detail = h('p', { class: 'regret-point-detail' });
-    renderRichText(detail, point.detail || '', decision);
-    const missingCitations = (point.citations || []).filter((n) => !citationNumbers(point.detail).includes(n));
-    if (missingCitations.length) {
-      detail.append(h('span', { class: 'point-cites' }, ' 引用 ', ...missingCitations.map((n) => makeCiteChip(n, decision))));
+  const compareOptions = search.plan && search.plan.decision_mode === 'compare' && Array.isArray(search.plan.options)
+    ? search.plan.options
+    : [];
+  const groups = search.optionRegrets && search.optionRegrets.length > 0
+    ? search.optionRegrets.map((item) => ({ label: item.option.label, expanded: item.option.expanded, points: item.regret_points }))
+    : compareOptions.length
+      ? compareOptions.map((option) => ({
+          label: option.label,
+          expanded: option.expanded,
+          points: points.filter((point) => optionKey(point.option) === optionKey(option.label)),
+        }))
+      : [{ label: '', expanded: '', points }];
+
+  // Honest summary: when the user's confirmed conditions rule out most of the
+  // common pitfalls, say so instead of keeping a hard-sell summary from the
+  // model. The original summary is only kept when it already agrees.
+  const allPoints = groups.flatMap((group) => group.points);
+  const avoidedTotal = allPoints.filter((point) => point.user_match === 'avoided').length;
+  const visibleTotal = allPoints.length - avoidedTotal;
+  const majorityAvoided = allPoints.length > 0 && avoidedTotal * 2 > allPoints.length;
+  const honestSummary =
+    `按你确认的条件，这次常见坑大部分都排除了（${allPoints.length} 个里已排除 ${avoidedTotal} 个）；` +
+    `剩下 ${visibleTotal} 个才值得核对，不硬劝你买。`;
+  const rawSummary = textValue(search.summary, '').trim();
+  if (majorityAvoided) {
+    section.append(h('p', { class: 'risk-summary risk-summary-honest' }, honestSummary));
+    if (rawSummary && !HARD_SELL_RE.test(rawSummary) && /(避|排除|大多|少了)/.test(rawSummary)) {
+      section.append(h('p', { class: 'risk-summary-source' }, rawSummary));
     }
-    panel.append(
+  } else if (rawSummary) {
+    section.append(h('p', { class: 'risk-summary' }, rawSummary));
+  }
+
+  if (compareOptions.length >= 2) {
+    const axis = h('div', {
+      class: 'compare-axis',
+      role: 'group',
+      'aria-label': `对比：${compareOptions.map((option) => `选${option.label}最可能后悔`).join(' vs ')}`,
+    });
+    compareOptions.forEach((option, index) => {
+      if (index > 0) axis.append(h('span', { class: 'compare-axis-vs', 'aria-hidden': 'true' }, 'vs'));
+      axis.append(h('span', { class: 'compare-axis-side' }, `选${option.label}最可能后悔`));
+    });
+    section.append(axis);
+  }
+
+  for (const group of groups) {
+    const block = h('div', { class: 'regret-group', dataset: { option: group.label || 'all' } });
+    if (group.label) {
+      block.append(
+        h(
+          'div',
+          { class: 'regret-group-head' },
+          h('h3', { class: 'regret-group-title' }, `选${group.label}最可能后悔`),
+          group.expanded ? h('span', { class: 'regret-group-expanded mono' }, group.expanded) : null,
+        ),
+      );
+    }
+    const visible = group.points.filter((point) => point.user_match !== 'avoided');
+    const avoided = group.points.filter((point) => point.user_match === 'avoided');
+    const panel = h('div', { class: 'regret-panel' });
+    for (const point of visible) panel.append(buildRegretPoint(decision, point));
+    if (visible.length === 0) {
+      panel.append(h('p', { class: 'dataset-note' }, '按你已确认的条件，这一组的高频翻车点基本都避开了；没有硬凑劝退理由。'));
+    }
+    block.append(panel);
+    if (avoided.length) {
+      const labels =
+        shortText(avoided.slice(0, 2).map((point) => point.title).join('、'), 30) + (avoided.length > 2 ? ' 等' : '');
+      const details = h('details', { class: 'avoided-fold', dataset: { avoidedCount: String(avoided.length) } });
+      details.append(
+        h(
+          'summary',
+          { class: 'avoided-fold-summary' },
+          h('span', { class: 'avoided-fold-text' }, `✓ 按你选的条件，已为你排除 ${avoided.length} 个常见坑（${labels}）`),
+          h('span', { class: 'avoided-fold-action' }, '· 展开核对'),
+        ),
+      );
+      const inner = h('div', { class: 'avoided-fold-body' });
+      for (const point of avoided) {
+        inner.append(buildRegretPoint(decision, point));
+        const refs = buildAvoidedEvidence(decision, point);
+        if (refs) inner.append(refs);
+      }
+      details.append(inner);
+      block.append(details);
+    }
+    section.append(block);
+  }
+  slot.append(section);
+}
+
+/* The fold is not a dead end: each ruled-out risk keeps a compact, clickable
+   evidence card so the user can check the sentence that supported it. */
+function buildAvoidedEvidence(decision, point) {
+  const numbers = new Set([...(point.citations || []), ...citationNumbers(point.detail)]);
+  const cards = (decision.search.cards || []).filter((card) => numbers.has(card.n));
+  if (!cards.length) return null;
+  const wrap = h('div', { class: 'avoided-evidence' }, h('p', { class: 'avoided-evidence-label' }, '核对依据'));
+  for (const card of cards) {
+    wrap.append(
       h(
-        'div',
-        { class: 'regret-point' },
-        h('h3', { class: 'regret-point-title' }, point.title),
-        detail,
+        'button',
+        {
+          class: 'avoided-evidence-card',
+          type: 'button',
+          'aria-label': `打开证据 ${card.n}：${displayEvidenceTitle(card)}`,
+          on: {
+            click: (event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              openEvidence(decision.id, card.n, event.currentTarget);
+              if (state.directSidecar) openSidecarFor(card);
+            },
+          },
+        },
+        h('span', { class: 'avoided-evidence-n mono' }, `[${card.n}]`),
+        h('span', { class: 'avoided-evidence-text' }, shortText(displayQuote(card), 42)),
       ),
     );
   }
-  section.append(panel);
-  slot.append(section);
+  return wrap;
+}
+
+function buildRegretPoint(decision, point) {
+  const detail = h('p', { class: 'regret-point-detail' });
+  renderRichText(detail, point.detail || '', decision);
+  const missingCitations = (point.citations || []).filter((n) => !citationNumbers(point.detail).includes(n));
+  if (missingCitations.length) {
+    detail.append(h('span', { class: 'point-cites' }, ' 引用 ', ...missingCitations.map((n) => makeCiteChip(n, decision))));
+  }
+  const row = h(
+    'div',
+    { class: `regret-point risk-${point.user_match || 'uncertain'}` },
+    h(
+      'div',
+      { class: 'regret-point-head' },
+      h('h3', { class: 'regret-point-title' }, point.title),
+      riskBadge(point),
+    ),
+    detail,
+  );
+  if (point.match_reason) {
+    row.append(h('p', { class: 'risk-match-reason' }, `对应你的回答：${point.match_reason}`));
+  }
+  if (point.support_reason) {
+    row.append(h('p', { class: 'risk-support-reason' }, `原句依据：${point.support_reason}`));
+  }
+  return row;
+}
+
+function riskBadge(point) {
+  if (point.user_match === 'hit') {
+    return h('span', { class: 'risk-badge risk-badge-hit' }, '贴合你的情况');
+  }
+  if (point.user_match === 'avoided') {
+    return h('span', { class: 'risk-badge risk-badge-avoided' }, '按你条件风险较低');
+  }
+  return h('span', { class: 'risk-badge risk-badge-uncertain' }, '需你核对');
 }
 
 function evidenceYear(card) {
@@ -2764,46 +3097,67 @@ function renderExitCost(decision, slot) {
   const search = decision.search;
   slot.replaceChildren();
   const exitCost = search.exitCost;
-  if (!exitCost) {
+  const optionCosts = Array.isArray(search.optionRegrets) && search.optionRegrets.length > 1 ? search.optionRegrets : [];
+  if (!exitCost && !optionCosts.length) {
     if (search.status === 'streaming') {
-      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在估算退出成本…'));
+      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在整理反悔代价…'));
     } else if (search.status === 'done' || search.status === 'partial') {
-      slot.append(h('p', { class: 'dataset-note' }, '本次没有返回退出成本。'));
+      slot.append(h('p', { class: 'dataset-note' }, '本次没有返回可核验的反悔代价。'));
     }
     return;
   }
-  const values = [
-    { key: 'money', label: '钱', value: exitCost.money, hint: '转卖折价、耗材与维修' },
-    { key: 'time', label: '时间', value: exitCost.time, hint: '每周清理与维护' },
-    { key: 'effort', label: '精力', value: exitCost.effort, hint: '拆洗、晾晒、重新建图' },
-  ];
   const section = h('section', { class: 'results-section', 'aria-labelledby': 'exit-title' });
   section.append(
     h(
       'div',
       { class: 'results-head' },
-      h('h2', { class: 'results-title', id: 'exit-title' }, '退出成本'),
-      h('span', { class: 'results-count mono' }, '钱 · 时间 · 精力'),
+      h('h2', { class: 'results-title', id: 'exit-title' }, '反悔代价'),
+      h('span', { class: 'results-count mono' }, '反悔亏多少钱 · 白搭多少时间 · 得多折腾啥'),
     ),
   );
+  if (optionCosts.length) {
+    for (const item of optionCosts) {
+      const block = h('div', { class: 'cost-group', dataset: { option: item.option.label } });
+      block.append(h('h3', { class: 'cost-group-title' }, `选${item.option.label}的反悔代价`));
+      block.append(buildCostGrid(item.regret_cost || {}, item.option.label));
+      section.append(block);
+    }
+  } else {
+    section.append(buildCostGrid(exitCost || {}, ''));
+  }
+  section.append(h('p', { class: 'fine-print' }, '没有公开依据的金额与时间已标“需自行核实”；不编造具体数字。'));
+  slot.append(section);
+}
+
+function buildCostGrid(cost, optionLabel) {
+  const values = [
+    { key: 'money', label: '反悔亏多少钱', value: cost.money, hint: '转卖折价、耗材与维修', evidence: cost.money_evidence },
+    { key: 'time', label: '白搭多少时间', value: cost.time, hint: '每周清理与等待', evidence: cost.time_evidence },
+    { key: 'effort', label: '得多折腾啥', value: cost.effort, hint: '拆洗、搬运、申诉', evidence: cost.effort_evidence },
+  ];
   const grid = h('div', { class: 'exit-grid' });
   for (const item of values) {
     const hasValue = item.value !== null && item.value !== undefined && String(item.value).trim() !== '';
-    const valueText = hasValue ? textValue(item.value) : '需自行核实';
-    grid.append(
-      h(
-        'div',
-        { class: 'exit-cell' },
-        h('p', { class: 'exit-label' }, item.label),
-        h('p', { class: 'exit-value' }, valueText),
-        h('p', { class: 'exit-hint' }, hasValue ? item.hint : '没有可靠来源，需自行核实。'),
-      ),
+    const valueText = hasValue ? textValue(item.value) : '暂未查到公开实例，需自行核实';
+    const hint = h('p', { class: 'exit-hint' }, item.hint);
+    if (hasValue && item.evidence) {
+      hint.append(document.createTextNode(' · '));
+      hint.append(riskBadge(item.evidence));
+    }
+    const cell = h(
+      'div',
+      { class: 'exit-cell' },
+      h('p', { class: 'exit-label' }, item.label),
+      h('p', { class: 'exit-value' }, valueText),
+      hint,
     );
+    grid.append(cell);
   }
-  section.append(grid);
-  if (exitCost.notes) section.append(h('p', { class: 'fine-print' }, `口径：${textValue(exitCost.notes)}`));
-  section.append(h('p', { class: 'fine-print' }, '来源未标注的具体金额与时间，需自行核实。'));
-  slot.append(section);
+  const wrap = h('div', { class: 'cost-grid-wrap' });
+  if (optionLabel) wrap.append(h('p', { class: 'cost-option-label mono' }, optionLabel));
+  wrap.append(grid);
+  if (cost.notes) wrap.append(h('p', { class: 'fine-print' }, `口径：${textValue(cost.notes)}`));
+  return wrap;
 }
 
 function renderSearchCTA(decision, slot) {
@@ -2832,8 +3186,8 @@ function renderSearchCTA(decision, slot) {
     h(
       'div',
       { class: 'next-step' },
-      h('h2', { class: 'next-step-title' }, '下一步：和未来的自己聊三句'),
-      h('p', { class: 'next-step-copy' }, '它只根据上面的证据追问你，不会替你决定。聊满 3 轮后可以把结果记进档案。'),
+      h('h2', { class: 'next-step-title' }, '下一步：和未来的自己聊明白'),
+      h('p', { class: 'next-step-copy' }, '它只根据上面的证据回应你，不会固定三问；你纠正过的坑会被划掉。随时可以停下来建档。'),
       h(
         'div',
         { class: 'next-step-actions' },
@@ -2845,7 +3199,7 @@ function renderSearchCTA(decision, slot) {
         ),
         h('button', { class: 'btn btn-quiet', type: 'button', on: { click: () => go('/archive') } }, '先看我的档案'),
       ),
-      h('p', { class: 'next-step-note' }, state.quota.mode === 'byok' ? '使用你的 Key，不额外消耗免费次数。' : '3 轮对话不额外消耗免费次数。'),
+      h('p', { class: 'next-step-note' }, state.quota.mode === 'byok' ? `使用你的 Key，不额外消耗免费次数；最多 ${MAX_ROUNDS} 轮对话。` : `最多 ${MAX_ROUNDS} 轮对话，不额外消耗免费次数。`),
     ),
   );
 }
@@ -3211,15 +3565,33 @@ function currentReaderCard() {
 }
 
 function textFragmentSnippet(quote) {
-  const cleaned = normalizeQuote(quote)
-    .replace(/[\s\u3000]+/g, '')
-    .replace(/[，。！？、；：,.!?;:"'“”‘’「」『』（）()《》〈〉【】\[\]{}…—–\-·~`@#$%^&*+=|\\/<>]/g, '');
-  if (Array.from(cleaned).length < 12) return '';
-  return Array.from(cleaned).slice(0, 24).join('');
+  const cleaned = normalizeQuote(quote);
+  if (!cleaned) return '';
+  // Chrome matches #:~:text= against the page's native text. Never delete
+  // punctuation from the middle and concatenate the remainder: that produces a
+  // fragment which does not exist on the page. Use the longest native
+  // punctuation-free clause of 10-24 characters instead.
+  const clauses = cleaned
+    .split(/[，。！？、；：,.!?;:"'“”‘’「」『』（）()《》〈〉【】\[\]{}…—–\-·~`@#$%^&*+=|\\/<>]+/u)
+    .map((part) => part.trim())
+    .filter((part) => Array.from(part).length >= 10);
+  let best = '';
+  for (const clause of clauses) {
+    if (Array.from(clause).length > 24) continue;
+    if (Array.from(clause).length > Array.from(best).length) best = clause;
+  }
+  if (best) return best;
+  // No clean 10-24 char clause (short clauses, English punctuation, …): keep a
+  // native slice of the original text. It may contain punctuation, which the
+  // text-fragment spec accepts; what it must not be is a fabricated
+  // punctuation-stripped concatenation.
+  const runes = Array.from(cleaned);
+  if (runes.length < 10) return '';
+  return runes.slice(0, 24).join('');
 }
 
-/* cleanUrl already drops any existing fragment; the snippet is plain text
-   (no newline/punctuation) encoded for a Chromium text fragment. */
+/* cleanUrl already drops any existing fragment; the snippet is native page
+   text (punctuation kept when no clean clause exists) encoded for Chromium. */
 function buildTextFragmentUrl(rawUrl, quote) {
   const clean = cleanZhihuUrl(rawUrl) || cleanExternalUrl(rawUrl);
   if (!clean) return null;
@@ -3484,7 +3856,7 @@ function buildFutureView(decisionId) {
       'div',
       {},
       h('h1', { class: 'view-title', id: 'view-title', tabindex: '-1' }, '和未来的自己聊聊'),
-      h('p', { class: 'view-sub' }, '只聊 3 轮。回答会围绕上面的证据追问，不替你决定，也不用讨好你。'),
+      h('p', { class: 'view-sub' }, '不是固定三问，也不是劝退客服。你纠正过的坑，它会记住并划掉。'),
     ),
     h('div', { class: 'round-meter' }, roundMeter, copyChatButton),
   );
@@ -3555,17 +3927,9 @@ function renderFutureUI(decision, refs) {
   const busy = Boolean(chat.busy);
 
   refs.roundMeter.replaceChildren();
-  const dots = h('span', { class: 'round-dots', 'aria-hidden': 'true' });
-  for (let i = 1; i <= MAX_ROUNDS; i += 1) {
-    dots.append(
-      h('span', {
-        class: `round-dot ${i <= round ? 'is-done' : i === round + 1 && !complete ? 'is-active' : ''}`,
-      }),
-    );
-  }
   refs.roundMeter.append(
-    dots,
-    h('span', { class: 'round-label' }, complete ? '3 / 3 轮 · 已结束' : round >= MAX_ROUNDS ? '3 / 3 轮' : `第 ${Math.min(round + 1, MAX_ROUNDS)} / 3 轮`),
+    h('span', { class: 'round-label' }, complete ? `${round} 轮 · 已到上限` : `第 ${round + 1} 轮 · 最多 ${MAX_ROUNDS} 轮`),
+    h('span', { class: 'mono round-hint' }, '随时可以停下来建档'),
   );
 
   refs.warning.replaceChildren();
@@ -3601,8 +3965,9 @@ function renderFutureUI(decision, refs) {
   });
 
   refs.suggestRow.replaceChildren();
-  if (!complete) {
-    for (const suggestion of SUGGESTIONS) {
+  if (!complete && !busy && canChat) {
+    const suggestions = turnSuggestions(decision, chat);
+    for (const suggestion of suggestions) {
       refs.suggestRow.append(
         h(
           'button',
@@ -3621,32 +3986,31 @@ function renderFutureUI(decision, refs) {
   const inputDisabled = busy || complete || !canChat;
   refs.chatInput.disabled = inputDisabled;
   refs.sendButton.disabled = inputDisabled;
-  refs.chatInput.placeholder = complete ? '3 轮对话已结束' : busy ? '正在回复…' : !canChat ? '先完成反搜' : '说说你的真实想法…';
+  refs.chatInput.placeholder = complete ? `已到 ${MAX_ROUNDS} 轮上限` : busy ? '正在回复…' : !canChat ? '先完成反搜' : '说真实想法，或者直接反驳它…';
   refs.composerNote.replaceChildren();
   if (complete) {
-    refs.composerNote.append(h('span', {}, '对话已满 3 轮。'), h('span', { class: 'mono' }, `${cards.length} 条证据引用可用`));
+    refs.composerNote.append(h('span', {}, `已聊 ${round} 轮，到上限了。`), h('span', { class: 'mono' }, `${cards.length} 条证据引用可用`));
   } else if (busy) {
     refs.composerNote.append(h('span', { class: 'loading-row', style: { padding: '0' } }, h('span', { class: 'spinner' }), '正在按证据回复…'));
   } else {
     refs.composerNote.append(
-      h('span', {}, `第 ${Math.min(round + 1, MAX_ROUNDS)} 轮，最多 3 轮。`),
+      h('span', {}, `第 ${round + 1} 轮 · 最多 ${MAX_ROUNDS} 轮，不强制问句。`),
       h('span', { class: 'mono' }, 'Enter 发送 · Shift + Enter 换行'),
     );
   }
 
   refs.cta.replaceChildren();
-  if (complete && !decision.outcome) {
+  if (!decision.outcome && cards.length) {
     refs.cta.append(
       h(
         'div',
-        { class: 'outcome-panel' },
-        h('p', { class: 'outcome-panel-title' }, '聊完了，记下这个决定？'),
-        h('p', { class: 'outcome-panel-copy' }, '一键记录结果，之后可以补充真实使用反馈。查看档案与反馈都不消耗额度。'),
+        { class: 'outcome-panel outcome-panel-sticky' },
+        h('p', { class: 'outcome-panel-title' }, complete ? '聊完了，劝退还是决定冲？' : '随时可以收口：劝退自己，还是决定冲？'),
+        h('p', { class: 'outcome-panel-copy' }, '记录不是评判，只是给下一次犹豫留一份证据；查看档案与反馈都不消耗额度。'),
         buildOutcomeActions(decision),
-        h('p', { class: 'next-step-note' }, '记录不是评判，只是给下一次犹豫留一份证据。'),
       ),
     );
-  } else if (complete && decision.outcome) {
+  } else if (decision.outcome) {
     refs.cta.append(
       h(
         'div',
@@ -3813,6 +4177,9 @@ async function sendFutureMessage(decision, text) {
                 ? data.citations_done
                 : citationNumbers(assistant.content);
           if (data && Number.isFinite(Number(data.round))) chat.round = Number(data.round);
+          assistant.suggestions = Array.isArray(data && data.suggestions)
+            ? data.suggestions.map((item) => textValue(item)).filter(Boolean)
+            : [];
           chat.complete = chat.round >= MAX_ROUNDS;
           chat.busy = false;
           updateQuotaFromPayload(data);
@@ -3989,7 +4356,7 @@ async function loadArchiveList(ticket, slot) {
           'div',
           { class: 'empty-state' },
           h('p', { class: 'empty-title' }, '还没有档案'),
-          h('p', { class: 'empty-copy' }, '先反搜一个决定，聊完 3 轮后记下结果，它就会出现在这里。'),
+          h('p', { class: 'empty-copy' }, '先反搜一个决定，和未来的自己聊明白后记下结果，它就会出现在这里。'),
           h(
             'div',
             { class: 'empty-actions' },
@@ -4189,9 +4556,7 @@ function buildArchiveDetailContent(decision) {
     section.append(h('h2', { class: 'archive-section-title' }, '后悔点'));
     const panel = h('div', { class: 'regret-panel' });
     for (const point of points) {
-      const detail = h('p', { class: 'regret-point-detail' });
-      renderRichText(detail, point.detail || '', decision);
-      panel.append(h('div', { class: 'regret-point' }, h('h3', { class: 'regret-point-title' }, point.title), detail));
+      panel.append(buildRegretPoint(decision, point));
     }
     section.append(panel);
     view.append(section);
@@ -4199,12 +4564,12 @@ function buildArchiveDetailContent(decision) {
 
   if (exitCost) {
     const section = h('section', { class: 'archive-section' });
-    section.append(h('h2', { class: 'archive-section-title' }, '退出成本'));
+    section.append(h('h2', { class: 'archive-section-title' }, '反悔代价'));
     const grid = h('div', { class: 'exit-grid' });
     const values = [
-      ['钱', exitCost.money],
-      ['时间', exitCost.time],
-      ['精力', exitCost.effort],
+      ['反悔亏多少钱', exitCost.money],
+      ['白搭多少时间', exitCost.time],
+      ['得多折腾啥', exitCost.effort],
     ];
     for (const [label, value] of values) {
       grid.append(
@@ -4452,7 +4817,7 @@ function buildFeedbackForm({ decision = null, standalone = false, onSuccess }) {
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: `${prefix}-topic` }, '主题', h('span', { class: 'optional' }, '必填')), topic),
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: `${prefix}-verdict` }, '结果', h('span', { class: 'optional' }, '必填')), verdict),
       h('div', { class: 'field' }, h('label', { class: 'field-label', for: `${prefix}-usage` }, '用了多久', h('span', { class: 'optional' }, '可选')), usage),
-      h('div', { class: 'field' }, h('label', { class: 'field-label', for: `${prefix}-cost` }, '实际退出成本（元）', h('span', { class: 'optional' }, '可选')), cost),
+      h('div', { class: 'field' }, h('label', { class: 'field-label', for: `${prefix}-cost` }, '实际反悔代价（元）', h('span', { class: 'optional' }, '可选')), cost),
       h('div', { class: 'field field-full' }, h('label', { class: 'field-label', for: `${prefix}-cost-detail` }, '成本明细', h('span', { class: 'optional' }, '可选')), costDetail),
       h('div', { class: 'field field-full' }, h('label', { class: 'field-label', for: `${prefix}-complaint` }, '给后来人的大实话', h('span', { class: 'optional' }, '必填')), complaint),
     ),
@@ -4520,7 +4885,7 @@ function buildFeedbackForm({ decision = null, standalone = false, onSuccess }) {
       return;
     }
     if (!Number.isFinite(payload.actual_exit_cost_cny) || payload.actual_exit_cost_cny < 0) {
-      showFormError(error, '退出成本请填一个不小于 0 的数字。');
+      showFormError(error, '反悔代价请填一个不小于 0 的数字。');
       cost.focus();
       return;
     }
@@ -4649,7 +5014,7 @@ function buildCommunityView(route, ticket) {
       h('p', { class: 'view-sub' }, '看看别人真实后悔的地方。样本来自用户主动提交，有限，但每个数字都有出处。'),
     ),
     statsSlot,
-    h('p', { class: 'community-note' }, '「后悔比例」与「平均退出成本」只根据已提交的反馈计算，不是平台宣称的行业数据。'),
+    h('p', { class: 'community-note' }, '「后悔比例」与「平均反悔代价」只根据已提交的反馈计算，不是平台宣称的行业数据。'),
     filterForm,
     listSlot,
     standaloneFormSlot,
@@ -4813,7 +5178,7 @@ function renderCommunityStats(slot, stats) {
         'div',
         { class: 'stat-cell' },
         h('p', { class: 'stat-value' }, avg === null ? '—' : formatMoney(avg)),
-        h('p', { class: 'stat-label' }, '平均退出成本'),
+        h('p', { class: 'stat-label' }, '平均反悔代价'),
       ),
     ),
   );
@@ -4840,7 +5205,7 @@ function buildFeedbackCard(item) {
       'div',
       { class: 'feedback-meta' },
       usage ? h('span', {}, `用了 ${usage}`) : null,
-      cost !== undefined && cost !== null && cost !== '' ? h('span', { class: 'mono' }, `退出成本 ${formatMoney(cost)}`) : null,
+      cost !== undefined && cost !== null && cost !== '' ? h('span', { class: 'mono' }, `反悔代价 ${formatMoney(cost)}`) : null,
       createdAt ? h('span', { class: 'mono' }, formatDate(createdAt)) : null,
     ),
     complaint ? h('p', { class: 'feedback-complaint' }, complaint) : null,

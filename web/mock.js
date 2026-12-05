@@ -17,6 +17,9 @@ const QUOTA_MESSAGE = '2 次免费体验已用完，填入你的 DeepSeek API Ke
 const SEED_CARDS = [
   {
     n: 1,
+    evidence_id: 'P1_S1',
+    source_id: 'P1',
+    option: '',
     title: '由利 Yola X5 用了八个月，主刷和拖布才是最烦的',
     url: 'https://www.zhihu.com/question/612345678/answer/1987654321',
     source_type: 'zhihu',
@@ -38,6 +41,9 @@ const SEED_CARDS = [
   },
   {
     n: 2,
+    evidence_id: 'P2_C1',
+    source_id: 'P2',
+    option: '',
     title: '回答是品牌合作，评论区里才有人说真话',
     url: 'https://www.zhihu.com/question/598765432/answer/1765432109',
     source_type: 'zhihu',
@@ -55,6 +61,9 @@ const SEED_CARDS = [
   },
   {
     n: 3,
+    evidence_id: 'P3_S1',
+    source_id: 'P3',
+    option: '',
     title: 'Robot vacuums help, but they are not a hands-off appliance',
     url: 'https://www.nytimes.com/wirecutter/reviews/best-robot-vacuums/',
     source_type: 'global',
@@ -72,28 +81,150 @@ const SEED_CARDS = [
   },
 ];
 
+const SEED_COMPARE_PLAN = {
+  decision_mode: 'compare',
+  core_entity: '显卡',
+  options: [
+    { label: 'A卡', expanded: 'AMD Radeon 显卡' },
+    { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' },
+  ],
+  queries: ['AMD Radeon 显卡 后悔 踩坑', 'AMD Radeon 显卡 缺点 真实体验', '英伟达 NVIDIA RTX 显卡 后悔 踩坑', '英伟达 NVIDIA RTX 显卡 缺点 真实体验'],
+  exclude_noise: ['矿卡', '二手', '捡漏'],
+};
+
+const SEED_COMPARE_CARDS = [
+  {
+    n: 1, evidence_id: 'P1_S1', source_id: 'P1', option: 'A卡',
+    title: 'A 卡更新驱动后黑屏，光追也不稳', url: 'https://www.zhihu.com/question/880001/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '更新完驱动直接黑屏，重装两次才好，光追一开帧数掉得厉害。',
+    content_text: '更新完驱动直接黑屏，重装两次才好，光追一开帧数掉得厉害。后来干脆把光追关了。',
+    summary: 'A 卡驱动和光追是真实使用代价。', author: '真实用户', votes: 520, year: 2026,
+    created_at: '2026-03-01T10:00:00+08:00', old_warning: false, comments: ['同款，驱动回退才稳定。'],
+  },
+  {
+    n: 2, evidence_id: 'P2_S1', source_id: 'P2', option: 'A卡',
+    title: 'A 卡 FSR 画质取舍', url: 'https://www.zhihu.com/question/880002/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '开 FSR 后画面发糊，暗部细节也丢了，最后还是换回 N 卡。',
+    content_text: '开 FSR 后画面发糊，暗部细节也丢了，最后还是换回 N 卡。',
+    summary: 'FSR 画质是 A 卡的取舍。', author: '真实用户', votes: 410, year: 2026,
+    created_at: '2026-02-01T10:00:00+08:00', old_warning: false, comments: ['FSR 性能档确实糊。'],
+  },
+  {
+    n: 3, evidence_id: 'P3_S1', source_id: 'P3', option: 'N卡',
+    title: 'N 卡同价位显存更小，新游戏容易爆', url: 'https://www.zhihu.com/question/990001/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '同价位只有 8G 显存，新游戏材质一开就爆显存，只能降纹理。',
+    content_text: '同价位只有 8G 显存，新游戏材质一开就爆显存，只能降纹理。',
+    summary: '同价位 N 卡显存更小。', author: '真实用户', votes: 460, year: 2026,
+    created_at: '2026-01-20T10:00:00+08:00', old_warning: false, comments: ['8G 确实紧张。'],
+  },
+  {
+    n: 4, evidence_id: 'P4_S1', source_id: 'P4', option: 'N卡',
+    title: 'N 卡 12VHPWR 供电接口踩坑', url: 'https://www.zhihu.com/question/990002/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '12VHPWR 没插紧，接口烧了，售后说是人为损坏，扯皮很久。',
+    content_text: '12VHPWR 没插紧，接口烧了，售后说是人为损坏，扯皮很久。',
+    summary: '供电接口是 N 卡的真实风险。', author: '真实用户', votes: 380, year: 2026,
+    created_at: '2026-01-10T10:00:00+08:00', old_warning: false, comments: ['一定要插到底。'],
+  },
+];
+
+const SEED_COMPARE_REGRET = [
+  { id: 'p1', option: 'A卡', title: '驱动和光追更折腾', detail: 'A 卡更新驱动黑屏，光追也不稳 [1]。', citations: [1], evidence_ids: ['P1_S1'], support_reason: '原句直接描述驱动翻车。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  { id: 'p2', option: 'A卡', title: 'FSR 画质取舍', detail: '开 FSR 后画质发糊，最后还是换卡 [2]。', citations: [2], evidence_ids: ['P2_S1'], support_reason: '原句描述 FSR 画质代价。', user_match: 'uncertain', match_reason: '你还没确认能否接受 FSR' },
+  { id: 'p3', option: 'N卡', title: '同价位显存更小', detail: 'N 卡同价位只有 8G 显存，新游戏容易爆 [3]。', citations: [3], evidence_ids: ['P3_S1'], support_reason: '原句直接描述显存不足。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  { id: 'p4', option: 'N卡', title: '12VHPWR 供电风险', detail: '供电接口没插紧会烧，售后扯皮 [4]。', citations: [4], evidence_ids: ['P4_S1'], support_reason: '原句描述供电接口翻车。', user_match: 'avoided', match_reason: '你确认电源 850W 够用' },
+];
+
+const SEED_COMPARE_COST_A = {
+  money: '换卡折价约 800–1,500 元', time: '驱动折腾约 2 个晚上', effort: '回退驱动、调光追、排查黑屏',
+  notes: '按公开经历和二手折价区间整理，需自行核实。',
+  money_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句提到换卡和重装。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  time_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句提到重装两次。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  effort_evidence: { evidence_ids: ['P2_S1'], support_reason: '原句提到 FSR 画质取舍。', user_match: 'uncertain', match_reason: '还没确认能否接受' },
+};
+const SEED_COMPARE_COST_N = {
+  money: '同价位溢价约 1,000 元', time: '显存不够要降纹理，约 1 小时/游戏', effort: '查供电、换线、和售后扯皮',
+  notes: '按公开经历整理，需自行核实。',
+  money_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到同价位显存小。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  time_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到降纹理。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
+  effort_evidence: { evidence_ids: ['P4_S1'], support_reason: '原句提到供电接口售后。', user_match: 'avoided', match_reason: '你确认电源 850W 够用' },
+};
+
+
 const SEED_REGRET = [
   {
+    id: 'p1',
+    option: '',
     title: '猫毛和长发会缠主刷，清理频率比宣传高',
     detail: '长测用户八个月里平均三周拆一次主刷，用剪刀清理大概十分钟。[1]',
     citations: [1],
+    evidence_ids: ['P1_S1'],
+    support_reason: '原句直接给出了拆主刷的频率和耗时。',
+    user_match: 'hit',
+    match_reason: '你确认家里有长毛猫',
   },
   {
+    id: 'p2',
+    option: '',
     title: '拖布和基站容易闷出味道',
     detail: '拖布不及时晾干会发闷，基站清洗盘两个月不刷就会发霉。[2]',
     citations: [2],
+    evidence_ids: ['P2_C1'],
+    support_reason: '评论原句描述了清洗盘发霉。',
+    user_match: 'hit',
+    match_reason: '你租房只能用水箱，清洗频率会更高',
   },
   {
+    id: 'p3',
+    option: '',
     title: '边角和家具腿附近仍需人工补扫',
     detail: '贴边清扫更多是宣传口径，沙发腿和墙角还是要自己补。[1][3]',
     citations: [1, 3],
+    evidence_ids: ['P1_S1', 'P3_S1'],
+    support_reason: '两处原句都提到边角需要人工补。',
+    user_match: 'uncertain',
+    match_reason: '你家地面材质还需要你核对',
   },
   {
+    id: 'p4',
+    option: '',
     title: '耗材与额外清洁时间会把总成本抬高',
     detail: '主刷、滤网、拖布和基站清洁都是持续支出，标价里看不出来。[1][3]',
     citations: [1, 3],
+    evidence_ids: ['P1_S1', 'P3_S1'],
+    support_reason: '原句列出主刷、滤网和基站清洁的持续成本。',
+    user_match: 'avoided',
+    match_reason: '你确认每周能留出清洁时间',
   },
 ];
+
+/* Real vacuum review-style title reported by the v0.4 UI audit. The backend
+   review classifier will filter/flag these, but if one reaches the client the
+   title must never pose as a genuine regret post; the card still renders with
+   a neutral fallback title. Enabled only with ?reviewtitle=1. */
+const SEED_REVIEW_TITLE_CARD = {
+  n: 9,
+  evidence_id: 'P9_S1',
+  source_id: 'P9',
+  option: '',
+  title: '科沃斯T90S Pro扫地机器人深度体验报告|扫拖机器人为什么首选滚筒洗地?科沃斯的滚筒强在哪? - 知乎',
+  url: 'https://www.zhihu.com/question/612345678/answer/2100000001',
+  source_type: 'zhihu',
+  source_kind: 'zhihu_argument',
+  quote: '基站清洗盘还是要自己拆下来刷，滚筒自清洁只是把脏东西集中到一处。',
+  content_text:
+    '用了一个月，滚筒自清洁确实省事，拖布不用天天手洗。但基站清洗盘还是要自己拆下来刷，滚筒自清洁只是把脏东西集中到一处。边角和沙发腿附近仍然要人工补，别把宣传口径当成完整答案。',
+  summary: '长测一个月：滚筒自清洁省事，但基站清洗盘、边角和补扫仍要人做。',
+  author: '真实用户',
+  votes: 320,
+  year: 2026,
+  created_at: '2026-02-12T10:00:00+08:00',
+  old_warning: false,
+  comments: ['同款，清洗盘不刷真的有味。'],
+};
 
 const SEED_DATASET = {
   total: 42,
@@ -114,6 +245,9 @@ const SEED_EXIT_COST = {
   time: '每周 20–40 分钟清理维护',
   effort: '每月拆洗主刷、每周刷基站、晾晒拖布，地图丢失时重新建图',
   notes: '金额来自公开长测与二手行情区间，不是本站统计；具体以购买价、耗材和当地回收价为准，需自行核实。',
+  money_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到耗材和基站清洁的持续成本。', user_match: 'uncertain', match_reason: '还要按你的购买价核对' },
+  time_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句给出三周拆一次、约十分钟。', user_match: 'hit', match_reason: '你确认家里有长毛猫' },
+  effort_evidence: { evidence_ids: ['P2_C1'], support_reason: '评论原句提到清洗盘要刷。', user_match: 'hit', match_reason: '你租房只能用水箱' },
 };
 
 const SEED_HOT = [
@@ -517,6 +651,13 @@ function createDecision(text, source) {
 }
 
 function buildClarifyQuestions(text, source) {
+  if (/显卡|A卡|N卡|GTA6|RTX|AMD/i.test(String(text || ''))) {
+    return [
+      { id: 'q1', text: '你主要玩光追 3A，还是竞技网游？', chips: ['光追 3A', '竞技网游', '两者都玩', '还会做 AI/渲染'], allow_extra: true },
+      { id: 'q2', text: '你现在的电源和机箱够上这张卡吗？', chips: ['850W 够用', '电源要换', '机箱限长不确定', '还没量过'], allow_extra: true },
+      { id: 'q3', text: '选 A 还是 N，你更怕哪种后悔？', chips: ['A 卡掉驱动', 'N 卡显存小', '买早了掉价', '等太久没卡用'], allow_extra: true },
+    ];
+  }
   return [
     {
       id: 'q1',
@@ -546,18 +687,54 @@ function buildSearchPayload(options = {}) {
     return {
       cards: [],
       regret: [],
+      optionRegrets: [],
+      plan: { decision_mode: 'buy_or_not', core_entity: '扫地机器人', options: [] },
+      summary: '',
       exitCost: null,
       dataset: { ...SEED_DATASET_EMPTY, quotes: [] },
     };
   }
+  const text = String(options.text || '');
+  if (/显卡|A卡|N卡|GTA6|RTX|AMD/i.test(text)) {
+    return {
+      cards: SEED_COMPARE_CARDS.map((card) => ({ ...card, highlight_quote: card.quote, comments: [...card.comments] })),
+      regret: SEED_COMPARE_REGRET.map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })),
+      optionRegrets: [
+        { option: { label: 'A卡', expanded: 'AMD Radeon 显卡' }, regret_points: SEED_COMPARE_REGRET.filter((point) => point.option === 'A卡').map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })), regret_cost: { ...SEED_COMPARE_COST_A }, card_ns: [1, 2] },
+        { option: { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' }, regret_points: SEED_COMPARE_REGRET.filter((point) => point.option === 'N卡').map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })), regret_cost: { ...SEED_COMPARE_COST_N }, card_ns: [3, 4] },
+      ],
+      plan: { ...SEED_COMPARE_PLAN, options: [...SEED_COMPARE_PLAN.options], queries: [...SEED_COMPARE_PLAN.queries], exclude_noise: [...SEED_COMPARE_PLAN.exclude_noise] },
+      summary: '选 A 卡最可能后悔驱动和光追折腾；选 N 卡最可能后悔同价位显存小和供电接口。',
+      exitCost: { ...SEED_COMPARE_COST_A },
+      dataset: { ...SEED_DATASET, quotes: Array.isArray(SEED_DATASET.quotes) ? [...SEED_DATASET.quotes] : [] },
+    };
+  }
+  const mostlyAvoided = Boolean(options.mostlyAvoided);
+  const regret = SEED_REGRET.map((point, index) => {
+    const clone = { ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] };
+    if (mostlyAvoided && index > 0) {
+      clone.user_match = 'avoided';
+      clone.match_reason = '你确认这项可以接受，已划掉';
+    }
+    return clone;
+  });
+  const cards = SEED_CARDS.slice(0, 3).map((card) => ({
+    ...card,
+    quote: card.quote,
+    highlight_quote: card.quote,
+    comments: [...card.comments],
+  }));
+  if (options.reviewTitle) {
+    cards.push({ ...SEED_REVIEW_TITLE_CARD, highlight_quote: SEED_REVIEW_TITLE_CARD.quote, comments: [...SEED_REVIEW_TITLE_CARD.comments] });
+  }
   return {
-    cards: SEED_CARDS.slice(0, 3).map((card) => ({
-      ...card,
-      quote: card.quote,
-      highlight_quote: card.quote,
-      comments: [...card.comments],
-    })),
-    regret: SEED_REGRET.map((point) => ({ ...point, citations: [...point.citations] })),
+    cards,
+    regret,
+    optionRegrets: [],
+    plan: { decision_mode: 'buy_or_not', core_entity: '扫地机器人', options: [] },
+    summary: mostlyAvoided
+      ? '建议谨慎购买，这些风险不小，别急着下单。'
+      : '按你给的条件，清理和耗材是主要反悔代价；已把按你条件可避开的项折叠。',
     exitCost: { ...SEED_EXIT_COST },
     dataset: {
       ...SEED_DATASET,
@@ -567,7 +744,7 @@ function buildSearchPayload(options = {}) {
 }
 
 function buildSearchSteps(decision, hasKey) {
-  const payload = decision.payload || buildSearchPayload();
+  const payload = decision.payload || buildSearchPayload({ text: decision.text });
   const mode = currentMode(hasKey);
   const steps = [];
   const push = (delay, event, data) => steps.push({ delay, event, data });
@@ -578,6 +755,8 @@ function buildSearchSteps(decision, hasKey) {
     quota_remaining: store.quota.remaining,
     cache_hit: false,
   });
+  push(30, 'plan', payload.plan);
+  push(30, 'summary', { summary: payload.summary, decision_mode: payload.plan.decision_mode });
   push(60, 'stage', {
     stage: 'dataset',
     status: 'running',
@@ -649,38 +828,110 @@ function buildSearchSteps(decision, hasKey) {
     evidence_count: payload.cards.length,
     cache_hit: false,
     elapsed_ms: 2360,
-    llm_calls: 2,
+    llm_calls: 3,
     zhihu_calls: 3,
     quota_remaining: store.quota.remaining,
+    decision_mode: payload.plan.decision_mode,
+    options: payload.plan.options,
+    option_regrets: payload.optionRegrets,
+    summary: payload.summary,
+    verification: { supported: payload.regret.length, partial: 0, unsupported: 0, gap_search_used: false },
   });
   push(30, '#close');
   return steps;
 }
 
-function simulateReply(round) {
+const CORRECTION_RULES = [
+  { re: /电源|850W|供电/i, label: '电源' },
+  { re: /基站|清洗盘/i, label: '基站清洗' },
+  { re: /拖布|轮换/i, label: '拖布' },
+  { re: /猫毛|长毛猫|掉毛/i, label: '猫毛' },
+  { re: /边角|补扫|人工补/i, label: '边角补扫' },
+  { re: /耗材|滤网|预算/i, label: '耗材' },
+];
+
+function detectCorrection(message) {
+  const text = String(message || '');
+  const handled = /(查过|确认|够用|接受|没问题|每周|有三块|会刷|别再说|不用再|已经|可以划掉|能接受|别再重复)/.test(text);
+  if (!handled) return null;
+  const rule = CORRECTION_RULES.find((item) => item.re.test(text));
+  return rule ? rule.label : '这一点';
+}
+
+function simulateReply(decisionText, message, round) {
+  const domain = /显卡|A卡|N卡|GTA6|RTX|AMD|光追|显存/i.test(`${decisionText} ${message}`);
+  const correction = detectCorrection(message);
+  if (domain) {
+    if (correction) {
+      return {
+        reply:
+          `好，${correction}这条我记下了，后面不再拿它劝你。剩下值得核对的是 A 卡驱动和光追折腾 [1]，` +
+          '以及 N 卡同价位显存更小 [3]。你更怕哪一种？',
+        citations: [1, 3],
+        suggestions: ['那显存我该选多大？', 'A 卡驱动现在还严重吗？', '先别下单，我再核对 12VHPWR'],
+      };
+    }
+    if (round === 1) {
+      return {
+        reply:
+          '你更在意光追画质还是显存余量？A 卡驱动和光追折腾是原句里的真实代价 [1]，' +
+          'N 卡同价位显存小也是 [3]。先说你的优先级，我再按证据追问。',
+        citations: [1, 3],
+        suggestions: ['我更在意光追画质', '我更怕显存不够', 'A 卡和 N 卡哪个掉价快？'],
+      };
+    }
+    return {
+      reply:
+        `第 ${round} 轮记下了。按现有两条证据，A 卡的代价是驱动和光追折腾 [1]，N 卡是显存更小 [3]。` +
+        '你更怕哪一边，我就只顺着那边追问，不重复已经说清的坑。',
+      citations: [1, 3],
+      suggestions:
+        round % 2 === 0
+          ? ['我还是想买 N 卡', '那 A 卡驱动问题能接受吗？', '先别买，等 GTA6 发布再看']
+          : ['我更怕显存不够', 'A 卡掉驱动能退换吗？', '那还是等新卡发布'],
+    };
+  }
+  if (correction) {
+    return {
+      reply:
+        `好，${correction}这条我记下了，接下来不再重复劝。剩下更现实的是拆洗频率、耗材支出和边角补扫 [1][3]。` +
+        '这些里哪一项你已经能接受？',
+      citations: [1, 3],
+      suggestions: ['拆洗频率我能接受', '耗材预算我算过', '那还是先不买了'],
+    };
+  }
   if (round === 1) {
     return {
       reply:
-        '你说想克服猫毛和清洁频率。具体到由利 X5，主刷两三周拆一次、拖布要晾干这两件事，靠勤快能缓解，但不会消失。[1][2]',
+        '你担心猫毛和清洁频率，这个很具体。主刷两三周拆一次、拖布要晾干，靠勤快能缓解，但不会消失 [1][2]。' +
+        '你更在意每天的时间，还是每月拆洗那一次？',
       citations: [1, 2],
+      suggestions: ['基站我每周刷', '拖布我有三块轮换', '边角我接受人工补'],
     };
   }
   if (round === 2) {
     return {
       reply:
-        '最容易被低估的坑是基站和拖布：清洗盘不刷会发霉，拖布不晾会发闷。边角实际用下来仍要人工补，别把宣传里的贴边当成零死角。[2][3]',
-      citations: [2, 3],
+        '按证据看，最现实的是拆洗频率、耗材和边角补扫 [1][3]。你刚才说的我听到了，' +
+        '先说说哪一项你最不能接受，我再只围绕它追问。',
+      citations: [1, 3],
+      suggestions: ['耗材我算过能接受', '边角我接受人工补', '那还是先不买了'],
     };
   }
   return {
     reply:
-      '三轮聊完，结论不该由机器替你写。按现有证据，你每月要留出清洁时间，也要接受耗材支出；如果这两点做不到，先别下单。[1][3]',
+      `第 ${round} 轮记下了。按现有证据，拆洗时间、耗材和边角补扫仍是主要代价 [1][3]；` +
+      '你可以挑一个最想再确认的点，或者直接收口。',
     citations: [1, 3],
+    suggestions:
+      round % 2 === 0
+        ? ['那就不买了', '还是决定冲', '我再去核对一下耗材']
+        : ['拆洗频率我能接受', '耗材预算我算过', '还是先不买'],
   };
 }
 
-function buildSimulateSteps(decision, round, hasKey) {
-  const { reply, citations } = simulateReply(round);
+function buildSimulateSteps(decision, round, message, hasKey) {
+  const { reply, citations, suggestions } = simulateReply(decision.text, message, round);
   const steps = [];
   const mode = currentMode(hasKey);
   steps.push({
@@ -703,6 +954,8 @@ function buildSimulateSteps(decision, round, hasKey) {
       round,
       reply,
       citations_done: citations,
+      citations,
+      suggestions,
       quota_remaining: store.quota.remaining,
     },
   });
@@ -933,7 +1186,14 @@ async function handleMockFetch(input, init = {}) {
     }
     if (hasKey) decision.charged = true;
     decision.status = 'done';
-    if (!decision.payload) decision.payload = buildSearchPayload({ empty: MOCK_PARAMS.get('empty') === '1' });
+    if (!decision.payload) {
+      decision.payload = buildSearchPayload({
+        empty: MOCK_PARAMS.get('empty') === '1',
+        reviewTitle: MOCK_PARAMS.get('reviewtitle') === '1',
+        mostlyAvoided: MOCK_PARAMS.get('mostlyavoided') === '1',
+        text: decision.text,
+      });
+    }
     saveStore();
     const steps = buildSearchSteps(decision, hasKey);
     return sseResponse(steps, init.signal);
@@ -946,14 +1206,14 @@ async function handleMockFetch(input, init = {}) {
       return jsonResponse(404, { code: 'not_found', message: '没有找到这个决定。' }, 100, init.signal);
     }
     const round = Number(body.round);
-    if (!Number.isInteger(round) || round < 1 || round > 3) {
-      return jsonResponse(422, { code: 'invalid_round', message: '最多只能聊 3 轮。' }, 80, init.signal);
+    if (!Number.isInteger(round) || round < 1 || round > 10) {
+      return jsonResponse(422, { code: 'invalid_round', message: '最多只能聊 10 轮。' }, 80, init.signal);
     }
     const message = String(body.message || '').trim();
     if (!message) {
       return jsonResponse(422, { code: 'invalid_message', message: '消息不能为空。' }, 80, init.signal);
     }
-    const replyText = simulateReply(round);
+    const replyText = simulateReply(decision.text, message, round);
     if (!Array.isArray(decision.messages)) decision.messages = [];
     decision.messages = decision.messages.filter((item) => Number(item.round) !== round);
     decision.messages.push(
@@ -961,7 +1221,7 @@ async function handleMockFetch(input, init = {}) {
       { role: 'assistant', content: replyText.reply, round, citations: replyText.citations },
     );
     saveStore();
-    return sseResponse(buildSimulateSteps(decision, round, hasKey), init.signal);
+    return sseResponse(buildSimulateSteps(decision, round, message, hasKey), init.signal);
   }
 
   const outcomeMatch = path.match(/^\/api\/v1\/decisions\/([^/]+)\/outcome$/);
@@ -1073,7 +1333,7 @@ async function handleMockFetch(input, init = {}) {
 
 window.__FZS_MOCK__ = {
   enabled: true,
-  version: 'fzs-mock-0.3',
+  version: 'fzs-mock-0.4',
   requestLog: [],
   getQuota() {
     return { ...store.quota };
