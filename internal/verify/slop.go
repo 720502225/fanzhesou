@@ -61,6 +61,39 @@ var typeAExact = []string{
 	"在一定程度上",
 	"值得注意的是",
 	"普遍认为",
+	// AI-therapist register added by the v0.3 future-self rewrite. These are
+	// exact phrases only: ordinary technical prose such as "稳定性" and even a
+	// plain "权衡" must keep passing.
+	"你真正在意的是",
+	"先别纠结",
+	"把预算上限",
+	"写下来",
+	"我不替你做决定",
+	"我不替你下结论",
+	"不妨先",
+	"理性权衡",
+	"给自己留出",
+	"止损时间写下来",
+}
+
+// therapistReplacements gives SanitizeText a neutral, non-consultant rewrite for
+// the v0.3 therapist phrases before the exact-phrase sweep removes leftovers.
+// Order matters: longer phrases run first.
+var therapistReplacements = []struct {
+	phrase string
+	repl   string
+}{
+	{"把预算上限和止损时间写下来", "先确认预算和止损线"},
+	{"止损时间写下来", "止损时间"},
+	{"把预算上限", "预算上限"},
+	{"写下来", "确认清楚"},
+	{"你真正在意的是", "你在意的是"},
+	{"先别纠结", "先看清"},
+	{"我不替你做决定", "决定由你来下"},
+	{"我不替你下结论", "结论由你判断"},
+	{"不妨先", "可以先"},
+	{"理性权衡", "按成本判断"},
+	{"给自己留出", "留出"},
 }
 
 var typeARegex = []struct {
@@ -184,6 +217,9 @@ func SanitizeText(s string) string {
 	for i := 3; i < len(typeARegex); i++ {
 		out = typeARegex[i].re.ReplaceAllString(out, "")
 	}
+	for _, rule := range therapistReplacements {
+		out = strings.ReplaceAll(out, rule.phrase, rule.repl)
+	}
 	for _, phrase := range typeAExact {
 		out = strings.ReplaceAll(out, phrase, "")
 	}
@@ -209,7 +245,8 @@ func SanitizeText(s string) string {
 // prompt. The Go verifier remains authoritative.
 func PromptBlacklist() string {
 	return "禁止使用：诚然、综上所述、不可否认、概念偷换、诉诸权威、举证责任、请先定义、你说的有道理但是、我们先把事实对齐、可以具体说说依据吗、可以展开说说吗；" +
-		"也不要用“这句话稳/这话稳/很稳/比之前的都重/比刚才重/我记下了/收下了/行，……/什么心思都写着/这句接得漂亮/认了/掂量/不拦/睡吧/声音没抖/很平/我跟你说”。"
+		"也不要用“这句话稳/这话稳/很稳/比之前的都重/比刚才重/我记下了/收下了/行，……/什么心思都写着/这句接得漂亮/认了/掂量/不拦/睡吧/声音没抖/很平/我跟你说”；" +
+		"不要用心理治疗师口吻：“你真正在意的是/先别纠结/把预算上限/写下来/我不替你做决定/我不替你下结论/不妨先/理性权衡/给自己留出/止损时间写下来”。"
 }
 
 // phrasePresent reports whether phrase occurs without being part of an ordinary

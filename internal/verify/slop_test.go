@@ -5,6 +5,79 @@ import (
 	"testing"
 )
 
+func TestContainsAISlopTherapistRegister(t *testing.T) {
+	blocked := []string{
+		"你真正在意的是价格，还是使用频率？",
+		"先别纠结买不买，先看成本。",
+		"把预算上限写下来。",
+		"把预算上限和止损时间写下来。",
+		"写下来，三个月后再看。",
+		"我不替你做决定。",
+		"我不替你下结论。",
+		"不妨先租一台试试。",
+		"你要理性权衡利弊。",
+		"给自己留出三个月的缓冲。",
+		"至少今晚，把止损时间写下来。",
+	}
+	for _, text := range blocked {
+		if !ContainsAISlop(text) {
+			t.Errorf("expected therapist slop in %q", text)
+		}
+	}
+}
+
+func TestPromptBlacklistMentionsTherapistPhrases(t *testing.T) {
+	blacklist := PromptBlacklist()
+	for _, phrase := range []string{
+		"你真正在意的是", "先别纠结", "把预算上限", "写下来",
+		"我不替你做决定", "我不替你下结论", "不妨先", "理性权衡",
+		"给自己留出", "止损时间写下来",
+	} {
+		if !strings.Contains(blacklist, phrase) {
+			t.Errorf("PromptBlacklist missing therapist phrase %q", phrase)
+		}
+	}
+}
+
+func TestSanitizeTextTherapistPhrasesBecomeNeutral(t *testing.T) {
+	cases := []string{
+		"你真正在意的是价格，还是使用频率？",
+		"先别纠结买不买，先看成本。",
+		"把预算上限和止损时间写下来。",
+		"我不替你做决定，你理性权衡吧。",
+		"不妨先给自己留出三个月的缓冲。",
+	}
+	for _, input := range cases {
+		got := SanitizeText(input)
+		if got == "" {
+			t.Errorf("SanitizeText(%q) returned empty", input)
+			continue
+		}
+		if ContainsAISlop(got) {
+			t.Errorf("SanitizeText(%q) still contains slop: %q", input, got)
+		}
+	}
+}
+
+func TestNormalTechnicalTextStillPassesTherapistRules(t *testing.T) {
+	allowed := []string{
+		"线上系统稳定性不能全靠 AI 保证。",
+		"稳定器、稳态和稳定性是三个不同概念。",
+		"确认了订单金额和退款政策。",
+		"我跟踪了三个月的二手成交价。",
+		"我把测试结果同步到了文档里。",
+		"这个方案的成本是 3000 元，周期 6 个月。",
+	}
+	for _, text := range allowed {
+		if ContainsAISlop(text) {
+			t.Errorf("normal technical sentence was flagged: %q", text)
+		}
+		if got := SanitizeText(text); got != text {
+			t.Errorf("SanitizeText(%q) = %q, want unchanged", text, got)
+		}
+	}
+}
+
 func TestContainsAISlopTypeA(t *testing.T) {
 	blocked := []string{
 		"诚然，这个方案更便宜。",
