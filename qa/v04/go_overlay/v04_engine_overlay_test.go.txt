@@ -1,0 +1,280 @@
+package engine
+
+// FanZheSou v0.4 zero-billable engine overlay tests.
+//
+// Injected with `go test -overlay` from qa/v04/go_overlay; no application file
+// is modified. These tests exercise the deterministic contract pieces that the
+// real-run harness cannot see: query-plan fairness, gap-query allocation,
+// missing-option fill, level-1 option isolation, minimum-cover cards, six cost
+// columns, honest unsourced costs, and the review/ad classifier.
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"fanzhesou/internal/model"
+	"fanzhesou/internal/search"
+)
+
+func modelDataset() model.DatasetStats {
+	return model.DatasetStats{}
+}
+
+func v04Plan() QueryPlan {
+	return QueryPlan{
+		Mode:       "compare",
+		CoreEntity: "显卡",
+		Options: []PlanOption{
+			{Label: "A卡", Expanded: "AMD Radeon 显卡", Queries: []string{"A卡 掉驱动 后悔", "A卡 光追 花屏 劝退"}},
+			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡", Queries: []string{"N卡 显存小 后悔", "N卡 供电 踩坑"}},
+		},
+	}
+}
+
+func v04Sentence(id, option, text string) search.AtomicSentence {
+	return search.AtomicSentence{
+		ID:         id,
+		SourceKey:  strings.SplitN(id, "_", 2)[0],
+		SentenceID: strings.SplitN(id, "_", 2)[1],
+		Text:       text,
+		Source: search.Candidate{
+			Option:     option,
+			Title:      "真实用户长测",
+			SourceKind: "zhihu_argument",
+			Votes:      100,
+			Year:       2026,
+		},
+	}
+}
+
+func v04Pool() []search.AtomicSentence {
+	return []search.AtomicSentence{
+		v04Sentence("P1_S1", "A卡", "更新驱动后直接黑屏，重装两次才好，最后只能回退旧版本。"),
+		v04Sentence("P1_S2", "A卡", "开光追以后帧数掉得厉害，折腾一晚上也没调稳定。"),
+		v04Sentence("P1_S3", "A卡", "游戏更新后花屏，要自己搜游戏名加 A 卡才能找到已知问题。"),
+		v04Sentence("P1_S4", "A卡", "掉驱动以后排查了两周，换过三条内存还是没解决。"),
+		v04Sentence("P2_S1", "N卡", "同价位只有 8G 显存，新游戏材质一开就爆显存，只能降纹理。"),
+		v04Sentence("P2_S2", "N卡", "12VHPWR 没插紧，接口烧了，售后说是人为损坏，扯皮很久。"),
+		v04Sentence("P3_S1", "N卡", "同性能要多掏一千多，光追和 DLSS 的钱最后都算在卡价里。"),
+		v04Sentence("P3_S2", "N卡", "新卡驱动也会偶发掉帧，只能等下一版驱动修复。"),
+	}
+}
+
+func v04Point(id, option, title string, ids ...string) generatedPoint {
+	return generatedPoint{
+		ID:            id,
+		Option:        option,
+		Title:         title,
+		Detail:        "原句直接描述了这一代价，和你的使用场景对得上。",
+		EvidenceIDs:   ids,
+		SupportReason: "原句直接描述了这一代价。",
+		UserMatch:     "hit",
+		MatchReason:   "对应澄清回答：更怕这种后悔。",
+	}
+}
+
+func v04Cost(id, option, kind, value string, ids ...string) generatedCost {
+	return generatedCost{
+		ID:            id,
+		Option:        option,
+		Kind:          kind,
+		Value:         value,
+		EvidenceIDs:   ids,
+		SupportReason: "原句提到了这项代价。",
+		UserMatch:     "hit",
+		MatchReason:   "对应澄清回答。",
+	}
+}
+
+func countOptionPoints(points []generatedPoint, option string) int {
+	count := 0
+	for _, point := range points {
+		if point.Option == option {
+			count++
+		}
+	}
+	return count
+}
+
+// Regression: compare queries must alternate options. With the current planner
+// order (A1,A2,N1,N2), the pre-probe reuse that drops queries[0] leaves one A
+// angle and two N angles, and starves the A side when the 6-query cap binds.
+func TestV04CompareQueriesInterleaveOptions(t *testing.T) {
+	plan := v04Plan()
+	got := plan.queries()
+	if len(got) != 4 {
+		t.Fatalf("expected 4 queries, got %d: %#v", len(got), got)
+	}
+	wantOptions := []string{"A卡", "N卡", "A卡", "N卡"}
+	for index, query := range got {
+		if query.Option != wantOptions[index] {
+			t.Fatalf("query %d option = %q, want %q; order=%#v", index, query.Option, wantOptions[index], got)
+		}
+	}
+}
+
+// Regression: when both options are deficient, the 2-query gap budget must not
+// be monopolised by the first option because its cost columns are unsourced.
+func TestV04GapQueriesBalanceBothOptions(t *testing.T) {
+	plan := v04Plan()
+	accepted := level1Result{Points: []generatedPoint{
+		v04Point("p1", "A卡", "掉驱动", "P1_S1"),
+		v04Point("p2", "A卡", "光追不稳", "P1_S2"),
+	}}
+	gap := computeGaps(plan, accepted, nil)
+	if len(gap.Queries) == 0 || len(gap.Queries) > 2 {
+		t.Fatalf("gap queries must be 1-2, got %#v", gap.Queries)
+	}
+	joined := strings.Join(gap.Queries, " | ")
+	if !strings.Contains(joined, "N卡") {
+		t.Fatalf("N卡 has 0 points but no N卡 gap query: %#v (items=%#v)", gap.Queries, gap.Items)
+	}
+}
+
+// A missing option must be fillable from the same atomic pool before spending a
+// gap-search call.
+func TestV04FillMissingPointsFillsMissingOption(t *testing.T) {
+	plan := v04Plan()
+	pool := v04Pool()
+	accepted := level1Result{Points: []generatedPoint{
+		v04Point("p1", "A卡", "掉驱动", "P1_S1"),
+		v04Point("p2", "A卡", "光追不稳", "P1_S2"),
+	}}
+	filled := fillMissingPoints(plan, pool, accepted)
+	if countOptionPoints(filled.Points, "N卡") < 2 {
+		t.Fatalf("expected >=2 N卡 fill points, got %d (%#v)", countOptionPoints(filled.Points, "N卡"), filled.Points)
+	}
+	for _, point := range filled.Points {
+		if countOptionPoints(filled.Points, point.Option) > 3 {
+			t.Fatalf("option %s over-filled: %d", point.Option, countOptionPoints(filled.Points, point.Option))
+		}
+	}
+}
+
+// A point may only use sentences attributed to its own option.
+func TestV04Level1RejectsCrossOptionEvidence(t *testing.T) {
+	plan := v04Plan()
+	pool := []search.AtomicSentence{v04Sentence("P2_S1", "N卡", "同价位只有 8G 显存，新游戏容易爆显存。")}
+	payload := generationPayload{Points: []generatedPoint{
+		v04Point("p1", "A卡", "显存不够", "P2_S1"),
+	}}
+	result := level1Filter(payload, plan, pool)
+	if len(result.Points) != 0 {
+		t.Fatalf("cross-option evidence must be rejected, got %#v", result.Points)
+	}
+	if result.Stats.Level1Rejected == 0 {
+		t.Fatalf("level1 rejected count did not increase")
+	}
+}
+
+// Minimum-cover cards, 1:1 citations, per-option coverage, and six cost columns.
+func TestV04FinalizeBuildKeepsCoverageAndSixCostColumns(t *testing.T) {
+	plan := v04Plan()
+	pool := v04Pool()
+	accepted := level1Result{
+		Points: []generatedPoint{
+			v04Point("p1", "A卡", "掉驱动", "P1_S1"),
+			v04Point("p2", "A卡", "光追不稳", "P1_S2"),
+			v04Point("p3", "N卡", "显存不够", "P2_S1"),
+			v04Point("p4", "N卡", "供电风险", "P2_S2"),
+		},
+		Costs: []generatedCost{
+			v04Cost("c1", "A卡", "money", "换卡折价约 800 元", "P1_S1"),
+			v04Cost("c2", "A卡", "time", "驱动折腾约两个晚上", "P1_S2"),
+			v04Cost("c3", "A卡", "effort", "回退驱动、排查黑屏", "P1_S3"),
+			v04Cost("c4", "N卡", "money", "同价位溢价约 1000 元", "P3_S1"),
+			v04Cost("c5", "N卡", "time", "降纹理约一小时", "P2_S1"),
+			v04Cost("c6", "N卡", "effort", "查供电、换线、和售后扯皮", "P2_S2"),
+		},
+	}
+	now := time.Now()
+	cards, points, _, optionRegrets, summary, _ := finalizeBuild(plan, accepted, pool, modelDataset(), now, accepted.Stats)
+	if len(cards) < 3 || len(cards) > 8 {
+		t.Fatalf("cards = %d, want 3-8", len(cards))
+	}
+	if len(points) != 4 {
+		t.Fatalf("points = %d, want 4", len(points))
+	}
+	for index, point := range points {
+		if len(point.Citations) == 0 || len(point.EvidenceIDs) == 0 {
+			t.Fatalf("point %d has no citations/evidence_ids: %#v", index, point)
+		}
+		if !strings.Contains(point.Detail, "[") {
+			t.Fatalf("point %d detail lacks [n] citations: %q", index, point.Detail)
+		}
+	}
+	if len(optionRegrets) != 2 {
+		t.Fatalf("option regret groups = %d, want 2", len(optionRegrets))
+	}
+	for _, group := range optionRegrets {
+		if len(group.RegretPoints) < 2 || len(group.RegretPoints) > 3 {
+			t.Fatalf("option %s points = %d, want 2-3", group.Option.Label, len(group.RegretPoints))
+		}
+		cost := group.RegretCost
+		if strings.TrimSpace(cost.Money) == "" || strings.TrimSpace(cost.Time) == "" || strings.TrimSpace(cost.Effort) == "" {
+			t.Fatalf("option %s missing a cost column: %#v", group.Option.Label, cost)
+		}
+		if cost.MoneyEvidence == nil || cost.TimeEvidence == nil || cost.EffortEvidence == nil {
+			t.Fatalf("option %s cost evidence link missing: %#v", group.Option.Label, cost)
+		}
+	}
+	if !strings.Contains(summary, "A卡") || !strings.Contains(summary, "N卡") {
+		t.Fatalf("summary misses one option: %q", summary)
+	}
+}
+
+// Honest unsourced cost values must survive level 1 and render as the fallback,
+// never as a fabricated evidence link.
+func TestV04HonestUnsourcedCostSurvives(t *testing.T) {
+	plan := v04Plan()
+	pool := v04Pool()
+	payload := generationPayload{Costs: []generatedCost{
+		v04Cost("c1", "A卡", "money", "暂未查到公开实例，需自行核实"),
+	}}
+	level1 := level1Filter(payload, plan, pool)
+	if len(level1.Costs) != 1 {
+		t.Fatalf("honest unsourced cost rejected: %#v", level1.Costs)
+	}
+	_, _, _, optionRegrets, _, _ := finalizeBuild(plan, level1, pool, modelDataset(), time.Now(), level1.Stats)
+	if len(optionRegrets) == 0 {
+		t.Fatalf("no option regrets")
+	}
+	cost := optionRegrets[0].RegretCost
+	if cost.Money != "暂未查到公开实例，需自行核实" {
+		t.Fatalf("unsourced money = %q, want honest fallback", cost.Money)
+	}
+	if cost.MoneyEvidence != nil {
+		t.Fatalf("unsourced money must not have an evidence link: %#v", cost.MoneyEvidence)
+	}
+}
+
+// The review/ad classifier must reject the buying-guide titles that leaked into
+// the first v0.4 real runs.
+func TestV04ReviewClassifierRejectsBuyingGuideTitles(t *testing.T) {
+	titles := []string{
+		"2026年10月显卡选购推荐 - 知乎",
+		"26年3月,什么显卡值得买?(含天梯图) - 知乎",
+		"科沃斯T90S Pro扫地机器人深度体验报告|扫拖机器人为什么首选滚筒洗地?科沃斯的滚筒强在哪? - 知乎",
+	}
+	for _, title := range titles {
+		if !search.IsReviewOrAd(title, "正文是常规产品介绍") {
+			t.Errorf("buying-guide title not classified as review/ad: %q", title)
+		}
+	}
+	if search.IsReviewOrAd("AMD显卡7800XT掉驱动记录 - 知乎", "更新驱动后直接黑屏，重装两次才好。") {
+		t.Errorf("genuine personal regret post misclassified as review/ad")
+	}
+}
+
+// maxCards is part of the contract and must match the published 3-8 / <=6 rule.
+func TestV04MaxCards(t *testing.T) {
+	compare := v04Plan()
+	if got := compare.maxCards(); got != 8 {
+		t.Fatalf("compare maxCards = %d, want 8", got)
+	}
+	buy := QueryPlan{Mode: "buy_or_not"}
+	if got := buy.maxCards(); got != 6 {
+		t.Fatalf("buy maxCards = %d, want 6", got)
+	}
+}
