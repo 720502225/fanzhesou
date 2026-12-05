@@ -1,0 +1,514 @@
+// Package search owns the v0.3 evidence funnel shared by Search and Clarify:
+// the review/ad classifier, the numbered sentence arrays ([S1]..[Sn] /
+// [C1]..[Ck]), the exact quote-by-id extractor, comment rescue and the final
+// top-3 selection.
+//
+// The package is deliberately model-independent: it never calls an LLM, never
+// touches the network and never rewrites a source sentence. Everything here is
+// deterministic so an AI selection can be validated against the original text.
+package search
+
+import (
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode"
+
+	"fanzhesou/internal/verify"
+)
+
+// SplitSentence is one exact, numbered source sentence. Text is always the
+// original substring (only outer whitespace is trimmed), never a paraphrase.
+type SplitSentence struct {
+	ID   string // S1..Sn for answer bodies, C1..Ck for comment samples
+	Text string
+}
+
+// Candidate is one evidence source that can become a card. A review/ad Zhihu
+// item never contributes its body; only its rescued comment samples are used and
+// SourceKind is then zhihu_comment.
+type Candidate struct {
+	Key          string // stable AI-facing id: k1..kn
+	ContentID    string
+	Title        string
+	URL          string
+	SourceKind   string // zhihu_argument | zhihu_comment | global
+	Body         string // answer body; empty for rescued-comment candidates
+	Comments     []string
+	Votes        int
+	Year         int
+	Author       string
+	Published    time.Time
+	IsReviewOrAd bool
+	Sentences    []SplitSentence
+	FromZhihu    bool
+
+	// Quote/QuoteID are filled after the AI selection (or by the deterministic
+	// fallback) and hold the exact original sentence that becomes the card quote.
+	Quote   string
+	QuoteID string
+}
+
+// SourceItem is the normalized input to BuildCandidates. It exists so the
+// engine can feed Zhihu search items (and any other retrieval source) without
+// this package importing a network client.
+type SourceItem struct {
+	ContentID string
+	Title     string
+	URL       string
+	Body      string
+	Comments  []string
+	Votes     int
+	Year      int
+	Author    string
+	Published time.Time
+	IsGlobal  bool
+}
+
+const (
+	// maxSentenceRunes is the upper bound of one window. Longer paragraphs are
+	// split into natural 20-68 rune windows.
+	maxSentenceRunes = 68
+	minSentenceRunes = 20
+	// maxRescuedComments is the contract cap: at most 3 CommentInfoList samples.
+	maxRescuedComments = 3
+	// maxRescuedCommentSentences bounds the comment sentence array so a single
+	// long comment cannot flood the AI selection prompt.
+	maxRescuedCommentSentences = 6
+	// BuildCandidates keeps the prompt bounded: 9 Zhihu candidates plus 3 global
+	// fallback candidates.
+	maxZhihuCandidates  = 9
+	maxGlobalCandidates = 3
+)
+
+// reviewWords are commercial-review / buying-guide markers. A title hit alone is
+// enough; a body needs two hits so a genuine regret post that mentions "导购" or
+// "测评" once while complaining is not discarded.
+var reviewWords = []string{
+	"横评", "实测对比", "评测", "测评", "推荐榜", "排行榜", "榜单",
+	"选购指南", "选购攻略", "选购清单", "保姆级", "闭眼入", "清单推荐",
+	"好物推荐", "品牌推荐", "种草", "导购", "参数对比", "多型号", "参数表",
+	"top5", "top 5", "top10", "top 10",
+	"优惠券", "国补", "领券", "618", "双11", "双十一", "购物节", "红黑榜",
+}
+
+// adPhrases are unambiguous commercial disclosures. Any single occurrence makes
+// the item an ad, regardless of how many review words it also carries.
+var adPhrases = []string{
+	"本文为广告", "广告推广", "商务合作请联系", "点击购买", "购买链接",
+	"领券下单", "优惠码", "赞助内容", "带货佣金", "下单立减", "限时优惠",
+	"官方旗舰店", "品牌方提供",
+}
+
+// IsReviewOrAd applies the hard review/ad classifier. Review/ad items must not
+// contribute their answer body as regret evidence; Search may still rescue their
+// comment samples via RescueComments.
+func IsReviewOrAd(title, body string) bool {
+	title = strings.ToLower(strings.TrimSpace(title))
+	body = strings.ToLower(strings.TrimSpace(body))
+	if title == "" && body == "" {
+		return false
+	}
+	haystack := title + "\n" + body
+	for _, phrase := range adPhrases {
+		if strings.Contains(haystack, phrase) {
+			return true
+		}
+	}
+	titleHits, bodyHits := 0, 0
+	for _, word := range reviewWords {
+		if strings.Contains(title, word) {
+			titleHits++
+			continue // one title hit is already decisive; keep the body count honest
+		}
+		if strings.Contains(body, word) {
+			bodyHits++
+		}
+	}
+	return titleHits >= 1 || bodyHits >= 2
+}
+
+var (
+	// rawSentenceRE splits on Chinese sentence enders, exclamation/question
+	// marks, semicolons and newlines, keeping the punctuation on the sentence.
+	rawSentenceRE = regexp.MustCompile(`[^。！？!?；;\n]+[。！？!?；;]?`)
+	windowPunct   = "。！？!?；;，,、：:）)】」』 "
+)
+
+// SplitNumbered breaks a source text into numbered sentences [prefix]1..n.
+// Low-value lines (short slogans, greetings, parameter-only spec dumps) are
+// dropped before numbering, so an AI sees a contiguous, exact array.
+func SplitNumbered(text, prefix string) []SplitSentence {
+	return splitNumberedFrom(text, prefix, 1)
+}
+
+func splitNumberedFrom(text, prefix string, start int) []SplitSentence {
+	text = cleanSourceText(text)
+	if text == "" {
+		return nil
+	}
+	parts := rawSentenceRE.FindAllString(text, -1)
+	out := make([]SplitSentence, 0, len(parts))
+	seen := map[string]bool{}
+	for _, part := range parts {
+		part = trimSentence(part)
+		if part == "" {
+			continue
+		}
+		for _, sentence := range windowsFor(part) {
+			sentence = trimSentence(sentence)
+			if sentence == "" || IsLowValueSentence(sentence) || seen[sentence] {
+				continue
+			}
+			seen[sentence] = true
+			out = append(out, SplitSentence{ID: prefix + itoa(start+len(out)), Text: sentence})
+		}
+	}
+	return out
+}
+
+// windowsFor turns one raw sentence block into 20-68 rune windows. The final
+// window is merged/adjusted so a dangling <20 rune tail is never emitted alone.
+func windowsFor(sentence string) []string {
+	runes := []rune(sentence)
+	if len(runes) <= maxSentenceRunes {
+		return []string{sentence}
+	}
+	var out []string
+	for len(runes) > maxSentenceRunes {
+		cut := maxSentenceRunes
+		for index := maxSentenceRunes; index >= minSentenceRunes; index-- {
+			if strings.ContainsRune(windowPunct, runes[index-1]) {
+				cut = index
+				break
+			}
+		}
+		remaining := len(runes) - cut
+		if remaining > 0 && remaining < minSentenceRunes {
+			if len(runes)-minSentenceRunes >= minSentenceRunes {
+				cut = len(runes) - minSentenceRunes
+			}
+		}
+		out = append(out, string(runes[:cut]))
+		runes = runes[cut:]
+	}
+	if len(runes) > 0 {
+		out = append(out, string(runes))
+	}
+	return out
+}
+
+func trimSentence(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimLeft(s, "　 \t，,、；;：:")
+	return strings.TrimSpace(s)
+}
+
+// RescueComments converts up to three CommentInfoList samples into numbered
+// [C1]..[Ck] sentences. Comments without a concrete loss/cause are dropped, and
+// the total is capped so a single thread cannot dominate the prompt. A review/ad
+// article whose comments produce no usable sentence yields nil (no card).
+func RescueComments(comments []string) []SplitSentence {
+	if len(comments) == 0 {
+		return nil
+	}
+	var out []SplitSentence
+	seen := map[string]bool{}
+	rescuedComments := 0
+	for _, raw := range comments {
+		if rescuedComments >= maxRescuedComments || len(out) >= maxRescuedCommentSentences {
+			break
+		}
+		text := cleanSourceText(raw)
+		if text == "" {
+			continue
+		}
+		contributed := false
+		for _, part := range rawSentenceRE.FindAllString(text, -1) {
+			part = trimSentence(part)
+			if part == "" {
+				continue
+			}
+			for _, sentence := range windowsFor(part) {
+				sentence = trimSentence(sentence)
+				if sentence == "" || IsLowValueSentence(sentence) || seen[sentence] {
+					continue
+				}
+				seen[sentence] = true
+				contributed = true
+				out = append(out, SplitSentence{ID: "C" + itoa(len(out)+1), Text: sentence})
+				if len(out) >= maxRescuedCommentSentences {
+					return out
+				}
+			}
+		}
+		if contributed {
+			rescuedComments++
+		}
+	}
+	return out
+}
+
+var sloganPhrases = []string{
+	"后悔死了", "千万别买", "太坑了", "谁买谁后悔", "垃圾", "避雷", "血亏",
+	"气死", "无语", "智商税", "冤种", "别交智商税", "买了就后悔", "劝退所有人",
+}
+
+var greetingPrefixes = []string{
+	"谢邀", "泻药", "先说结论", "利益相关", "匿了", "不请自来", "人在美国",
+	"刚下飞机", "以上", "码字不易", "更新一下", "利益无关",
+}
+
+// IsLowValueSentence rejects pure emotional slogans, greetings, and
+// parameter-only spec lines that contain no loss or cause. A short line is kept
+// only when it names a concrete cost (>=8 runes).
+func IsLowValueSentence(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	runes := []rune(s)
+	length := len(runes)
+	trimmed := strings.TrimRight(s, "。！？!?；; ")
+	for _, greeting := range greetingPrefixes {
+		if strings.HasPrefix(trimmed, greeting) {
+			return true
+		}
+	}
+	if isParameterOnly(s) {
+		return true
+	}
+	emotional := false
+	for _, slogan := range sloganPhrases {
+		if strings.Contains(s, slogan) {
+			emotional = true
+			break
+		}
+	}
+	if length < 12 {
+		return !hasConcreteLoss(s) || length < 8
+	}
+	if emotional && !hasConcreteLoss(s) {
+		return true
+	}
+	return false
+}
+
+func hasConcreteLoss(s string) bool {
+	for _, word := range []string{
+		"因为", "结果", "后来", "最后", "退", "修", "坏", "故障", "贵", "花了",
+		"损失", "浪费", "麻烦", "时间", "耗材", "噪音", "吵", "兼容", "售后",
+		"闲置", "吃灰", "换", "卡", "掉", "延", "重", "脏", "堵", "折价", "二手",
+		"转卖", "超支", "预算", "鸡肋", "不实用", "清理", "维护", "搬家", "占地方",
+	} {
+		if strings.Contains(s, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// isParameterOnly detects spec-sheet lines such as "吸力8000Pa，续航180分钟" or
+// "尺寸350×350×100mm，重量4.5kg" that name numbers but no loss or cause.
+func isParameterOnly(s string) bool {
+	runes := []rune(s)
+	han, digits, latin := 0, 0, 0
+	for _, r := range runes {
+		switch {
+		case unicode.Is(unicode.Han, r):
+			han++
+		case r >= '0' && r <= '9':
+			digits++
+		case (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+			latin++
+		}
+	}
+	if digits == 0 {
+		return false
+	}
+	lower := strings.ToLower(s)
+	spec := false
+	for _, word := range []string{
+		"吸力", "pa", "续航", "分钟", "mah", "尺寸", "重量", "kg", "功率",
+		"w", "容量", "升", "l", "分辨率", "刷新率", "hz", "英寸", "参数",
+		"电压", "电池", "型号", "mm", "cm", "db", "分贝", "转速", "档位",
+	} {
+		if strings.Contains(lower, word) {
+			spec = true
+			break
+		}
+	}
+	if spec && han*2 <= len(runes) {
+		return true
+	}
+	// "8000Pa 180分钟 350×350" style dumps: almost no prose at all.
+	if han <= 4 && digits >= 4 {
+		return true
+	}
+	return false
+}
+
+// PainScore ranks how concrete and loss-bearing one sentence is. It is used for
+// the exact-id fallback and for deterministic global fallback ordering.
+func PainScore(s string) int {
+	s = strings.TrimSpace(s)
+	if s == "" || IsLowValueSentence(s) {
+		return 0
+	}
+	score := 0
+	for _, word := range []string{
+		"后悔", "踩坑", "劝退", "翻车", "闲置", "吃灰", "浪费", "退", "维修",
+		"维护", "坏", "故障", "贵", "超支", "花了", "损失", "麻烦", "耗材",
+		"噪音", "吵", "脏", "清理", "堵", "卡", "占地方", "折价", "二手",
+		"转卖", "鸡肋", "不实用", "时间", "兼容", "售后", "搬家",
+	} {
+		if strings.Contains(s, word) {
+			score++
+		}
+	}
+	if score > 5 {
+		score = 5
+	}
+	if hasASCIIDigit(s) {
+		score += 2
+	}
+	for _, cause := range []string{"因为", "结果", "后来", "最后", "才发现", "一开始"} {
+		if strings.Contains(s, cause) {
+			score++
+			break
+		}
+	}
+	if len([]rune(s)) >= 20 {
+		score++
+	}
+	return score
+}
+
+func hasASCIIDigit(s string) bool {
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			return true
+		}
+	}
+	return false
+}
+
+// PickByID extracts one exact sentence by its numbered ID. When the ID is empty
+// or unknown, it falls back to the highest-PainScore sentence (never a rewrite).
+func PickByID(sentences []SplitSentence, id string) (SplitSentence, bool) {
+	id = strings.TrimSpace(id)
+	if id != "" {
+		for _, sentence := range sentences {
+			if strings.EqualFold(sentence.ID, id) {
+				return sentence, true
+			}
+		}
+	}
+	best := SplitSentence{}
+	bestScore := -1
+	for _, sentence := range sentences {
+		if strings.TrimSpace(sentence.Text) == "" || IsLowValueSentence(sentence.Text) {
+			continue
+		}
+		score := PainScore(sentence.Text)
+		if score > bestScore {
+			best, bestScore = sentence, score
+		}
+	}
+	if best.Text == "" {
+		return SplitSentence{}, false
+	}
+	return best, true
+}
+
+// TopThree orders selected candidates and returns at most three cards: Zhihu
+// arguments/comments first, ordered by VoteUpCount, then global user complaints
+// by quality (PainScore of the picked quote, then votes). URLs are de-duplicated;
+// a candidate without a selected quote is never returned.
+func TopThree(candidates []Candidate) []Candidate {
+	eligible := make([]Candidate, 0, len(candidates))
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate.URL) == "" || strings.TrimSpace(candidate.Quote) == "" {
+			continue
+		}
+		eligible = append(eligible, candidate)
+	}
+	sort.SliceStable(eligible, func(i, j int) bool {
+		left, right := eligible[i], eligible[j]
+		if left.FromZhihu != right.FromZhihu {
+			return left.FromZhihu
+		}
+		if left.FromZhihu {
+			if left.Votes != right.Votes {
+				return left.Votes > right.Votes
+			}
+			if leftScore, rightScore := PainScore(left.Quote), PainScore(right.Quote); leftScore != rightScore {
+				return leftScore > rightScore
+			}
+			if left.Year != right.Year {
+				return left.Year > right.Year
+			}
+			return left.ContentID < right.ContentID
+		}
+		if leftScore, rightScore := PainScore(left.Quote), PainScore(right.Quote); leftScore != rightScore {
+			return leftScore > rightScore
+		}
+		if left.Votes != right.Votes {
+			return left.Votes > right.Votes
+		}
+		if left.Year != right.Year {
+			return left.Year > right.Year
+		}
+		return left.ContentID < right.ContentID
+	})
+	seen := map[string]bool{}
+	out := make([]Candidate, 0, 3)
+	for _, candidate := range eligible {
+		key := verify.NormalizeURL(candidate.URL)
+		if key == "" {
+			key = strings.TrimSpace(candidate.URL)
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, candidate)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
+}
+
+// cleanSourceText removes the few markup fragments the Zhihu client can leave in
+// summaries and comments, then normalizes whitespace.
+func cleanSourceText(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	for _, marker := range []string{"<br>", "<br/>", "<br />", "</p>", "<p>", "</em>", "<em>"} {
+		s = strings.ReplaceAll(s, marker, " ")
+	}
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u200b', '\u200c', '\u200d', '\ufeff', '\u00a0':
+			return ' '
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b [8]byte
+	i := len(b)
+	for n > 0 {
+		i--
+		b[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(b[i:])
+}

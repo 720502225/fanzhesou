@@ -97,3 +97,42 @@ Official:
 - Real Zhihu acceptance calls ≤40 total for this build; daily caps configurable 4000/4000/80/80/5000.
 - MySQL schema exactly product tables: `decisions`, `decision_feedback`, `decision_messages` (+ optional `decision_events`), FULLTEXT ngram on feedback topic/summary/complaint. No fake stats.
 - Frontend Claude-style tokens from user spec; no iframe zhihu; `window.open(cleanUrl,'fanzhesou_zhihu_sidecar',features)` and reuse; validated https.
+
+---
+
+# v0.3 Addendum — evidence funnel, grounded clarify, human future-self
+
+## EvidenceFunnel
+- New `internal/search/filter.go`: review/ad classifier, sentence splitter [S1..Sn]/[C1..Ck], exact quote-by-id, comment rescue, top-3 selection.
+- Queries are first-person regret language; banned words: 测评/评测/推荐/排行榜/选购指南/对比/横评/实测/闭眼入/保姆级.
+- For every zhihu item: if title/body review/ad => exclude answer body, BUT extract up to 3 CommentInfoList samples as `source_kind="zhihu_comment"` candidates, retaining Url/Title/VoteUpCount/date.
+- AI selection input includes numbered sentences and comments per candidate. It must return per candidate: `is_real_regret` bool, `regret_sentence_id` "S7"/"C2". Go extracts that exact ID verbatim; out-of-range falls back to highest pain/detail score.
+- Drop <12-rune pure slogans/greetings/parameter-only lines. Long paragraphs split into 20–68-rune natural windows.
+- Exactly 3 cards when possible: real regret Zhihu answers+comments sorted by VoteUpCount top3; if fewer, fill from global_search user-complaint candidates (same review filter + sentence selection), quality order. Never fabricate; fewer is allowed only if sources truly insufficient.
+- Card additions: `quote` (one sentence), `source_kind` (`zhihu_argument|zhihu_comment|global`), `highlight_quote` same as quote; content_text kept for reader. Existing summary may carry context but UI must render quote only.
+- AI does not rewrite the quote; it only selects the sentence ID. Cards display quote, max 2 lines (`-webkit-line-clamp:2`), source label/year/votes/title/link.
+
+## Clarify pre-probe
+- Before generating questions, Clarify concurrently (≤1.8s):
+  (a) `Store.FeedbackForTopic(topic)` real feedback complaints;
+  (b) one `zhihu_search` `f"{core} 后悔 劝退 踩坑"` Count=8.
+- Cache raw zhihu response in Redis at `engine:preprobe:v1:<sha256(decision_text)>` TT6h and return it to Search, which MUST reuse it as one of its 3 zhihu queries (no extra quota).
+- Extract `<regret_signals>` (real titles/body snippets/comments + feedback complaints) into Clarify Prompt. Questions must be domain-specific, no generic cash-percentage/resale-loss template. Validation accepts any concrete, non-identity, non-slop 2–3 questions with 3–4 specific mutually exclusive chips.
+- If pre-probe fails/times out, generate domain-specific questions from decision text + deterministic scenario bank; degraded=true.
+
+## Future-self
+- buildSimulateUserPrompt MUST include decision.Clarify answers, result.RegretPoints, result.ExitCost, evidence cards, history, current message.
+- Role: the user six months ago made same decision and now pays the price; first-person "我半年前也..." grounded in the exact user situation and 1–2 specific regret/exit costs, cite [n].
+- Round 1/2 must end with a question mark (？/?); round 3 natural cost-based close, no consultant template.
+- Go `validSimReply` enforces question mark rounds 1/2; fallback rewrites.
+- Add AI-therapist slop: 你真正在意的是/先别纠结/把预算上限/写下来/我不替你做决定/我不替你下结论/不妨先/理性权衡/给自己留出/止损时间写下来.
+
+## Web
+- Exactly 3 compact evidence cards, only one quote in serif 2-line clamp with 2px terracotta rule, metadata label 知乎真实吐槽/知乎高赞评论/外站反馈·host + year + votes.
+- Click card/link/[n]: left panel narrows to 44%; right reader highlights quote with `<mark class="fzs-quote-flash">`, `scrollIntoView({block:'center',behavior:'smooth'})`, 2 soft terracotta flashes `@keyframes fzsFlash`. Sidecar `window.open(cleanUrl + '#:~:text=' + encodeURIComponent(cleanSnippet), 'fanzhesou_zhihu_sidecar', features)`, snippet 12–24 clean chars; named window reuse; no noopener.
+- Home categories: 消费大件/职业升学/技术选型/生活大事 real personal decision pool + pinned existing feedback topics; hot_list only if strict personal-executable filter (otherwise omit, no macro news).
+
+## Acceptance
+- Real cases: (1) N卡 vs A卡 + 想玩未发售 GTA6; (2) 租房养猫扫地机器人. Verify domain questions, exactly 3 quote cards, no review/ad, comment rescue, 3-round twin with questions rounds 1/2 and no therapist slop, text fragment URL, reader highlight, 1440/400.
+- docs/METRICS_REPORT.md: cold/warm search, SingleFlight saved calls, AI-slop block rate, free-2 concurrent idempotence, BYOK zero leak, cancel latency.
+- go vet/test-race, real browser E2E, tag v0.3.0; total real Zhihu calls ≤40.

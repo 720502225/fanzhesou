@@ -18,6 +18,9 @@ func TestDeriveTopicKeepsProductNotBudgetClause(t *testing.T) {
 		{"该不该辞职去读研", "辞职去读研"},
 		{"要不要买一台咖啡机", "咖啡机"},
 		{"要不要买一台扫拖一体机", "扫地机器人"},
+		{"预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？", "显卡"},
+		{"想买N卡还是A卡，主要玩GTA6", "显卡"},
+		{"N 卡还是 A 卡，哪个更值", "显卡"},
 		{"4000元预算", "这个决定"},
 		{"家里有猫", "这个决定"},
 	}
@@ -54,6 +57,23 @@ func TestRelevanceRequiresProductKeywordNotBigramNoise(t *testing.T) {
 	}
 	if relevanceScore(fakeItemForRelevance("扫地机器人 真实体验", "用了一个月，清理麻烦。"), "扫地机器人", false) == 0 {
 		t.Fatal("robot-vacuum card should be relevant")
+	}
+}
+
+func TestGPURelevanceRejectsUnrelatedRegretPosts(t *testing.T) {
+	unrelated := fakeItemForRelevance(
+		"你的负债有多少? - 知乎",
+		"2020年开始投资股市炒短线想挣快钱已经清仓亏损，后悔没有早点止损。",
+	)
+	if relevanceScore(unrelated, "显卡", false) != 0 {
+		t.Fatal("unrelated regret post must not become GPU evidence")
+	}
+	gpu := fakeItemForRelevance(
+		"RTX 5070 买后后悔，显存和光追才是坑",
+		"为了 GTA6 提前换卡，结果发现 8G 显存根本不够用。",
+	)
+	if relevanceScore(gpu, "显卡", false) == 0 {
+		t.Fatal("GPU post should pass the GPU relevance gate")
 	}
 }
 

@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sync/singleflight"
+
 	"fanzhesou/internal/gateway"
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/verify"
@@ -29,11 +31,13 @@ const (
 	searchCacheTTL  = 6 * time.Hour
 	clarifyCacheTTL = 6 * time.Hour
 
-	minEvidenceCards = 6
-	maxEvidenceCards = 10
+	// v0.3 evidence funnel: exactly three quote-only cards (fewer is honest when
+	// sources are truly insufficient, never zero-by-fabrication).
+	minEvidenceCards = 3
+	maxEvidenceCards = 3
 
-	// maxZhihuCallsPerDecision is the product hard budget for one search. The
-	// zhihu client also enforces its own local daily quota.
+	// maxZhihuCallsPerDecision is the product hard budget for one search: at most
+	// three zhihu_search dispatches plus at most two global_search dispatches.
 	maxZhihuCallsPerDecision = 5
 )
 
@@ -76,6 +80,11 @@ type Service struct {
 	provider         gateway.Provider
 	providerInjected bool
 	now              func() time.Time
+
+	// flight collapses concurrent identical cold retrievals. The key is
+	// topic+answers (never the user key), so two users opening the same decision
+	// share one upstream Zhihu/LLM fan-out.
+	flight singleflight.Group
 }
 
 // New builds a Service. It performs no network I/O and never panics.

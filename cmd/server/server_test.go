@@ -219,7 +219,7 @@ func (e *testEnv) createDecisionAs(cookies []*http.Cookie) (string, []*http.Cook
 	return resp.DecisionID, []*http.Cookie{uid}
 }
 
-func TestHotDecisionsEvergreenFallback(t *testing.T) {
+func TestHotDecisionsCuratedFallbackIsFourCategories(t *testing.T) {
 	env := newTestEnv(t, nil, nil)
 	w := env.do(httpRequest{method: http.MethodGet, path: "/api/v1/hot-decisions"})
 	if w.Code != http.StatusOK {
@@ -229,18 +229,28 @@ func TestHotDecisionsEvergreenFallback(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("json: %v body=%s", err, w.Body.String())
 	}
-	if len(resp.Items) < 3 {
-		t.Fatalf("items = %d, want >= 3 evergreen", len(resp.Items))
+	if len(resp.Items) < hotPoolMin || len(resp.Items) > hotPoolMax {
+		t.Fatalf("items = %d, want %d..%d", len(resp.Items), hotPoolMin, hotPoolMax)
 	}
+	categories := map[string]bool{}
 	kinds := map[string]int{}
 	for _, item := range resp.Items {
 		kinds[item.Kind]++
+		categories[item.Category] = true
 		if !strings.HasPrefix(item.URL, "https://") {
 			t.Fatalf("unsafe url %q", item.URL)
 		}
+		if item.Category == "" || item.Hint == "" || item.DecisionHint == "" {
+			t.Fatalf("hot item missing v0.3 fields: %+v", item)
+		}
 	}
-	if kinds["evergreen"] != 3 {
-		t.Fatalf("evergreen count = %d", kinds["evergreen"])
+	for _, category := range hotCategoryOrder() {
+		if !categories[category] {
+			t.Fatalf("missing category %q: %+v", category, resp.Items)
+		}
+	}
+	if kinds["evergreen"] != 3 || kinds["hot"] != 4 {
+		t.Fatalf("curated kinds = hot:%d evergreen:%d, want 4/3", kinds["hot"], kinds["evergreen"])
 	}
 	if !resp.Degraded || resp.Cached {
 		t.Fatalf("degraded/cached = %v/%v, want true/false", resp.Degraded, resp.Cached)
@@ -253,7 +263,10 @@ func TestHotDecisionsEvergreenFallback(t *testing.T) {
 		t.Fatal("second hot-decisions call must be cached")
 	}
 	if !resp2.Degraded {
-		t.Fatal("cached evergreen-only response must stay degraded=true")
+		t.Fatal("cached curated-only response must stay degraded=true")
+	}
+	if len(resp2.Items) != len(resp.Items) {
+		t.Fatalf("cached items = %d, want %d", len(resp2.Items), len(resp.Items))
 	}
 }
 

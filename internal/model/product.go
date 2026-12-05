@@ -65,8 +65,10 @@ type EvidenceCard struct {
 	ContentID   string   `json:"content_id,omitempty"`
 	Title       string   `json:"title"`
 	URL         string   `json:"url"`
-	SourceType  string   `json:"source_type"` // zhihu | global | github | official
+	SourceType  string   `json:"source_type"`           // zhihu | global | github | official
+	SourceKind  string   `json:"source_kind,omitempty"` // zhihu_argument | zhihu_comment | global
 	Summary     string   `json:"summary"`
+	Quote       string   `json:"quote,omitempty"` // one verbatim why-regret sentence
 	ContentText string   `json:"content_text,omitempty"`
 	Author      string   `json:"author,omitempty"`
 	Votes       int      `json:"votes"`
@@ -160,7 +162,8 @@ type HotDecision struct {
 	Title        string `json:"title"`
 	URL          string `json:"url"`
 	Summary      string `json:"summary"`
-	Kind         string `json:"kind"` // hot | evergreen
+	Kind         string `json:"kind"`               // hot | evergreen
+	Category     string `json:"category,omitempty"` // purchase | career | tech | life | feedback
 	DecisionHint string `json:"decision_hint"`
 }
 

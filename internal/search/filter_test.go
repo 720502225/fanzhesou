@@ -1,0 +1,318 @@
+package search
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestIsReviewOrAdClassifiesCommercialContent(t *testing.T) {
+	review := []struct {
+		title string
+		body  string
+	}{
+		{"扫地机器人横评：五款机型实测对比", "只讲参数和价格。"},
+		{"2026 年扫地机器人推荐榜", "真实体验分享。"},
+		{"扫地机器人选购指南（保姆级）", "看完就知道怎么选。"},
+		{"扫地机器人 Top5 清单推荐", "多型号参数对比表。"},
+		{"被种草了这台洗地机", "闭眼入不亏。"},
+		{"真实体验", "这篇是导购视角，也提到了推荐榜和选购指南。"},
+		{"真实体验", "本文为广告，商务合作请联系。"},
+	}
+	for _, item := range review {
+		if !IsReviewOrAd(item.title, item.body) {
+			t.Errorf("IsReviewOrAd(%q, %q) = false, want true", item.title, item.body)
+		}
+	}
+
+	genuine := []struct {
+		title string
+		body  string
+	}{
+		{"扫地机器人买后一年，我后悔了", "买回来用不了几次就闲置，维修和耗材也麻烦。"},
+		{"宿舍神器？用了一个月就吃灰", "当初看测评觉得不错，结果清理一次要半小时。"},
+		{"别再信商家的宣传", "导购只会说参数，我买回来才发现噪音大、耗材贵。"},
+		{"4000 元预算的教训", "预算超支，配件和维修都是额外支出。"},
+	}
+	for _, item := range genuine {
+		if IsReviewOrAd(item.title, item.body) {
+			t.Errorf("IsReviewOrAd(%q, %q) = true, want false", item.title, item.body)
+		}
+	}
+}
+
+func TestRescueCommentsDropsGreetingsSlogansAndSpecs(t *testing.T) {
+	comments := []string{
+		"谢邀",
+		"买回来三个月就闲置了，清洁一次要半小时。",
+		"后悔死了",
+		"耗材一年花了六百多，比想象中贵。",
+		"吸力8000Pa，续航180分钟",
+		"第四条不该被采样",
+	}
+	sentences := RescueComments(comments)
+	if len(sentences) != 2 {
+		t.Fatalf("rescued sentences = %d, want 2: %+v", len(sentences), sentences)
+	}
+	if sentences[0].ID != "C1" || sentences[1].ID != "C2" {
+		t.Fatalf("comment ids = %q,%q, want C1,C2", sentences[0].ID, sentences[1].ID)
+	}
+	if !strings.Contains(sentences[0].Text, "闲置") || !strings.Contains(sentences[1].Text, "耗材") {
+		t.Fatalf("rescued text does not match the source comments: %+v", sentences)
+	}
+	for _, sentence := range sentences {
+		if IsLowValueSentence(sentence.Text) {
+			t.Errorf("rescued a low-value sentence: %q", sentence.Text)
+		}
+	}
+	if got := RescueComments([]string{"吸力8000Pa，续航180分钟，尺寸350mm"}); len(got) != 0 {
+		t.Fatalf("parameter-only comments must not be rescued: %+v", got)
+	}
+}
+
+func TestSplitNumberedDropsLowValueAndBuildsWindows(t *testing.T) {
+	long := strings.Repeat("买回来以后每天都要花时间清理，耗材也一直要换，", 5)
+	body := "谢邀。后悔死了。" +
+		"买回来三个月就闲置了，清洁一次要半小时。" +
+		"我当初因为它便宜买的，结果耗材一年花了六百多。" + long
+	sentences := SplitNumbered(body, "S")
+	if len(sentences) < 3 {
+		t.Fatalf("sentences = %d, want >= 3: %+v", len(sentences), sentences)
+	}
+	for index, sentence := range sentences {
+		if sentence.ID != "S"+itoa(index+1) {
+			t.Errorf("sentence[%d].ID = %q, want S%d", index, sentence.ID, index+1)
+		}
+		if IsLowValueSentence(sentence.Text) {
+			t.Errorf("low-value sentence leaked into array: %q", sentence.Text)
+		}
+		if strings.Contains(sentence.Text, "谢邀") || strings.Contains(sentence.Text, "后悔死了。") {
+			t.Errorf("greeting/slogan leaked into array: %q", sentence.Text)
+		}
+		length := len([]rune(sentence.Text))
+		if length > maxSentenceRunes {
+			t.Errorf("window too long (%d): %q", length, sentence.Text)
+		}
+	}
+	windows := 0
+	for _, sentence := range sentences {
+		if len([]rune(sentence.Text)) >= minSentenceRunes {
+			windows++
+		}
+	}
+	if windows < 3 {
+		t.Fatalf("expected the long paragraph to become 20-68 rune windows, got %+v", sentences)
+	}
+}
+
+func TestIsLowValueSentenceRejectsParameterOnlyButKeepsConcreteLoss(t *testing.T) {
+	reject := []string{
+		"吸力8000Pa，续航180分钟，尺寸350×350×100mm",
+		"重量4.5kg，功率60W，电池5200mAh",
+		"8000Pa 180min 350mm",
+		"谢邀",
+		"后悔死了",
+		"太坑了",
+		"",
+	}
+	for _, text := range reject {
+		if !IsLowValueSentence(text) {
+			t.Errorf("IsLowValueSentence(%q) = false, want true", text)
+		}
+	}
+	keep := []string{
+		"用了3个月就坏了，维修花了800元。",
+		"买回来三个月就闲置了，清洁一次要半小时。",
+		"耗材一年花了六百多，比想象中贵。",
+	}
+	for _, text := range keep {
+		if IsLowValueSentence(text) {
+			t.Errorf("IsLowValueSentence(%q) = true, want false", text)
+		}
+	}
+}
+
+func TestPickByIDUsesExactSentenceAndFallsBackToHighestPain(t *testing.T) {
+	sentences := []SplitSentence{
+		{ID: "S1", Text: "买回来三个月就闲置了，清洁一次要半小时。"},
+		{ID: "S2", Text: "耗材一年花了六百多，比想象中贵。"},
+		{ID: "S3", Text: "现在挂在二手平台，折价一半还没人问。"},
+	}
+	exact, ok := PickByID(sentences, "S2")
+	if !ok || exact.Text != sentences[1].Text || exact.ID != "S2" {
+		t.Fatalf("PickByID(S2) = %+v, %v", exact, ok)
+	}
+	fallback, ok := PickByID(sentences, "S99")
+	if !ok || fallback.Text == "" {
+		t.Fatalf("invalid id must fall back to highest pain, got %+v, %v", fallback, ok)
+	}
+	lower, ok := PickByID(sentences, "s1")
+	if !ok || lower.ID != "S1" {
+		t.Fatalf("id matching must be case-insensitive, got %+v, %v", lower, ok)
+	}
+	if _, ok := PickByID(nil, "S1"); ok {
+		t.Fatal("empty sentence array must not produce a quote")
+	}
+}
+
+func TestBuildCandidatesRescuesReviewCommentsAndKeepsArgumentBody(t *testing.T) {
+	items := []SourceItem{
+		{
+			ContentID: "review-1",
+			Title:     "扫地机器人横评：五款机型实测对比",
+			URL:       "https://www.zhihu.com/question/100/answer/1",
+			Body:      "五款机型参数对比，附选购指南，实测噪音和吸力。",
+			Comments: []string{
+				"买回来三个月就闲置了，清洁一次要半小时。",
+				"耗材一年花了六百多，比想象中贵。",
+				"噪音大，晚上根本不敢开。",
+				"第四条不该被采样",
+			},
+			Votes: 6000,
+			Year:  2025,
+		},
+		{
+			ContentID: "answer-1",
+			Title:     "扫地机器人买后一年，我后悔了",
+			URL:       "https://www.zhihu.com/question/200/answer/2",
+			Body:      "买回来用不了几次就闲置，维修和耗材也麻烦。因为家里有猫，清理频率比想象中高。",
+			Comments:  []string{"同款吃灰"},
+			Votes:     900,
+			Year:      2024,
+		},
+		{
+			ContentID: "global-review",
+			Title:     "2026 扫地机器人推荐榜",
+			URL:       "https://news.example.com/recommend",
+			Body:      "推荐十款机型，附购买链接。",
+			IsGlobal:  true,
+		},
+		{
+			ContentID: "global-complaint",
+			Title:     "扫地机器人真实吐槽：买完就后悔",
+			URL:       "https://www.example.com/complaint",
+			Body:      "用了一个月就闲置，售后也不管。",
+			IsGlobal:  true,
+			Votes:     20,
+		},
+	}
+	candidates := BuildCandidates(items)
+	if len(candidates) != 3 {
+		t.Fatalf("candidates = %d, want 3: %+v", len(candidates), candidates)
+	}
+	byKind := map[string]Candidate{}
+	for _, candidate := range candidates {
+		byKind[candidate.SourceKind] = candidate
+		if candidate.Key == "" || !strings.HasPrefix(candidate.Key, "k") {
+			t.Errorf("candidate key = %q", candidate.Key)
+		}
+	}
+	comment, ok := byKind["zhihu_comment"]
+	if !ok {
+		t.Fatalf("review comments were not rescued: %+v", candidates)
+	}
+	if comment.Body != "" {
+		t.Errorf("review body must not be evidence: %q", comment.Body)
+	}
+	if !comment.IsReviewOrAd || !comment.FromZhihu {
+		t.Errorf("comment candidate flags = review:%v zhihu:%v", comment.IsReviewOrAd, comment.FromZhihu)
+	}
+	if len(comment.Sentences) != 3 || comment.Sentences[0].ID != "C1" {
+		t.Errorf("comment sentence array = %+v", comment.Sentences)
+	}
+	for _, sentence := range comment.Sentences {
+		if strings.Contains(sentence.Text, "选购指南") || strings.Contains(sentence.Text, "参数对比") {
+			t.Errorf("review body leaked into comment sentences: %q", sentence.Text)
+		}
+	}
+	if len(comment.Comments) != 3 {
+		t.Errorf("comment samples = %d, want 3", len(comment.Comments))
+	}
+	argument, ok := byKind["zhihu_argument"]
+	if !ok || !strings.Contains(argument.Body, "闲置") || len(argument.Sentences) < 2 {
+		t.Fatalf("normal answer argument missing: %+v", argument)
+	}
+	globalCandidate, ok := byKind["global"]
+	if !ok || globalCandidate.FromZhihu {
+		t.Fatalf("global complaint candidate missing: %+v", candidates)
+	}
+	if _, ok := byKind["global"]; ok {
+		for _, candidate := range candidates {
+			if candidate.Title == "2026 扫地机器人推荐榜" {
+				t.Fatalf("global review item must be excluded: %+v", candidate)
+			}
+		}
+	}
+}
+
+func TestBuildCandidatesIsStableAndCapped(t *testing.T) {
+	items := make([]SourceItem, 0, 16)
+	for index := 0; index < 12; index++ {
+		items = append(items, SourceItem{
+			ContentID: "z" + itoa(index),
+			Title:     "扫地机器人 后悔 真实体验",
+			URL:       "https://www.zhihu.com/question/1/answer/" + itoa(index),
+			Body:      "买回来三个月就闲置了，清洁一次要半小时，耗材也贵。",
+			Votes:     index * 10,
+			Year:      2024,
+		})
+	}
+	for index := 0; index < 6; index++ {
+		items = append(items, SourceItem{
+			ContentID: "g" + itoa(index),
+			Title:     "扫地机器人 吐槽 踩坑",
+			URL:       "https://www.example.com/a/" + itoa(index),
+			Body:      "用了一个月就坏，售后也不管。",
+			Votes:     index,
+			IsGlobal:  true,
+		})
+	}
+	candidates := BuildCandidates(items)
+	if len(candidates) > maxZhihuCandidates+maxGlobalCandidates {
+		t.Fatalf("candidates = %d, want <= %d", len(candidates), maxZhihuCandidates+maxGlobalCandidates)
+	}
+	zhihu, global := 0, 0
+	for index, candidate := range candidates {
+		if candidate.Key != "k"+itoa(index+1) {
+			t.Errorf("candidate[%d].Key = %q", index, candidate.Key)
+		}
+		if candidate.FromZhihu {
+			zhihu++
+		} else {
+			global++
+		}
+	}
+	if zhihu != maxZhihuCandidates || global != maxGlobalCandidates {
+		t.Fatalf("zhihu/global = %d/%d, want %d/%d", zhihu, global, maxZhihuCandidates, maxGlobalCandidates)
+	}
+	if candidates[0].Votes != 110 {
+		t.Errorf("first candidate votes = %d, want the highest 110", candidates[0].Votes)
+	}
+}
+
+func TestTopThreeOrdersZhihuByVotesAndDedupesURL(t *testing.T) {
+	quote := "买回来三个月就闲置了，清洁一次要半小时。"
+	candidates := []Candidate{
+		{ContentID: "a", URL: "https://www.zhihu.com/question/1/answer/1", Votes: 10, Quote: quote, FromZhihu: true},
+		{ContentID: "b", URL: "https://www.zhihu.com/question/1/answer/2", Votes: 50, Quote: quote, FromZhihu: true},
+		{ContentID: "c", URL: "https://www.zhihu.com/question/1/answer/3", Votes: 30, Quote: quote, FromZhihu: true},
+		{ContentID: "d", URL: "https://www.zhihu.com/question/1/answer/2?utm_source=x", Votes: 40, Quote: quote, FromZhihu: true},
+		{ContentID: "g1", URL: "https://www.example.com/x", Votes: 9999, Quote: quote, FromZhihu: false},
+	}
+	top := TopThree(candidates)
+	if len(top) != 3 {
+		t.Fatalf("top = %d, want 3: %+v", len(top), top)
+	}
+	if top[0].ContentID != "b" || top[1].ContentID != "c" || top[2].ContentID != "a" {
+		t.Fatalf("vote order = %s,%s,%s; want b,c,a", top[0].ContentID, top[1].ContentID, top[2].ContentID)
+	}
+	seen := map[string]bool{}
+	for _, candidate := range top {
+		if seen[candidate.URL] {
+			t.Errorf("duplicate URL returned: %q", candidate.URL)
+		}
+		seen[candidate.URL] = true
+	}
+	if got := TopThree([]Candidate{{URL: "https://x", Votes: 1, FromZhihu: true}}); len(got) != 0 {
+		t.Fatalf("candidate without a quote must not become a card: %+v", got)
+	}
+}

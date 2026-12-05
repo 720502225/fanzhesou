@@ -111,6 +111,17 @@ var productFamilies = []struct {
 	{"取暖器", []string{"取暖器", "电暖器"}},
 	{"咖啡机", []string{"咖啡机"}},
 	{"显示器", []string{"显示器"}},
+	// GPU decisions often contain no generic product noun: "RTX 5070 还是
+	// A 卡" only names the models. Without this family the topic fell back to
+	// "这个决定", which disabled the relevance gate and let unrelated high-vote
+	// regret posts become evidence.
+	{"显卡", []string{
+		"独立显卡", "显卡", "n卡", "n 卡", "a卡", "a 卡", "rtx", "gtx", "gpu",
+		"rtx 5090", "rtx5090", "rtx 5080", "rtx5080", "rtx 5070", "rtx5070",
+		"rtx 5060", "rtx5060", "rtx 4090", "rtx4090", "rtx 4080", "rtx4080",
+		"rtx 4070", "rtx4070", "rtx 4060", "rtx4060",
+		"rx 9070", "rx9070", "rx 7900", "rx7900", "rx 7800", "rx7800",
+	}},
 	{"笔记本电脑", []string{"笔记本电脑", "笔记本"}},
 	{"手机", []string{"手机"}},
 	{"相机", []string{"微单", "单反", "相机"}},
@@ -273,6 +284,12 @@ func deriveTopic(text string) string {
 		"买", "购买", "入手", "预算", "值不值", "值得买", "换新", "想要", "想买", "选",
 	})
 	if canonical, ok := canonicalProductIn(text); ok {
+		// A GPU comparison is a purchase decision even without words such as
+		// "买/预算": "N 卡还是 A 卡，主要玩 GTA6" still needs the GPU topic so
+		// the relevance gate rejects unrelated regret posts.
+		if canonical == "显卡" {
+			return canonical
+		}
 		if category == categoryPurchase || (category == categoryGeneral && purchaseIntent) {
 			if !isTechDecision(text) || purchaseIntent {
 				return canonical

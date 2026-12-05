@@ -208,12 +208,15 @@ type zhihuRecord struct {
 }
 
 type fakeZhihu struct {
-	server  *httptest.Server
-	mu      sync.Mutex
-	calls   int
-	records []zhihuRecord
-	empty   bool
-	mixed   bool
+	server    *httptest.Server
+	mu        sync.Mutex
+	calls     int
+	records   []zhihuRecord
+	empty     bool
+	mixed     bool
+	fewZhihu  bool
+	custom    []map[string]any
+	responseD time.Duration
 }
 
 func newFakeZhihu(t *testing.T) *fakeZhihu {
@@ -229,7 +232,13 @@ func newFakeZhihu(t *testing.T) *fakeZhihu {
 		})
 		empty := f.empty
 		mixed := f.mixed
+		fewZhihu := f.fewZhihu
+		custom := f.custom
+		responseDelay := f.responseD
 		f.mu.Unlock()
+		if responseDelay > 0 {
+			time.Sleep(responseDelay)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		if empty {
 			_ = json.NewEncoder(w).Encode(map[string]any{"Code": 0, "Message": "", "Data": map[string]any{"Items": []any{}}})
@@ -243,16 +252,25 @@ func newFakeZhihu(t *testing.T) *fakeZhihu {
 				items = []map[string]any{fakeZhihuItem("github-1", "扫地机器人 部署踩坑", "https://github.com/example/repo", 2026, 800, "开源项目里记录了部署和维护的坑。")}
 			} else {
 				items = []map[string]any{
-					fakeZhihuItem("global-1", "扫地机器人 2026 价格政策", "https://news.example.com/policy-2026", 2026, 300, "扫地机器人价格和政策变化，真实体验提到维护成本。"),
-					fakeZhihuItem("global-2", "扫地机器人 补贴与售后", "https://www.gov.cn/policy/2026", 2025, 120, "官方政策页面提到售后和补贴。"),
+					fakeZhihuItem("global-1", "扫地机器人 买后吐槽 后悔踩坑", "https://news.example.com/complaint-2026", 2026, 300, "用了两个月就闲置，清理麻烦，售后也不管，转手折价一半。"),
+					fakeZhihuItem("global-2", "扫地机器人 补贴与售后吐槽", "https://www.gov.cn/policy/2026", 2025, 120, "官方页面只讲补贴，真实用户反馈维修和耗材都不便宜。"),
 				}
 			}
 		default:
-			shared := fakeZhihuItem("shared-1", "扫地机器人 买后后悔踩坑", "https://www.zhihu.com/question/100/answer/1", 2024, 5200, "买回来用不了几次就闲置，维修和耗材也麻烦。")
+			shared := fakeZhihuItem("shared-1", "扫地机器人 买后后悔踩坑", "https://www.zhihu.com/question/100/answer/1", 2024, 5200, "买回来用不了几次就闲置，维修和耗材也麻烦。清理一次要半小时，噪音还大。转手折价一半都没人要。")
+			if custom != nil {
+				items = append([]map[string]any(nil), custom...)
+				break
+			}
+			if fewZhihu {
+				items = []map[string]any{shared}
+				break
+			}
 			items = []map[string]any{
 				shared,
 				fakeZhihuItem(fmt.Sprintf("z-%d-a", index), "扫地机器人 缺点劝退真实体验", fmt.Sprintf("https://www.zhihu.com/question/%d/answer/%d", 200+index, 10+index), 2025, 900, "清理麻烦，噪音明显，转手折价快。"),
 				fakeZhihuItem(fmt.Sprintf("z-%d-b", index), "扫地机器人 闲置维护翻车", fmt.Sprintf("https://www.zhihu.com/question/%d/answer/%d", 300+index, 20+index), 2026, 300, "维护成本不低，实际使用频率没有想象中高。"),
+				fakeZhihuReviewItem(index),
 			}
 			if mixed {
 				items = append(items,
@@ -265,6 +283,27 @@ func newFakeZhihu(t *testing.T) *fakeZhihu {
 	}))
 	t.Cleanup(f.server.Close)
 	return f
+}
+
+// fakeZhihuReviewItem is a commercial roundup. Its body must never become
+// evidence; only the concrete regret comments may be rescued.
+func fakeZhihuReviewItem(index int) map[string]any {
+	return map[string]any{
+		"Title":       "扫地机器人横评：五款机型实测对比",
+		"ContentType": "answer",
+		"ContentID":   "review-1",
+		"ContentText": "五款扫地机器人横评，多型号参数对比，附选购指南和推荐榜。",
+		"Url":         "https://www.zhihu.com/question/999/answer/1",
+		"VoteUpCount": 8000,
+		"AuthorName":  "测评号",
+		"CreateTime":  int64(1735689600),
+		"EditTime":    int64(1735689600),
+		"CommentInfoList": []map[string]string{
+			{"Content": "买回来三个月就闲置了，清洁一次要半小时。"},
+			{"Content": "耗材一年花了六百多，比想象中贵。"},
+			{"Content": "噪音大，晚上根本不敢开。"},
+		},
+	}
 }
 
 func fakeZhihuItem(id, title, url string, year, votes int, text string) map[string]any {
@@ -315,6 +354,24 @@ func (f *fakeZhihu) setMixed(mixed bool) {
 	f.mixed = mixed
 }
 
+func (f *fakeZhihu) setFewZhihu(few bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fewZhihu = few
+}
+
+func (f *fakeZhihu) setCustom(items []map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.custom = append([]map[string]any(nil), items...)
+}
+
+func (f *fakeZhihu) setResponseDelay(delay time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.responseD = delay
+}
+
 func newZhihuClient(t *testing.T, f *fakeZhihu, cache *fakeCache) *zhihu.Client {
 	t.Helper()
 	return zhihu.New(zhihu.Options{
@@ -331,7 +388,13 @@ const clarifyJSON = `{"questions":[
 {"id":"q3","text":"如果三个月后想出手，你能接受亏多少？","chips":["原价9折以上","7-9折","5-7折","半价以下可接受"],"allow_extra":true}
 ]}`
 
-const composeJSON = `{"regret_points":[
+// selectionJSON mirrors the single v0.3 Search LLM payload: per-candidate
+// judgement + exact sentence id, then regret points and exit cost.
+const selectionJSON = `{"candidates":[
+{"candidate_id":"k1","is_real_regret":true,"regret_sentence_id":"S1"},
+{"candidate_id":"k2","is_real_regret":true,"regret_sentence_id":"S1"},
+{"candidate_id":"k3","is_real_regret":true,"regret_sentence_id":"S1"}
+],"regret_points":[
 {"title":"闲置比想象中快","detail":"有用户提到买回来没多久就吃灰，转手还要折价 [1]。","citations":[1]},
 {"title":"维护要持续花时间","detail":"清理和耗材更换被反复提到，比下单前预估的麻烦 [2]。","citations":[2]},
 {"title":"预算容易被低估","detail":"配件和维修是额外支出，实际总成本高于标价 [3]。","citations":[3]}
@@ -342,7 +405,7 @@ func defaultLLMReply(system, _ string) string {
 	case strings.Contains(system, "决策澄清助手"):
 		return clarifyJSON
 	case strings.Contains(system, "证据整理器"):
-		return composeJSON
+		return selectionJSON
 	case strings.Contains(system, "三年后的自己"):
 		return simJSON(1)
 	default:
