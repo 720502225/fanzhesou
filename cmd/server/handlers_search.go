@@ -1,0 +1,335 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"fanzhesou/internal/model"
+	"fanzhesou/internal/quota"
+)
+
+type searchRequest struct {
+	Answers            []model.ClarifyAnswer `json:"answers"`
+	IncludeCollections bool                  `json:"include_collections"`
+	Regenerate         bool                  `json:"regenerate"`
+}
+
+type searchMeta struct {
+	DecisionID     string `json:"decision_id"`
+	Mode           string `json:"mode"`
+	QuotaRemaining int    `json:"quota_remaining"`
+	CacheHit       bool   `json:"cache_hit"`
+}
+
+type searchDone struct {
+	DecisionID     string `json:"decision_id"`
+	EvidenceCount  int    `json:"evidence_count"`
+	CacheHit       bool   `json:"cache_hit"`
+	ElapsedMS      int64  `json:"elapsed_ms"`
+	LLMCalls       int    `json:"llm_calls"`
+	ZhihuCalls     int    `json:"zhihu_calls"`
+	QuotaRemaining int    `json:"quota_remaining"`
+}
+
+func engineUnavailable(e Engine) bool {
+	switch e.(type) {
+	case notReadyEngine, *notReadyEngine, nil:
+		return true
+	default:
+		return false
+	}
+}
+
+// handleSearch streams the dual-track reverse search.
+func (s *Server) handleSearch(c *gin.Context) {
+	started := time.Now()
+	ctx := c.Request.Context()
+
+	var req searchRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_request", "message": "请求内容不是合法 JSON"})
+		return
+	}
+	if len(req.Answers) > 8 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_request", "message": "回答数量过多"})
+		return
+	}
+	for i := range req.Answers {
+		req.Answers[i].QuestionID = strings.TrimSpace(req.Answers[i].QuestionID)
+		req.Answers[i].Chip = truncateRunes(strings.TrimSpace(req.Answers[i].Chip), 80)
+		req.Answers[i].Extra = truncateRunes(strings.TrimSpace(req.Answers[i].Extra), 300)
+	}
+
+	key, byok := byokKey(c)
+
+	if engineUnavailable(s.engine) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"code": "engine_unavailable", "message": "搜索服务暂未就绪，请稍后再试",
+		})
+		return
+	}
+
+	// All 402/quota/auth checks happen before the first SSE byte.
+	ident := s.currentIdentity(c)
+	d, _, ok := s.getDecision(c)
+	if !ok {
+		return
+	}
+	remaining := 0
+	mode := quota.ModeFree
+	if byok {
+		mode = quota.ModeByok
+		if state, err := s.quota.StatusFor(ctx, ident.UserKey, true); err == nil {
+			remaining = state.Remaining
+		}
+	} else {
+		// Charge at successful search start, before any external LLM/Zhihu call.
+		// The repo flag makes the charge idempotent per decision; a decision that
+		// fails after this point keeps its charge (explicit policy: the free slot
+		// covers the search attempt, not the engine outcome).
+		state, err := s.quota.Charge(ctx, ident.UserKey, d.ID)
+		if err != nil {
+			switch {
+			case errors.Is(err, quota.ErrExceeded), errors.Is(err, quota.ErrGlobalCap):
+				s.writeFreeQuotaExceeded(c)
+			default:
+				s.logger.Error("quota charge failed", "error", err)
+				c.JSON(http.StatusServiceUnavailable, gin.H{"code": "quota_unavailable", "message": "额度服务暂不可用"})
+			}
+			return
+		}
+		remaining = state.Remaining
+	}
+
+	c.Header("X-Decision-ID", d.ID)
+	stream := s.newSSE(c)
+	defer stream.close()
+
+	engineCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	metaSent := false
+	doneSent := false
+	emit := func(name string, data any) {
+		switch name {
+		case "meta":
+			if metaSent {
+				return
+			}
+			metaSent = true
+		case "done":
+			doneSent = true
+		}
+		if err := stream.send(name, data); err != nil {
+			cancel()
+		}
+	}
+
+	emit("meta", searchMeta{DecisionID: d.ID, Mode: mode, QuotaRemaining: remaining, CacheHit: false})
+
+	result, searchErr := s.engine.Search(engineCtx, d, req.Answers, key, emit)
+	if searchErr != nil {
+		s.logger.Warn("search failed", "decision_id", d.ID, "error", searchErr)
+		emit("error", errorEvent{
+			Code: "search_failed", Message: "这次搜索没能完成，可以重试或换个说法", Retryable: true,
+			QuotaRemaining: intPtr(remaining),
+		})
+		return
+	}
+
+	d.Status = model.DecisionSearched
+	if raw, err := json.Marshal(req.Answers); err == nil {
+		d.AnswersJSON = string(raw)
+	}
+	if raw, err := json.Marshal(result); err == nil {
+		d.ResultJSON = string(raw)
+	}
+	if err := s.store.UpdateDecision(ctx, d); err != nil {
+		s.logger.Warn("persist search result failed", "decision_id", d.ID, "error", err)
+	}
+
+	if !doneSent {
+		emit("done", searchDone{
+			DecisionID:     d.ID,
+			EvidenceCount:  len(result.Evidence),
+			CacheHit:       result.CacheHit,
+			ElapsedMS:      time.Since(started).Milliseconds(),
+			LLMCalls:       result.LLMCalls,
+			ZhihuCalls:     result.ZhihuCalls,
+			QuotaRemaining: remaining,
+		})
+	}
+}
+
+type simulateRequest struct {
+	Message string             `json:"message"`
+	Round   int                `json:"round"`
+	History []model.SimMessage `json:"history"`
+}
+
+type simulateMeta struct {
+	DecisionID string `json:"decision_id"`
+	Round      int    `json:"round"`
+	Mode       string `json:"mode"`
+}
+
+type simulateDone struct {
+	Round          int    `json:"round"`
+	Reply          string `json:"reply"`
+	Citations      []int  `json:"citations"`
+	CitationsDone  bool   `json:"citations_done"`
+	QuotaRemaining int    `json:"quota_remaining"`
+}
+
+const maxSimulationRounds = 3
+
+// handleSimulate streams one round of the 3-round future-self simulation. It never
+// charges quota: the round cap is the limit.
+func (s *Server) handleSimulate(c *gin.Context) {
+	ctx := c.Request.Context()
+	if engineUnavailable(s.engine) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "engine_unavailable", "message": "模拟服务暂未就绪"})
+		return
+	}
+	var req simulateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_request", "message": "请求内容不是合法 JSON"})
+		return
+	}
+	message := strings.TrimSpace(req.Message)
+	if runeLen(message) < 1 || runeLen(message) > 1000 {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_request", "message": "消息需在 1 到 1000 字之间"})
+		return
+	}
+
+	key, byok := byokKey(c)
+	ident := s.currentIdentity(c)
+	d, _, ok := s.getDecision(c)
+	if !ok {
+		return
+	}
+
+	existing, err := s.store.ListMessages(ctx, d.ID)
+	if err != nil {
+		s.logger.Error("load messages failed", "decision_id", d.ID, "error", err)
+	}
+	futureSelf := 0
+	for _, m := range existing {
+		if m.Role == "future_self" {
+			futureSelf++
+		}
+	}
+	if futureSelf >= maxSimulationRounds {
+		c.JSON(http.StatusConflict, gin.H{"code": "round_limit", "message": "这个决策已经聊满 3 轮了，可以先看看归档"})
+		return
+	}
+	round := req.Round
+	if round <= 0 {
+		round = futureSelf + 1
+	}
+	if round != futureSelf+1 || round > maxSimulationRounds {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_round", "message": "轮次不连续，请从第 1 轮开始"})
+		return
+	}
+
+	var result model.SearchResult
+	if raw := strings.TrimSpace(d.ResultJSON); raw != "" && raw != "{}" {
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || len(result.Evidence) == 0 {
+			c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
+			return
+		}
+	} else {
+		c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
+		return
+	}
+
+	mode := quota.ModeFree
+	if byok {
+		mode = quota.ModeByok
+	}
+	remaining := 0
+	if state, err := s.quota.StatusFor(ctx, ident.UserKey, byok); err == nil {
+		remaining = state.Remaining
+	}
+
+	if ms, ok := s.store.(messageStore); ok {
+		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Content: message, Round: round}); err != nil {
+			s.logger.Warn("save user message failed", "decision_id", d.ID, "error", err)
+		}
+	}
+
+	c.Header("X-Decision-ID", d.ID)
+	stream := s.newSSE(c)
+	defer stream.close()
+	_ = stream.send("meta", simulateMeta{DecisionID: d.ID, Round: round, Mode: mode})
+
+	reply, citations, simErr := s.engine.Simulate(ctx, d, result, message, round, key)
+	if simErr != nil {
+		s.logger.Warn("simulate failed", "decision_id", d.ID, "error", simErr)
+		_ = stream.send("error", errorEvent{
+			Code: "simulate_failed", Message: "未来的自己暂时没接上话，可以再试一次", Retryable: true,
+			QuotaRemaining: intPtr(remaining),
+		})
+		return
+	}
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		_ = stream.send("error", errorEvent{Code: "simulate_empty", Message: "这次没有生成内容，可以换个问法", Retryable: true})
+		return
+	}
+
+	if ms, ok := s.store.(messageStore); ok {
+		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{
+			Role: "future_self", Content: reply, Citations: citations, Round: round,
+		}); err != nil {
+			s.logger.Warn("save reply failed", "decision_id", d.ID, "error", err)
+		}
+	}
+
+	// Emit the reply in small chunks so the browser renders it progressively.
+	for _, chunk := range chunkRunes(reply, 24) {
+		if err := stream.send("token", gin.H{"text": chunk}); err != nil {
+			break
+		}
+	}
+
+	if msgs, err := s.store.ListMessages(ctx, d.ID); err == nil {
+		if raw, err := json.Marshal(msgs); err == nil {
+			d.SimJSON = string(raw)
+		}
+	}
+	d.Status = model.DecisionSimulated
+	if err := s.store.UpdateDecision(ctx, d); err != nil {
+		s.logger.Warn("persist simulation failed", "decision_id", d.ID, "error", err)
+	}
+
+	_ = stream.send("done", simulateDone{
+		Round: round, Reply: reply, Citations: citations, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,
+	})
+}
+
+func chunkRunes(s string, size int) []string {
+	if size <= 0 {
+		return []string{s}
+	}
+	r := []rune(s)
+	if len(r) == 0 {
+		return nil
+	}
+	out := make([]string, 0, (len(r)+size-1)/size)
+	for i := 0; i < len(r); i += size {
+		end := i + size
+		if end > len(r) {
+			end = len(r)
+		}
+		out = append(out, string(r[i:end]))
+	}
+	return out
+}
