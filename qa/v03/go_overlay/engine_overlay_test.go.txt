@@ -1,0 +1,21 @@
+package engine
+
+import (
+	"testing"
+)
+
+// TestOverlayHarnessSmoke proves the QA -overlay injection works: this file is
+// compiled into package engine from qa/v03 without modifying application files.
+// It deliberately avoids unstable, in-flight function signatures; the behavioral
+// v0.3 contract is exercised through the exported Simulate API instead.
+func TestOverlayHarnessSmoke(t *testing.T) {
+	if got := countHan("反着搜 QA"); got != 3 {
+		t.Fatalf("countHan helper=%d want 3", got)
+	}
+	if truncateRunes("一二三四五", 3) != "一二…" {
+		t.Fatalf("truncateRunes changed")
+	}
+	t.Logf("QA_GPU_TOPIC=%q", deriveTopic("预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？"))
+	t.Logf("QA_VACUUM_TOPIC=%q", deriveTopic("预算 4000，租房养猫，想买一台带基站的扫地机器人，值不值得？"))
+	t.Logf("QA_GPU_CLASS=%v", classifyDecision("预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？"))
+}

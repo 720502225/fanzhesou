@@ -1,0 +1,310 @@
+{
+  "suite": "mock-api-v03",
+  "meta": {
+    "base": "local mock",
+    "billable_calls": 0
+  },
+  "started_at": "2026-12-05T12:00:50.380Z",
+  "finished_at": "2026-12-05T12:00:51.869Z",
+  "duration_ms": 1488,
+  "counts": {
+    "total": 58,
+    "pass": 58,
+    "fail": 0,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "[gpu] clarify 200",
+      "detail": "200"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 2-3 clarify questions",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 3-4 chips each",
+      "detail": "[4,4,4]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] domain-specific questions",
+      "detail": "GTA6 首发你主要打算在哪个平台玩？ | 你现在的显卡和显示器是什么档位？ | 这次换卡的预算上限是多少？"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no generic cash template",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] search 200",
+      "detail": "200"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] exactly 3 cards",
+      "detail": "{\"decision_id\":\"qa-1-dd3fb0\",\"evidence_count\":3,\"cache_hit\":false,\"joined\":false,\"elapsed_ms\":154,\"llm_calls\":1,\"zhihu_calls\":2,\"plan_zhihu_calls\":3,\"quota_remaining\":1}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] evidence event has 3 cards",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] card indexes 1..3",
+      "detail": "[1,2,3]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] quotes are exact source substrings",
+      "detail": "[\"我去年为了等 GTA6 先把显卡换了，结果真正玩\",\"同款卡，4K 材质包一开显存就吃满，只能降纹理。\",\"首发优化没出来之前换卡，很容易买在价格最高点。\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] source_kind present",
+      "detail": "[\"zhihu_argument\",\"zhihu_comment\",\"global\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no review/ad titles",
+      "detail": "[\"为了 GTA6 提前换卡，结果一周玩不到五小时\",\"高赞评论：4K 材质包一开显存就吃满\",\"PC 玩家论坛：等首发优化稳定再换卡更稳\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] comments capped at 3",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] comment-rescue card present when source is a review",
+      "detail": "[\"zhihu_argument\",\"zhihu_comment\",\"global\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] all URLs https",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] URLs deduped",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 3-4 regret points",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] citations map to real cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] exit cost three fields",
+      "detail": "{\"money\":\"转手约亏 1200-2000 元\",\"time\":\"装机与调驱动约 2 小时\",\"effort\":\"重装驱动、迁移游戏与配置\",\"notes\":\"具体折价需自行核实\"}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] preprobe reuse = 3 planned / 2 new",
+      "detail": "{\"plan\":3,\"actual\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] five stages complete",
+      "detail": "dataset:running,dataset:done,zhihu:running,zhihu:done,global:running,global:done,compose:running,compose:done,verify:running,verify:done"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] warm re-query 0 upstream calls",
+      "detail": "{\"decision_id\":\"qa-1-dd3fb0\",\"evidence_count\":3,\"cache_hit\":true,\"joined\":false,\"elapsed_ms\":71,\"llm_calls\":0,\"zhihu_calls\":0,\"plan_zhihu_calls\":0,\"quota_remaining\":1}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] warm cards still exactly 3",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] clarify 200",
+      "detail": "200"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] 2-3 clarify questions",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] 3-4 chips each",
+      "detail": "[4,4,4]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] domain-specific questions",
+      "detail": "你家猫主要掉毛在哪些区域？ | 租房的地面和家具布局，机器能顺利通行吗？ | 每周你愿意花多少时间清理拖布和基站？"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] no generic cash template",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] search 200",
+      "detail": "200"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] exactly 3 cards",
+      "detail": "{\"decision_id\":\"qa-2-152539\",\"evidence_count\":3,\"cache_hit\":false,\"joined\":false,\"elapsed_ms\":150,\"llm_calls\":1,\"zhihu_calls\":2,\"plan_zhihu_calls\":3,\"quota_remaining\":0}"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] evidence event has 3 cards",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] card indexes 1..3",
+      "detail": "[1,2,3]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] quotes are exact source substrings",
+      "detail": "[\"同款，养猫家庭拖布发臭是真的，每周都要拆下来洗。\",\"机器帮我省的是每天十分钟，不是所有家务，边角还是\",\"租房买带基站的大件，搬家时最麻烦的是它和配件。\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] source_kind present",
+      "detail": "[\"zhihu_comment\",\"zhihu_argument\",\"global\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] no review/ad titles",
+      "detail": "[\"高赞评论：养猫家庭拖布发臭是最大的问题\",\"用了八个月，扫地机器人给我省了多少时间\",\"租房养猫论坛：先想清楚搬家成本\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] comments capped at 3",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] comment-rescue card present when source is a review",
+      "detail": "[\"zhihu_comment\",\"zhihu_argument\",\"global\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] all URLs https",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] URLs deduped",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] 3-4 regret points",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] citations map to real cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] exit cost three fields",
+      "detail": "{\"money\":\"转手约亏 1000-1500 元\",\"time\":\"每周清洗约 40 分钟\",\"effort\":\"拆洗拖布、清理滚刷、倒尘盒\",\"notes\":\"具体维修报价需自行核实\"}"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] preprobe reuse = 3 planned / 2 new",
+      "detail": "{\"plan\":3,\"actual\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] five stages complete",
+      "detail": "dataset:running,dataset:done,zhihu:running,zhihu:done,global:running,global:done,compose:running,compose:done,verify:running,verify:done"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] warm re-query 0 upstream calls",
+      "detail": "{\"decision_id\":\"qa-2-152539\",\"evidence_count\":3,\"cache_hit\":true,\"joined\":false,\"elapsed_ms\":73,\"llm_calls\":0,\"zhihu_calls\":0,\"plan_zhihu_calls\":0,\"quota_remaining\":0}"
+    },
+    {
+      "status": "PASS",
+      "label": "[vacuum] warm cards still exactly 3",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "quota: third free decision returns 402",
+      "detail": "402"
+    },
+    {
+      "status": "PASS",
+      "label": "quota: exact 402 message",
+      "detail": "2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用"
+    },
+    {
+      "status": "PASS",
+      "label": "byok: succeeds with header after free quota exhausted",
+      "detail": "200"
+    },
+    {
+      "status": "PASS",
+      "label": "byok: meta mode=byok",
+      "detail": "{\"decision_id\":\"qa-3-f3931d\",\"mode\":\"byok\",\"quota_remaining\":0,\"cache_hit\":false,\"joined\":false}"
+    },
+    {
+      "status": "PASS",
+      "label": "byok: sentinel never echoed in SSE",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "byok: sentinel absent from request log path/URL",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "byok: one BYOK use recorded",
+      "detail": "1"
+    },
+    {
+      "status": "PASS",
+      "label": "byok: free quota not decremented",
+      "detail": "{\"mode\":\"free\",\"remaining\":0,\"limit\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: abort accepted quickly",
+      "detail": "2ms"
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: no upstream call added by cancelled warm stream",
+      "detail": "{\"before\":9,\"after\":9}"
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: server observed client close",
+      "detail": "[{\"decision_id\":\"qa-1-dd3fb0\",\"at_ms\":7,\"phase\":\"zhihu\",\"cache_hit\":true,\"joined\":false}]"
+    },
+    {
+      "status": "PASS",
+      "label": "ledger(mock): <=12 zhihu calls",
+      "detail": "{\"zhihu_search\":9,\"global_search\":3,\"hot_list\":0,\"question_discovery\":0,\"user_data\":0}"
+    }
+  ],
+  "artifacts": []
+}

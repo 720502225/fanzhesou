@@ -1,0 +1,21 @@
+{
+  "date": "2026-12-05",
+  "container": "fanzhesou-redis",
+  "keys": [
+    "zp:quota:2026-12-05:zhihu_search",
+    "zp:quota:2026-12-05:global_search",
+    "zp:quota:2026-12-05:hot_list",
+    "zp:quota:2026-12-05:question_discovery",
+    "zp:quota:2026-12-05:user_data"
+  ],
+  "values": {
+    "zhihu_search": 24,
+    "global_search": 9,
+    "hot_list": 5,
+    "question_discovery": 0,
+    "user_data": 0
+  },
+  "total": 38,
+  "errors": [],
+  "read_at": "2026-12-05T12:01:21.248Z"
+}

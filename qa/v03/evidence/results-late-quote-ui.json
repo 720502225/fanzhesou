@@ -1,0 +1,85 @@
+{
+  "suite": "late-quote-ui",
+  "meta": {
+    "synthetic": true,
+    "real_data": false,
+    "billable_calls": 0,
+    "note": "UI fallback/inline fixture, not the real GPU card"
+  },
+  "started_at": "2026-12-05T12:01:04.640Z",
+  "finished_at": "2026-12-05T12:01:11.911Z",
+  "duration_ms": 7269,
+  "counts": {
+    "total": 10,
+    "pass": 10,
+    "fail": 0,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "synthetic: 3 cards",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic fallback: excerpt mark shows the quote",
+      "detail": "我真的后悔在首发前换了显卡，后来只能低价出掉。"
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic fallback: quote displayed as 摘录原句 (not silently missing)",
+      "detail": "{\"inLead\":true,\"inContent\":false}"
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic fallback: body content still rendered",
+      "detail": "3092 chars"
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic fallback: excerpt flashed with center smooth scroll",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic inline: windowed quote highlighted inside reader body",
+      "detail": "{\"markInContent\":true,\"hasLead\":false,\"scrollCalls\":[{\"tag\":\"MARK\",\"className\":\"fzs-quote-flash\",\"text\":\"我真的后悔在首发前换了显卡，后来只能低价出掉。\",\"block\":\"center\",\"behavior\":\"smooth\",\"at\":1796472069050},{\"tag\":\"MARK\",\"className\":\"fzs-quote-flash\",\"text\":\"我真的后悔在首发前换了显卡，后来只能低价出掉。\",\"block\":\"center\",\"behavior\":\"smooth\",\"at\":1796472070046}]}"
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic inline: center smooth scroll",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic: 0 console errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic: 0 page errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "synthetic: no external requests",
+      "detail": ""
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/v03/evidence/v03-late-quote-cards-1440.png",
+      "note": "synthetic late-quote cards"
+    },
+    {
+      "file": "qa/v03/evidence/v03-late-quote-fallback-1440.png",
+      "note": "synthetic fallback excerpt"
+    },
+    {
+      "file": "qa/v03/evidence/v03-late-quote-inline-1440.png",
+      "note": "synthetic inline highlight"
+    }
+  ]
+}

@@ -1,0 +1,225 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"fanzhesou/internal/gateway"
+	"fanzhesou/internal/model"
+	"fanzhesou/internal/verify"
+	"fanzhesou/internal/zhihu"
+)
+
+// Agent H4 injects this file into package engine at test time via `go test
+// -overlay` (see qa/v03/tests/static-unit.mjs). It is never copied into the
+// application tree and only uses the exported engine contract.
+
+type qaProvider struct {
+	mu     sync.Mutex
+	reply  string
+	system string
+	user   string
+	calls  int
+}
+
+func (p *qaProvider) Analyze(ctx context.Context, key, system, user string) (gateway.AnalysisResponse, gateway.Usage, error) {
+	p.mu.Lock()
+	p.calls++
+	p.system = system
+	p.user = user
+	reply := p.reply
+	p.mu.Unlock()
+	return gateway.AnalysisResponse{Content: reply, Model: "qa-fake"}, gateway.Usage{}, nil
+}
+
+func (p *qaProvider) Stream(ctx context.Context, key, system, user string) (gateway.StreamReader, error) {
+	return nil, errors.New("qa: Stream not used")
+}
+
+func (p *qaProvider) lastUser() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.user
+}
+
+func qaDecision() *model.Decision {
+	return &model.Decision{
+		ID:           "qa-decision-1",
+		DecisionText: "预算4000元，租房养猫，想买一台带基站的扫地机器人",
+		AnswersJSON:  `[{"question_id":"q1","chip":"预算卡死4000","extra":"租房不能打孔"}]`,
+	}
+}
+
+func qaCard() model.EvidenceCard {
+	return model.EvidenceCard{
+		N:           1,
+		Title:       "扫地机器人用了八个月，我为什么后悔",
+		URL:         "https://www.zhihu.com/question/123456/answer/789",
+		SourceType:  "zhihu",
+		SourceKind:  "zhihu_argument",
+		Summary:     "拖布发臭，基站边角还是要自己补，头发缠滚刷。",
+		Quote:       "拖布发臭是真的，每周都要拆下来洗一遍。",
+		ContentText: "家里两只长毛猫，拖布发臭是最大的问题，基站边角还是要自己补。",
+		Author:      "阿茶",
+		Votes:       2841,
+		Year:        2025,
+		Comments:    []string{"同款，主刷缠毛是真的。"},
+	}
+}
+
+func qaResult() model.SearchResult {
+	return model.SearchResult{
+		Evidence: []model.EvidenceCard{qaCard()},
+		RegretPoints: []model.RegretPoint{
+			{Title: "拖布发臭要手洗", Detail: "每周拆洗拖布，基站自清洁不等于不用管。", Citations: []int{1}},
+		},
+		ExitCost: model.ExitCost{
+			Money:  "转手约亏1200元",
+			Time:   "每周清洗约40分钟",
+			Effort: "拆洗拖布、清理滚刷",
+			Notes:  "具体报价需自行核实",
+		},
+	}
+}
+
+const qaValidReply = "我半年前也买了扫地机器人，拖布发臭是真的，每周都要拆下来洗一遍 [1]。基站边角还是要自己补，头发缠在滚刷上也不好清理。你如果和我一样怕麻烦，先想清楚这些活到底谁来干。"
+
+func TestQAOverlayHarnessSanity(t *testing.T) {
+	if n := len([]rune(qaValidReply)); n < 60 || n > 140 {
+		t.Fatalf("fixture reply has %d runes, want 60-140", n)
+	}
+	if verify.ContainsAISlop(qaValidReply) {
+		t.Fatalf("fixture reply unexpectedly contains legacy slop")
+	}
+}
+
+// TestV03PendingSimPromptContext is the central H2 contract: the user prompt
+// must carry clarify answers, regret points and exit costs, not just cards.
+func TestV03PendingSimPromptContext(t *testing.T) {
+	provider := &qaProvider{reply: qaValidReply}
+	svc := New(Deps{Provider: provider})
+	decision := qaDecision()
+	result := qaResult()
+
+	if _, _, err := svc.Simulate(context.Background(), decision, result, "真的有用吗", 1, ""); err != nil {
+		t.Fatalf("simulate: %v", err)
+	}
+	user := provider.lastUser()
+	if user == "" {
+		t.Fatalf("provider was not called")
+	}
+	for _, want := range []struct{ label, needle string }{
+		{"clarify chip", "预算卡死4000"},
+		{"clarify extra", "租房不能打孔"},
+		{"regret title", "拖布发臭要手洗"},
+		{"regret detail", "每周拆洗拖布"},
+		{"exit money", "转手约亏1200元"},
+		{"exit time", "每周清洗约40分钟"},
+		{"exit effort", "拆洗拖布、清理滚刷"},
+	} {
+		if !strings.Contains(user, want.needle) {
+			t.Errorf("pending H2: simulate prompt missing %s (%q)", want.label, want.needle)
+		}
+	}
+}
+
+// TestV03PendingSimQuestionMarkRounds12 checks round 1/2 must end in a question
+// mark, even when the model returns a flat statement.
+func TestV03PendingSimQuestionMarkRounds12(t *testing.T) {
+	flat := "我半年前也买了扫地机器人，拖布发臭是真的，每周都要拆下来洗一遍 [1]。基站边角还是要自己补，头发缠在滚刷上也不好清理。你如果和我一样怕麻烦，这些活最后多半还是你来干。"
+	for _, round := range []int{1, 2} {
+		provider := &qaProvider{reply: flat}
+		svc := New(Deps{Provider: provider})
+		reply, _, err := svc.Simulate(context.Background(), qaDecision(), qaResult(), "我主要是怕麻烦", round, "")
+		if err != nil {
+			t.Fatalf("round %d simulate: %v", round, err)
+		}
+		trimmed := strings.TrimSpace(reply)
+		if !strings.HasSuffix(trimmed, "？") && !strings.HasSuffix(trimmed, "?") {
+			t.Errorf("pending H2: round %d reply does not end with a question mark: %q", round, trimmed)
+		}
+	}
+}
+
+// TestV03PendingTherapistSlopRewritten checks the new AI-therapist phrases are
+// blocked even in a grounded, correct-length reply.
+func TestV03PendingTherapistSlopRewritten(t *testing.T) {
+	slopReply := "我半年前也买了扫地机器人，拖布发臭是真的，每周都要拆下来洗一遍 [1]。你真正在意的是怕麻烦，先别纠结参数。把预算上限写下来，我不替你做决定，理性权衡之后你会更清楚。"
+	provider := &qaProvider{reply: slopReply}
+	svc := New(Deps{Provider: provider})
+	reply, _, err := svc.Simulate(context.Background(), qaDecision(), qaResult(), "我主要是怕麻烦", 1, "")
+	if err != nil {
+		t.Fatalf("simulate: %v", err)
+	}
+	if verify.ContainsAISlop(reply) || strings.Contains(reply, "你真正在意的是") || strings.Contains(reply, "我不替你做决定") {
+		t.Errorf("pending H2: therapist slop reached the user: %q", reply)
+	}
+}
+
+// TestV03PendingGPUTopic is the regression gate for the real-run P0: the
+// N卡/A卡+GTA6 decision must not collapse to the generic topic. If this fails,
+// relevance gating is disabled and unrelated high-vote posts can become cards.
+func TestV03PendingGPUTopic(t *testing.T) {
+	text := "预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？"
+	topic := deriveTopic(text)
+	if strings.TrimSpace(topic) == "这个决定" || strings.TrimSpace(topic) == "" {
+		t.Fatalf("pending H1: GPU decision derived generic topic %q", topic)
+	}
+	for _, want := range []string{"GTA6", "显卡", "RTX", "N卡", "A卡", "游戏"} {
+		if strings.Contains(strings.ToLower(topic), strings.ToLower(want)) {
+			return
+		}
+	}
+	t.Fatalf("pending H1: GPU topic %q does not name GTA6/显卡/RTX/N卡/A卡/游戏", topic)
+}
+
+// TestV03PendingGPURelevanceGate proves the real-run P0 cannot recur at the
+// source level: with a GPU topic, an unrelated high-vote regret post must be
+// rejected before sentence selection, while a GTA6/显卡 post must pass.
+func TestV03PendingGPURelevanceGate(t *testing.T) {
+	text := "预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？"
+	topic := deriveTopic(text)
+	if topic == "这个决定" {
+		t.Fatalf("pending H1: GPU topic is still generic")
+	}
+	unrelated := zhihu.Item{
+		Title:            "你的负债有多少?",
+		CleanURL:         "https://www.zhihu.com/question/100/answer/200",
+		CleanContentText: "2020年开始投资股市，炒短线想挣快钱，已经清仓，亏损29万。",
+		VoteUpCount:      510,
+	}
+	if got := sourceItems([]searchItem{{item: unrelated, origin: 0}}, topic); len(got) != 0 {
+		t.Fatalf("pending H1: unrelated debt post passed the GPU relevance gate: %#v", got)
+	}
+	relevant := zhihu.Item{
+		Title:            "为了 GTA6 提前换显卡，我后悔了",
+		CleanURL:         "https://www.zhihu.com/question/300/answer/400",
+		CleanContentText: "显卡买早了，GTA6 跳票，4K 光追也没跑满，后来只能折价卖掉。",
+		VoteUpCount:      128,
+	}
+	if got := sourceItems([]searchItem{{item: relevant, origin: 0}}, topic); len(got) != 1 {
+		t.Fatalf("pending H1: relevant GTA6/显卡 post did not pass the GPU relevance gate: %#v", got)
+	}
+}
+
+// TestV03CardWindowLateQuote verifies the post-freeze card window fix: a quote
+// beyond the 1600-rune display cap must still be inside content_text so the
+// reader can inline-highlight it. Synthetic data, not the real GPU card.
+func TestV03CardWindowLateQuote(t *testing.T) {
+	prefix := strings.Repeat("这是一段很长的铺垫内容，和显卡有关但与最终后悔点无关。", 80)
+	quote := "但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,维修要自己掏钱;"
+	content := prefix + quote + "后续想用它升级新平台、再战几年，上限也摆在那里。"
+	if len([]rune(prefix)) <= 1600 {
+		t.Fatalf("fixture prefix too short: %d", len([]rune(prefix)))
+	}
+	got := cardContentWindow(content, quote, 1600)
+	if len([]rune(got)) > 1600 {
+		t.Fatalf("window has %d runes, want <=1600", len([]rune(got)))
+	}
+	if !strings.Contains(got, quote) {
+		t.Fatalf("late quote missing from content window: %q", got)
+	}
+}

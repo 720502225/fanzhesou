@@ -1,0 +1,64 @@
+{
+  "results": [
+    {
+      "id": "therapist-1",
+      "blocked": true,
+      "sanitized": "你在意的是预算，不是参数。"
+    },
+    {
+      "id": "therapist-2",
+      "blocked": true,
+      "sanitized": "先看清买不买，我们先把需求拆开。"
+    },
+    {
+      "id": "therapist-3",
+      "blocked": true,
+      "sanitized": "预算上限确认清楚，再决定。"
+    },
+    {
+      "id": "therapist-4",
+      "blocked": true,
+      "sanitized": "决定由你来下，只帮你把代价看清楚。"
+    },
+    {
+      "id": "therapist-5",
+      "blocked": true,
+      "sanitized": "结论由你判断，你自己判断。"
+    },
+    {
+      "id": "therapist-6",
+      "blocked": true,
+      "sanitized": "可以先租一台试试看。"
+    },
+    {
+      "id": "therapist-7",
+      "blocked": true,
+      "sanitized": "按成本判断之后，你会更清楚。"
+    },
+    {
+      "id": "therapist-8",
+      "blocked": true,
+      "sanitized": "留出三个月的缓冲。"
+    },
+    {
+      "id": "therapist-9",
+      "blocked": true,
+      "sanitized": "把止损时间，放在手机里。"
+    },
+    {
+      "id": "normal-1",
+      "blocked": false,
+      "sanitized": "线上系统稳定性不能全靠 AI 保证。"
+    },
+    {
+      "id": "normal-2",
+      "blocked": false,
+      "sanitized": "我半年前也买了扫地机器人，拖布发臭是最大的问题。"
+    },
+    {
+      "id": "normal-3",
+      "blocked": false,
+      "sanitized": "预算四千，租房养猫，基站占地方，这些都是真实限制。"
+    }
+  ]
+}

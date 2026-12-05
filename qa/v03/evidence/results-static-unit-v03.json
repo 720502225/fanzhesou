@@ -1,0 +1,1122 @@
+{
+  "suite": "static-unit-v03",
+  "meta": {
+    "owners": {
+      "H0": "H0 contract/types",
+      "H1": "H1 evidence funnel & hot pool",
+      "H2": "H2 clarify preprobe & future-self",
+      "H3": "H3 web v0.3",
+      "F4": "F4 QA gates"
+    },
+    "strict": false,
+    "billable_calls": 0,
+    "note": "Go runs in WSL; overlay test injection does not modify application files."
+  },
+  "started_at": "2026-12-05T12:00:47.381Z",
+  "finished_at": "2026-12-05T12:00:50.167Z",
+  "duration_ms": 2785,
+  "counts": {
+    "total": 59,
+    "pass": 59,
+    "fail": 0,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "H0-preprobe-contract — preprobe cache package (key prefix, 6h TTL, Load/Save)",
+      "detail": "4 patterns @ internal/preprobe/preprobe.go:17, internal/preprobe/preprobe.go:18",
+      "owner": "H0",
+      "matched": [
+        {
+          "label": "KeyPrefix",
+          "file": "internal/preprobe/preprobe.go",
+          "line": 17,
+          "snippet": "KeyPrefix = \"engine:preprobe:v1:\"",
+          "match": "KeyPrefix = \"engine:preprobe:v1:\""
+        },
+        {
+          "label": "TTL",
+          "file": "internal/preprobe/preprobe.go",
+          "line": 18,
+          "snippet": "TTL       = 6 * time.Hour",
+          "match": "6 * time.Hour"
+        },
+        {
+          "label": "Load",
+          "file": "internal/preprobe/preprobe.go",
+          "line": 28,
+          "snippet": "func Load(ctx context.Context, cache model.Cache, decisionText string) ([]byte, bool) {",
+          "match": "func Load("
+        },
+        {
+          "label": "Save",
+          "file": "internal/preprobe/preprobe.go",
+          "line": 40,
+          "snippet": "func Save(ctx context.Context, cache model.Cache, decisionText string, data []byte) error {",
+          "match": "func Save("
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H0-evidence-card-fields — EvidenceCard quote/source_kind/highlight fields + HotDecision category",
+      "detail": "3 patterns @ internal/model/product.go:71, internal/model/product.go:69",
+      "owner": "H0",
+      "matched": [
+        {
+          "label": "Quote",
+          "file": "internal/model/product.go",
+          "line": 71,
+          "snippet": "Quote       string   `json:\"quote,omitempty\"` // one verbatim why-regret sentence",
+          "match": "Quote       string   `json:\"quote"
+        },
+        {
+          "label": "SourceKind",
+          "file": "internal/model/product.go",
+          "line": 69,
+          "snippet": "SourceKind  string   `json:\"source_kind,omitempty\"` // zhihu_argument | zhihu_comment | global",
+          "match": "SourceKind  string   `json:\"source_kind"
+        },
+        {
+          "label": "Category",
+          "file": "internal/model/product.go",
+          "line": 166,
+          "snippet": "Category     string `json:\"category,omitempty\"` // purchase | career | tech | life | feedback",
+          "match": "Category     string `json:\"category"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "F4-cache-interface — model.Cache still Get/Set (preprobe contract)",
+      "detail": "2 patterns @ internal/model/types.go:279, internal/model/types.go:280",
+      "owner": "F4",
+      "matched": [
+        {
+          "label": "Get",
+          "file": "internal/model/types.go",
+          "line": 279,
+          "snippet": "Get(ctx context.Context, key string) ([]byte, bool, error)",
+          "match": "Get(ctx context.Context, key string) ([]byte, bool, error)"
+        },
+        {
+          "label": "Set",
+          "file": "internal/model/types.go",
+          "line": 280,
+          "snippet": "Set(ctx context.Context, key string, value []byte, ttl time.Duration) error",
+          "match": "Set(ctx context.Context, key string, value []byte, ttl time.Duration) error"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-filter-core — review/ad classifier + numbered split + exact pick + top3",
+      "detail": "5 patterns @ internal/search/filter.go:107, internal/search/filter.go:142",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "IsReviewOrAd",
+          "file": "internal/search/filter.go",
+          "line": 107,
+          "snippet": "func IsReviewOrAd(title, body string) bool {",
+          "match": "func IsReviewOrAd("
+        },
+        {
+          "label": "SplitNumbered",
+          "file": "internal/search/filter.go",
+          "line": 142,
+          "snippet": "func SplitNumbered(text, prefix string) []SplitSentence {",
+          "match": "func SplitNumbered("
+        },
+        {
+          "label": "PickByID",
+          "file": "internal/search/filter.go",
+          "line": 399,
+          "snippet": "func PickByID(sentences []SplitSentence, id string) (SplitSentence, bool) {",
+          "match": "func PickByID("
+        },
+        {
+          "label": "TopThree",
+          "file": "internal/search/filter.go",
+          "line": 429,
+          "snippet": "func TopThree(candidates []Candidate) []Candidate {",
+          "match": "func TopThree("
+        },
+        {
+          "label": "IsLowValueSentence",
+          "file": "internal/search/filter.go",
+          "line": 266,
+          "snippet": "func IsLowValueSentence(s string) bool {",
+          "match": "func IsLowValueSentence("
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-comment-rescue — comment rescue as zhihu_comment candidates (max 3 samples)",
+      "detail": "3 patterns @ internal/search/candidates.go:15, internal/search/filter.go:212",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "zhihu_comment literal",
+          "file": "internal/search/candidates.go",
+          "line": 15,
+          "snippet": "//     CommentInfoList samples are rescued as one zhihu_comment candidate;",
+          "match": "zhihu_comment"
+        },
+        {
+          "label": "rescue function",
+          "file": "internal/search/filter.go",
+          "line": 212,
+          "snippet": "func RescueComments(comments []string) []SplitSentence {",
+          "match": "func RescueComments("
+        },
+        {
+          "label": "comment cap 3",
+          "file": "internal/search/filter.go",
+          "line": 477,
+          "snippet": "if len(out) == 3 {",
+          "match": "len(out) == 3"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-review-words — commercial review/ad markers block answer body",
+      "detail": "9 patterns @ internal/search/filter.go:87, internal/search/filter.go:89",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "marker 测评",
+          "file": "internal/search/filter.go",
+          "line": 87,
+          "snippet": "// \"测评\" once while complaining is not discarded.",
+          "match": "测评"
+        },
+        {
+          "label": "marker 评测",
+          "file": "internal/search/filter.go",
+          "line": 89,
+          "snippet": "\"横评\", \"实测对比\", \"评测\", \"测评\", \"推荐榜\", \"排行榜\", \"榜单\",",
+          "match": "评测"
+        },
+        {
+          "label": "marker 推荐",
+          "file": "internal/search/filter.go",
+          "line": 89,
+          "snippet": "\"横评\", \"实测对比\", \"评测\", \"测评\", \"推荐榜\", \"排行榜\", \"榜单\",",
+          "match": "推荐"
+        },
+        {
+          "label": "marker 排行榜",
+          "file": "internal/search/filter.go",
+          "line": 89,
+          "snippet": "\"横评\", \"实测对比\", \"评测\", \"测评\", \"推荐榜\", \"排行榜\", \"榜单\",",
+          "match": "排行榜"
+        },
+        {
+          "label": "marker 选购指南",
+          "file": "internal/search/filter.go",
+          "line": 90,
+          "snippet": "\"选购指南\", \"选购攻略\", \"选购清单\", \"保姆级\", \"闭眼入\", \"清单推荐\",",
+          "match": "选购指南"
+        },
+        {
+          "label": "marker 横评",
+          "file": "internal/search/filter.go",
+          "line": 89,
+          "snippet": "\"横评\", \"实测对比\", \"评测\", \"测评\", \"推荐榜\", \"排行榜\", \"榜单\",",
+          "match": "横评"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-numbered-input — AI selection input is numbered [S1..]/[C1..] and exact-ID extracted",
+      "detail": "4 patterns @ internal/search/candidates.go:17, internal/search/filter.go:3",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "S-prefix",
+          "file": "internal/search/candidates.go",
+          "line": 17,
+          "snippet": "//     are [S1]..[Sn] from the body;",
+          "match": "S1"
+        },
+        {
+          "label": "C-prefix",
+          "file": "internal/search/filter.go",
+          "line": 3,
+          "snippet": "// [C1]..[Ck]), the exact quote-by-id extractor, comment rescue and the final",
+          "match": "C1"
+        },
+        {
+          "label": "exact ID extraction",
+          "file": "internal/search/filter.go",
+          "line": 397,
+          "snippet": "// PickByID extracts one exact sentence by its numbered ID. When the ID is empty",
+          "match": "PickByID"
+        },
+        {
+          "label": "20-68 window",
+          "file": "internal/search/filter.go",
+          "line": 71,
+          "snippet": "// split into natural 20-68 rune windows.",
+          "match": "68"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-top3-exact — exactly 3 cards; zhihu votes first, global fill, dedupe",
+      "detail": "3 patterns @ internal/search/filter.go:429, internal/search/filter.go:477",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "TopThree call",
+          "file": "internal/search/filter.go",
+          "line": 429,
+          "snippet": "func TopThree(candidates []Candidate) []Candidate {",
+          "match": "TopThree("
+        },
+        {
+          "label": "3-card cap",
+          "file": "internal/search/filter.go",
+          "line": 477,
+          "snippet": "if len(out) == 3 {",
+          "match": "== 3"
+        },
+        {
+          "label": "global fill",
+          "file": "internal/search/candidates.go",
+          "line": 18,
+          "snippet": "//   - global_search items become global candidates with the same sentence",
+          "match": "global"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-search-preprobe-reuse — Search loads the clarify preprobe and reuses it instead of a 4th query",
+      "detail": "3 patterns @ internal/engine/search.go:454, internal/engine/search.go:33",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "preprobe.Load",
+          "file": "internal/engine/search.go",
+          "line": 454,
+          "snippet": "data, ok := preprobe.Load(ctx, s.deps.Cache, decisionText)",
+          "match": "preprobe.Load("
+        },
+        {
+          "label": "preprobe consume",
+          "file": "internal/engine/search.go",
+          "line": 33,
+          "snippet": "preprobeUsed     bool",
+          "match": "preprobeUsed"
+        },
+        {
+          "label": "preprobe.Save (clarify side)",
+          "file": "internal/engine/preprobe.go",
+          "line": 181,
+          "snippet": "_ = preprobe.Save(ctx, s.deps.Cache, decisionText, data)",
+          "match": "preprobe.Save("
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-search-funnel-wiring — Search applies review filter, sentence selection and comment rescue",
+      "detail": "3 patterns @ internal/engine/search.go:276, internal/engine/cards.go:22",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "candidate funnel",
+          "file": "internal/engine/search.go",
+          "line": 276,
+          "snippet": "candidates := search.BuildCandidates(sourceItems(outcome.items, topic))",
+          "match": "BuildCandidates"
+        },
+        {
+          "label": "sentence selection",
+          "file": "internal/engine/cards.go",
+          "line": 22,
+          "snippet": "2. candidates 里对每个候选输出：candidate_id、is_real_regret（是否真实个人后悔/踩坑经历）、regret_sentence_id（必须是该候选句子列表中真实存在的 S# 或 C# 编号）。",
+          "match": "regret_sentence_id"
+        },
+        {
+          "label": "comment rescue",
+          "file": "internal/engine/cards.go",
+          "line": 252,
+          "snippet": "if candidate.SourceKind == \"zhihu_comment\" {",
+          "match": "zhihu_comment"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-singleflight — duplicate concurrent searches coalesce upstream calls",
+      "detail": "2 patterns @ internal/engine/search.go:46, internal/engine/search.go:103",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "singleflight",
+          "file": "internal/engine/search.go",
+          "line": 46,
+          "snippet": "// FlightStats exposes the process-wide singleflight counters so H4 metrics can",
+          "match": "singleflight"
+        },
+        {
+          "label": "dedupe call",
+          "file": "internal/engine/search.go",
+          "line": 103,
+          "snippet": "// singleflight.Group collapses concurrent identical cold retrievals: the",
+          "match": "Group"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H1-hot-four-categories — home pool: 4 category keys (purchase/career/tech/life) + pinned feedback",
+      "detail": "5 patterns @ cmd/server/handlers_hot.go:80, cmd/server/handlers_hot.go:88",
+      "owner": "H1",
+      "matched": [
+        {
+          "label": "purchase",
+          "file": "cmd/server/handlers_hot.go",
+          "line": 80,
+          "snippet": "category: categoryPurchase,",
+          "match": "categoryPurchase"
+        },
+        {
+          "label": "career",
+          "file": "cmd/server/handlers_hot.go",
+          "line": 88,
+          "snippet": "category: categoryCareer,",
+          "match": "categoryCareer"
+        },
+        {
+          "label": "tech",
+          "file": "cmd/server/handlers_hot.go",
+          "line": 96,
+          "snippet": "category: categoryTech,",
+          "match": "categoryTech"
+        },
+        {
+          "label": "life",
+          "file": "cmd/server/handlers_hot.go",
+          "line": 104,
+          "snippet": "category: categoryLife,",
+          "match": "categoryLife"
+        },
+        {
+          "label": "pinned feedback",
+          "file": "cmd/server/handlers_hot.go",
+          "line": 24,
+          "snippet": "// The v0.3 home pool is 4 personal decision categories + up to 3 pinned",
+          "match": "pinned"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-clarify-preprobe — clarify runs <=1.8s preprobe (real feedback + one zhihu_search) and caches raw",
+      "detail": "7 patterns @ internal/engine/preprobe.go:100, internal/engine/preprobe.go:181",
+      "owner": "H2",
+      "matched": [
+        {
+          "label": "clarifyPreprobe",
+          "file": "internal/engine/preprobe.go",
+          "line": 100,
+          "snippet": "func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string) preprobeOutcome {",
+          "match": "func (s *Service) clarifyPreprobe("
+        },
+        {
+          "label": "preprobe.Save",
+          "file": "internal/engine/preprobe.go",
+          "line": 181,
+          "snippet": "_ = preprobe.Save(ctx, s.deps.Cache, decisionText, data)",
+          "match": "preprobe.Save("
+        },
+        {
+          "label": "FeedbackForTopic",
+          "file": "internal/engine/preprobe.go",
+          "line": 193,
+          "snippet": "feedback, err := s.deps.Store.FeedbackForTopic(ctx, topic, preprobeFeedbackCap)",
+          "match": "FeedbackForTopic("
+        },
+        {
+          "label": "regret query",
+          "file": "internal/engine/preprobe.go",
+          "line": 303,
+          "snippet": "return clampText(core+\" 后悔 劝退 踩坑\", 100)",
+          "match": "后悔 劝退 踩坑"
+        },
+        {
+          "label": "regret_signals",
+          "file": "internal/engine/clarify.go",
+          "line": 19,
+          "snippet": "2. 每个问题必须优先锚定给定 <regret_signals> 里真实出现的后悔点、踩坑点、使用条件或退出代价；如果信号不足，就锚定决定文本里的具体产品型号、技术栈或生活场景。不要编造用户经历。",
+          "match": "<regret_signals>"
+        },
+        {
+          "label": "1.8s budget",
+          "file": "internal/engine/preprobe.go",
+          "line": 24,
+          "snippet": "preprobeDeadline = 1750 * time.Millisecond",
+          "match": "preprobeDeadline = 1750 * time.Millisecond"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-domain-questions — domain-specific clarify fallback (GPU/vacuum) before generic bank",
+      "detail": "3 patterns @ internal/engine/clarify.go:158, internal/engine/clarify.go:86",
+      "owner": "H2",
+      "matched": [
+        {
+          "label": "domain fallback",
+          "file": "internal/engine/clarify.go",
+          "line": 158,
+          "snippet": "questions = validateQuestions(domainFallbackQuestions(decisionText, meta.Signals), decisionText)",
+          "match": "domainFallbackQuestions("
+        },
+        {
+          "label": "decision-specific",
+          "file": "internal/engine/clarify.go",
+          "line": 86,
+          "snippet": "// topic, cache hit) so the HTTP layer can report degraded=true without changing",
+          "match": "topic"
+        },
+        {
+          "label": "domain fallback used first",
+          "file": "internal/engine/clarify.go",
+          "line": 158,
+          "snippet": "questions = validateQuestions(domainFallbackQuestions(decisionText, meta.Signals), decisionText)",
+          "match": "domainFallbackQuestions(decisionText, meta.Signals), decisionText)\n\t}\n\tif len(questions) < 2 {\n\t\tquestions = validateQuestions(scenarioQuestions("
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-sim-prompt-context — simulate user prompt includes clarify answers + regret points + exit cost",
+      "detail": "4 patterns @ internal/engine/simulate.go:58, internal/engine/simulate.go:60",
+      "owner": "H2",
+      "matched": [
+        {
+          "label": "clarify answers",
+          "file": "internal/engine/simulate.go",
+          "line": 58,
+          "snippet": "answers := answersFromDecision(decision)",
+          "match": "answersFromDecision"
+        },
+        {
+          "label": "regret points",
+          "file": "internal/engine/simulate.go",
+          "line": 60,
+          "snippet": "extras := make([]string, 0, len(result.RegretPoints)*2+6)",
+          "match": "RegretPoints"
+        },
+        {
+          "label": "exit cost",
+          "file": "internal/engine/simulate.go",
+          "line": 114,
+          "snippet": "result.ExitCost.Money,",
+          "match": "ExitCost"
+        },
+        {
+          "label": "evidence cards",
+          "file": "internal/engine/simulate.go",
+          "line": 55,
+          "snippet": "if len(result.Evidence) == 0 {",
+          "match": "Evidence"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-question-mark-rounds — round 1/2 replies end in a question mark (validSimReply + fallback)",
+      "detail": "2 patterns @ internal/engine/simulate.go:223, internal/engine/simulate.go:222",
+      "owner": "H2",
+      "matched": [
+        {
+          "label": "question-mark helper",
+          "file": "internal/engine/simulate.go",
+          "line": 223,
+          "snippet": "if !endsWithQuestionMark(reply) {",
+          "match": "endsWithQuestionMark("
+        },
+        {
+          "label": "round-aware check",
+          "file": "internal/engine/simulate.go",
+          "line": 222,
+          "snippet": "if round == 1 || round == 2 {",
+          "match": "round == 1"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-therapist-slop — new AI-therapist slop list blocked in verify/slop.go",
+      "detail": "10 patterns @ internal/verify/slop.go:67, internal/verify/slop.go:68",
+      "owner": "H2",
+      "matched": [
+        {
+          "label": "你真正在意的是",
+          "file": "internal/verify/slop.go",
+          "line": 67,
+          "snippet": "\"你真正在意的是\",",
+          "match": "你真正在意的是"
+        },
+        {
+          "label": "先别纠结",
+          "file": "internal/verify/slop.go",
+          "line": 68,
+          "snippet": "\"先别纠结\",",
+          "match": "先别纠结"
+        },
+        {
+          "label": "把预算上限",
+          "file": "internal/verify/slop.go",
+          "line": 69,
+          "snippet": "\"把预算上限\",",
+          "match": "把预算上限"
+        },
+        {
+          "label": "写下来",
+          "file": "internal/verify/slop.go",
+          "line": 70,
+          "snippet": "\"写下来\",",
+          "match": "写下来"
+        },
+        {
+          "label": "我不替你做决定",
+          "file": "internal/verify/slop.go",
+          "line": 71,
+          "snippet": "\"我不替你做决定\",",
+          "match": "我不替你做决定"
+        },
+        {
+          "label": "我不替你下结论",
+          "file": "internal/verify/slop.go",
+          "line": 72,
+          "snippet": "\"我不替你下结论\",",
+          "match": "我不替你下结论"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-three-cards — UI renders exactly 3 compact quote cards",
+      "detail": "3 patterns @ web/app.js:55, web/app.js:699",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "MAX_EVIDENCE=3",
+          "file": "web/app.js",
+          "line": 55,
+          "snippet": "const MAX_EVIDENCE = 3;",
+          "match": "MAX_EVIDENCE = 3"
+        },
+        {
+          "label": "evidence count dataset/label",
+          "file": "web/app.js",
+          "line": 699,
+          "snippet": "evidenceCount: Number.isFinite(Number(raw.evidence_count))",
+          "match": "evidenceCount"
+        },
+        {
+          "label": "card loop",
+          "file": "web/app.js",
+          "line": 2664,
+          "snippet": "for (const card of cards) {",
+          "match": "for (const card of cards)"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-quote-only — cards display one quote only (no summary poster)",
+      "detail": "5 patterns @ web/app.js:392, web/app.js:2682",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "displayQuote",
+          "file": "web/app.js",
+          "line": 392,
+          "snippet": "function displayQuote(card) {",
+          "match": "displayQuote("
+        },
+        {
+          "label": "card-quote element",
+          "file": "web/app.js",
+          "line": 2682,
+          "snippet": "h('blockquote', { class: 'card-quote', title: quote }, quote),",
+          "match": "class: 'card-quote'"
+        },
+        {
+          "label": "source_kind labels",
+          "file": "web/app.js",
+          "line": 58,
+          "snippet": "zhihu_argument: '知乎真实吐槽',",
+          "match": "知乎真实吐槽"
+        },
+        {
+          "label": "知乎高赞评论",
+          "file": "web/app.js",
+          "line": 59,
+          "snippet": "zhihu_comment: '知乎高赞评论',",
+          "match": "知乎高赞评论"
+        },
+        {
+          "label": "外站反馈",
+          "file": "web/app.js",
+          "line": 60,
+          "snippet": "global: '外站反馈',",
+          "match": "外站反馈"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-two-line-clamp — quote is clamped to exactly 2 lines in CSS",
+      "detail": "3 patterns @ web/styles.css:1122, web/styles.css:1131",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "card-quote clamp 2",
+          "file": "web/styles.css",
+          "line": 1122,
+          "snippet": ".card-quote {",
+          "match": ".card-quote {\n  margin: 0;\n  padding: 1px 0 1px 12px;\n  border-left: 2px solid var(--accent);\n  color: var(--text);\n  font-family: var(--font-serif);\n  font-size: 15px;\n  line-height: 1.78;\n  font-weight: 400;\n  display: -webkit-box;\n  -webkit-box-orient: vertical;\n  -webkit-line-clamp: 2"
+        },
+        {
+          "label": "display -webkit-box",
+          "file": "web/styles.css",
+          "line": 1131,
+          "snippet": "display: -webkit-box;",
+          "match": "display: -webkit-box"
+        },
+        {
+          "label": "overflow hidden",
+          "file": "web/styles.css",
+          "line": 65,
+          "snippet": "body.has-sheet { overflow: hidden; }",
+          "match": "overflow: hidden"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-reader-flash — reader highlights quote with mark + smooth center scroll + 2 flashes",
+      "detail": "4 patterns @ web/app.js:3057, web/app.js:3067",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "mark class",
+          "file": "web/app.js",
+          "line": 3057,
+          "snippet": "container.append(h('mark', { class: 'fzs-quote-flash' }, content.slice(match.index, match.index + match.length)));",
+          "match": "fzs-quote-flash"
+        },
+        {
+          "label": "scroll center smooth",
+          "file": "web/app.js",
+          "line": 3067,
+          "snippet": "mark.scrollIntoView({ block: 'center', behavior: 'smooth' });",
+          "match": "scrollIntoView({ block: 'center'"
+        },
+        {
+          "label": "keyframes fzsFlash",
+          "file": "web/styles.css",
+          "line": 1863,
+          "snippet": "@keyframes fzsFlash {",
+          "match": "@keyframes fzsFlash"
+        },
+        {
+          "label": "2 iterations",
+          "file": "web/styles.css",
+          "line": 1878,
+          "snippet": "animation: fzsFlash 760ms var(--ease) 2;",
+          "match": "animation: fzsFlash 760ms var(--ease) 2"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-text-fragment — sidecar URL carries Chromium #:~:text= snippet of 12-24 clean chars",
+      "detail": "5 patterns @ web/app.js:3230, web/app.js:3213",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "#:~:text=",
+          "file": "web/app.js",
+          "line": 3230,
+          "snippet": "return url.href + '#:~:text=' + encodeURIComponent(snippet);",
+          "match": "#:~:text="
+        },
+        {
+          "label": "snippet helper",
+          "file": "web/app.js",
+          "line": 3213,
+          "snippet": "function textFragmentSnippet(quote) {",
+          "match": "textFragmentSnippet("
+        },
+        {
+          "label": "min 12",
+          "file": "web/app.js",
+          "line": 3217,
+          "snippet": "if (Array.from(cleaned).length < 12) return '';",
+          "match": "length < 12"
+        },
+        {
+          "label": "max 24",
+          "file": "web/app.js",
+          "line": 3218,
+          "snippet": "return Array.from(cleaned).slice(0, 24).join('');",
+          "match": "slice(0, 24)"
+        },
+        {
+          "label": "encodeURIComponent",
+          "file": "web/app.js",
+          "line": 3230,
+          "snippet": "return url.href + '#:~:text=' + encodeURIComponent(snippet);",
+          "match": "encodeURIComponent(snippet)"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-sidecar-reuse — named sidecar window reused, no noopener, popup features",
+      "detail": "3 patterns @ web/app.js:14, web/app.js:3263",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "named constant",
+          "file": "web/app.js",
+          "line": 14,
+          "snippet": "const SIDECAR_NAME = 'fanzhesou_zhihu_sidecar';",
+          "match": "fanzhesou_zhihu_sidecar"
+        },
+        {
+          "label": "window.open named",
+          "file": "web/app.js",
+          "line": 3263,
+          "snippet": "opened = window.open(clean, name, sidecarFeatures());",
+          "match": "window.open(clean, name,"
+        },
+        {
+          "label": "popup features",
+          "file": "web/app.js",
+          "line": 3249,
+          "snippet": "return `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`;",
+          "match": "popup=yes"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-home-categories — home shows 4 real decision categories + pinned feedback topics",
+      "detail": "6 patterns @ web/app.js:64, web/app.js:65",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "消费大件",
+          "file": "web/app.js",
+          "line": 64,
+          "snippet": "{ key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },",
+          "match": "消费大件"
+        },
+        {
+          "label": "职业升学",
+          "file": "web/app.js",
+          "line": 65,
+          "snippet": "{ key: 'career', label: '职业升学', note: '工作、读研与转行' },",
+          "match": "职业升学"
+        },
+        {
+          "label": "技术选型",
+          "file": "web/app.js",
+          "line": 66,
+          "snippet": "{ key: 'tech', label: '技术选型', note: '设备、方案与工具' },",
+          "match": "技术选型"
+        },
+        {
+          "label": "生活大事",
+          "file": "web/app.js",
+          "line": 67,
+          "snippet": "{ key: 'life', label: '生活大事', note: '搬家、养宠与长期安排' },",
+          "match": "生活大事"
+        },
+        {
+          "label": "category used in DOM",
+          "file": "web/app.js",
+          "line": 1560,
+          "snippet": "return HOME_CATEGORIES.map((category) => ({",
+          "match": "HOME_CATEGORIES.map"
+        },
+        {
+          "label": "pinned feedback pool",
+          "file": "web/app.js",
+          "line": 110,
+          "snippet": "const FALLBACK_PINNED = [",
+          "match": "FALLBACK_PINNED"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-responsive-400 — responsive 400px layout (media query, no horizontal overflow)",
+      "detail": "2 patterns @ web/styles.css:2133, web/styles.css:2062",
+      "owner": "H3",
+      "matched": [
+        {
+          "label": "mobile media query",
+          "file": "web/styles.css",
+          "line": 2133,
+          "snippet": "@media (max-width: 560px) {",
+          "match": "@media (max-width: 560px"
+        },
+        {
+          "label": "reader sheet mode",
+          "file": "web/styles.css",
+          "line": 2062,
+          "snippet": ".reader.is-sheet-open {",
+          "match": "is-sheet-open"
+        }
+      ],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H3-no-iframe — no Zhihu iframe / no poster-card pattern",
+      "detail": "0 patterns @ ",
+      "owner": "H3",
+      "matched": [],
+      "forbidden": []
+    },
+    {
+      "status": "PASS",
+      "label": "H2-sim-prompt-body-context — buildSimulateUserPrompt body carries answers + regret points + exit cost",
+      "detail": "answers+regrets+exit+cards present",
+      "owner": "H2"
+    },
+    {
+      "status": "PASS",
+      "label": "H2-question-mark-body — validSimReply (or its rewrite) enforces ? on rounds 1/2",
+      "detail": "question-mark + round aware",
+      "owner": "H2"
+    },
+    {
+      "status": "PASS",
+      "label": "H3-sidecar-no-undefined-url — openSidecarFor has no undefined `url` variable",
+      "detail": "no bare url use",
+      "owner": "H3"
+    },
+    {
+      "status": "PASS",
+      "label": "H2-fallback-body-clean — fallbackSimReply body emits no therapist slop",
+      "detail": "fallback body clean",
+      "owner": "H2"
+    },
+    {
+      "status": "PASS",
+      "label": "H3-two-line-clamp-block — .card-quote rule sets -webkit-line-clamp:2 and line height",
+      "detail": "clamp 2 + webkit box",
+      "owner": "H3"
+    },
+    {
+      "status": "PASS",
+      "label": "H3-home-categories-rendered — HOME_CATEGORIES is actually rendered (not just declared)",
+      "detail": "declarations/usages=4, rendered=true",
+      "owner": "H3"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestReviewAdClassifierHardCases",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestReviewAdNeutralQuestionFalsePositive",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestV03PendingCommentRescue",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestCommentRescueCandidates",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestSplitNumberedExactIDs",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestSplitNumberedLongWindow",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestPickByIDExactAndFallback",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestSloganGreetingRejection",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestV03PendingParameterOnlyRejection",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestTopThreeZhihuVotes",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestTopThreeGlobalFill",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestTopThreeDedupAndMissingURL",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestPreprobeKeyNormalized",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestPreprobeSaveLoad",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestV03PendingTherapistSlopBlocked",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestAISlopNormalTextPasses",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: TestSanitizeTextRemovesKnownSlop",
+      "detail": null,
+      "layer": "go-unit"
+    },
+    {
+      "status": "PASS",
+      "label": "go: unit suite exit 0",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestQAOverlayHarnessSanity",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03PendingSimPromptContext",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03PendingSimQuestionMarkRounds12",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03PendingTherapistSlopRewritten",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03PendingGPUTopic",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03PendingGPURelevanceGate",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestV03CardWindowLateQuote",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: TestOverlayHarnessSmoke",
+      "detail": null,
+      "layer": "go-overlay"
+    },
+    {
+      "status": "PASS",
+      "label": "overlay: engine contract exit 0",
+      "detail": "8 tests"
+    }
+  ],
+  "artifacts": []
+}

@@ -1,0 +1,391 @@
+// Zero-billable v0.3 fixtures for the mock backend and Playwright flow.
+// All URLs point at zhihu.com/example.com so no real network is attempted; the
+// mock server never forwards requests.
+
+export const HOT_CATEGORIES = [
+  { key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },
+  { key: 'career', label: '职业升学', note: '工作、读研与转行' },
+  { key: 'tech', label: '技术选型', note: '设备、方案与工具' },
+  { key: 'life', label: '生活大事', note: '搬家、养宠与长期安排' },
+];
+
+export const HOT_ITEMS = [
+  {
+    id: 'hot:qa-purchase-1',
+    title: '预算4000，租房养猫，想买带基站的扫地机器人，值不值？',
+    url: 'https://www.zhihu.com/question/900001',
+    summary: '猫毛、拖布发臭、基站占地，真实用户后悔点最多的是维护。',
+    kind: 'hot',
+    category: 'purchase',
+    category_label: '消费大件',
+    decision_hint: '先算每周维护时间与耗材',
+  },
+  {
+    id: 'hot:qa-career-1',
+    title: '30 岁想辞职读研，值不值得？',
+    url: 'https://www.zhihu.com/question/900002',
+    summary: '收入中断、机会成本与读完后的年龄门槛。',
+    kind: 'hot',
+    category: 'career',
+    category_label: '职业升学',
+    decision_hint: '先算现金流和毕业去向',
+  },
+  {
+    id: 'hot:qa-tech-1',
+    title: '想玩还没发售的 GTA6，现在换 N 卡还是等 A 卡？',
+    url: 'https://www.zhihu.com/question/900003',
+    summary: '首发优化未知，现在换卡可能买在价格高点。',
+    kind: 'hot',
+    category: 'tech',
+    category_label: '技术选型',
+    decision_hint: '等首发实测再定，先看现有卡瓶颈',
+  },
+  {
+    id: 'hot:qa-life-1',
+    title: '租房养猫，要不要买齐智能家电？',
+    url: 'https://www.zhihu.com/question/900004',
+    summary: '搬家成本、猫毛清理和闲置率。',
+    kind: 'hot',
+    category: 'life',
+    category_label: '生活大事',
+    decision_hint: '先算搬家时要扔多少',
+  },
+  {
+    id: 'evergreen:qa-1',
+    title: '扫地机器人到底值不值得买？',
+    url: 'https://www.zhihu.com/question/900005',
+    summary: '常青决策问题。',
+    kind: 'evergreen',
+    category: 'purchase',
+    category_label: '消费大件',
+    decision_hint: '先看真实维护成本',
+  },
+  {
+    id: 'evergreen:qa-2',
+    title: '想换新手机，但旧的还能用',
+    url: 'https://www.zhihu.com/question/900006',
+    summary: '常青决策问题。',
+    kind: 'evergreen',
+    category: 'purchase',
+    category_label: '消费大件',
+    decision_hint: '先算换机收益',
+  },
+  {
+    id: 'evergreen:qa-3',
+    title: '冲动办了健身年卡怎么办？',
+    url: 'https://www.zhihu.com/question/900007',
+    summary: '常青决策问题。',
+    kind: 'evergreen',
+    category: 'life',
+    category_label: '生活大事',
+    decision_hint: '先算去几次',
+  },
+];
+
+export const CASES = {
+  gpu: {
+    key: 'gpu',
+    text: '预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？',
+    domainTokens: ['GTA6', '显卡', 'N 卡', 'A 卡', '4K', '2K', '平台', '预算', '显示器'],
+    questions: [
+      {
+        id: 'q1',
+        text: 'GTA6 首发你主要打算在哪个平台玩？',
+        chips: ['PS5', 'Xbox', 'PC 等首发', '还没定'],
+        allow_extra: true,
+      },
+      {
+        id: 'q2',
+        text: '你现在的显卡和显示器是什么档位？',
+        chips: ['1080p 老卡', '2K 中端', '4K 高端', '准备整套换'],
+        allow_extra: true,
+      },
+      {
+        id: 'q3',
+        text: '这次换卡的预算上限是多少？',
+        chips: ['5000 以内', '5000-8000', '8000-12000', '可以再超'],
+        allow_extra: true,
+      },
+    ],
+    cards: [
+      {
+        n: 1,
+        content_id: 'qa-gpu-1',
+        title: '为了 GTA6 提前换卡，结果一周玩不到五小时',
+        url: 'https://www.zhihu.com/question/910001/answer/920001',
+        source_type: 'zhihu',
+        source_kind: 'zhihu_argument',
+        summary: '【摘要不应出现在卡片】提前换卡的体验与首发优化风险。',
+        quote: '我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不到五小时。',
+        highlight_quote: '我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不到五小时。',
+        content_text:
+          '我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不到五小时。首发优化没出来之前，4K 全开经常掉帧，驱动也更新了好几版。后来我把画质降到 2K，体验才稳定下来。现在回头看，等发售后再换更稳。',
+        author: '等首发的阿远',
+        votes: 1280,
+        year: 2025,
+        created_at: '2025-06-11T09:20:00+08:00',
+        old_warning: false,
+        comments: ['同款，首发驱动是真的折腾。', '我也是等补丁出来才敢开高画质。'],
+      },
+      {
+        n: 2,
+        content_id: 'qa-gpu-2',
+        title: '高赞评论：4K 材质包一开显存就吃满',
+        url: 'https://www.zhihu.com/question/910002/answer/920002',
+        source_type: 'zhihu',
+        source_kind: 'zhihu_comment',
+        summary: '【摘要不应出现在卡片】显存与 4K 材质的真实限制。',
+        quote: '同款卡，4K 材质包一开显存就吃满，只能降纹理。',
+        highlight_quote: '同款卡，4K 材质包一开显存就吃满，只能降纹理。',
+        content_text:
+          '同款卡，4K 材质包一开显存就吃满，只能降纹理。我以为 16G 够用，实际后台再开个浏览器就开始卡。想稳稳等 GTA6，先看你显示器分辨率和常玩的游戏，不要只看参数表。',
+        author: '硬件区老哥',
+        votes: 860,
+        year: 2025,
+        created_at: '2025-08-02T14:05:00+08:00',
+        old_warning: false,
+        comments: ['显存这个点很少有人提前说。'],
+      },
+      {
+        n: 3,
+        content_id: 'qa-gpu-3',
+        title: 'PC 玩家论坛：等首发优化稳定再换卡更稳',
+        url: 'https://example.com/qa/pc-gpu-wait',
+        source_type: 'global',
+        source_kind: 'global',
+        summary: '【摘要不应出现在卡片】外站用户关于首发价格的讨论。',
+        quote: '首发优化没出来之前换卡，很容易买在价格最高点。',
+        highlight_quote: '首发优化没出来之前换卡，很容易买在价格最高点。',
+        content_text:
+          '首发优化没出来之前换卡，很容易买在价格最高点。去年几款大作发售前显卡涨价，发售后一个月二手价就松动了。如果你现在的主机还能跑常玩的游戏，等评测出来再决定更稳。',
+        author: 'PC 论坛用户',
+        votes: 320,
+        year: 2025,
+        created_at: '2025-09-18T18:40:00+08:00',
+        old_warning: false,
+        comments: [],
+      },
+    ],
+    regret: [
+      { title: '首发优化与驱动风险', detail: '大作首发常见掉帧与驱动问题，现有卡未必撑不住 [1]。', citations: [1] },
+      { title: '显存与分辨率错配', detail: '4K 材质包会先吃满显存，换卡前要先确认显示器 [2]。', citations: [2] },
+      { title: '价格高点', detail: '发售前换卡容易买在价格高点，二手折价更快 [3]。', citations: [3] },
+    ],
+    exit_cost: {
+      money: '转手约亏 1200-2000 元',
+      time: '装机与调驱动约 2 小时',
+      effort: '重装驱动、迁移游戏与配置',
+      notes: '具体折价需自行核实',
+    },
+    sim: [
+      '我半年前也为 GTA6 提前换了卡，结果首发前真正玩的时间一周不到五小时 [1]。你现在最常玩的游戏和显示器，真的需要现在就换吗？',
+      '我更在意的是你现在的卡在常玩游戏里到底卡在哪 [1]。如果只是等一个新作，等首发优化和驱动稳定再换往往更省；你愿意等到首周补丁出来再决定吗？',
+      '三轮聊到这里，决定还是你的。先把常玩的游戏和显示器能不能撑到首发确认清楚 [1]。撑得住就等实测，撑不住再按实际体验换，不用今晚给答案。',
+    ],
+  },
+  vacuum: {
+    key: 'vacuum',
+    text: '预算 4000，租房养猫，想买一台带基站的扫地机器人，值不值得？',
+    domainTokens: ['扫地机器人', '猫', '租房', '基站', '拖布', '维护', '搬家', '预算'],
+    questions: [
+      {
+        id: 'q1',
+        text: '你家猫主要掉毛在哪些区域？',
+        chips: ['沙发和床', '全屋地面', '猫爬架附近', '说不清'],
+        allow_extra: true,
+      },
+      {
+        id: 'q2',
+        text: '租房的地面和家具布局，机器能顺利通行吗？',
+        chips: ['地面平整', '门槛多', '家具很密', '还没量过'],
+        allow_extra: true,
+      },
+      {
+        id: 'q3',
+        text: '每周你愿意花多少时间清理拖布和基站？',
+        chips: ['10 分钟内', '30 分钟', '1 小时', '不想动手'],
+        allow_extra: true,
+      },
+    ],
+    cards: [
+      {
+        n: 1,
+        content_id: 'qa-cat-1',
+        title: '高赞评论：养猫家庭拖布发臭是最大的问题',
+        url: 'https://www.zhihu.com/question/930001/answer/940001',
+        source_type: 'zhihu',
+        source_kind: 'zhihu_comment',
+        summary: '【摘要不应出现在卡片】猫毛与拖布维护。',
+        quote: '同款，养猫家庭拖布发臭是真的，每周都要拆下来洗。',
+        highlight_quote: '同款，养猫家庭拖布发臭是真的，每周都要拆下来洗。',
+        content_text:
+          '同款，养猫家庭拖布发臭是真的，每周都要拆下来洗。基站自清洁只是把脏东西集中起来，边角还是要自己补。租房搬家时基站和配件也占地方，买之前先想清楚这些活谁干。',
+        author: '猫毛受害者',
+        votes: 2100,
+        year: 2025,
+        created_at: '2025-04-09T11:00:00+08:00',
+        old_warning: false,
+        comments: ['同款，拖布味道很难散。'],
+      },
+      {
+        n: 2,
+        content_id: 'qa-cat-2',
+        title: '用了八个月，扫地机器人给我省了多少时间',
+        url: 'https://www.zhihu.com/question/930002/answer/940002',
+        source_type: 'zhihu',
+        source_kind: 'zhihu_argument',
+        summary: '【摘要不应出现在卡片】维护时间与耗材成本。',
+        quote: '机器帮我省的是每天十分钟，不是所有家务，边角还是得自己来。',
+        highlight_quote: '机器帮我省的是每天十分钟，不是所有家务，边角还是得自己来。',
+        content_text:
+          '机器帮我省的是每天十分钟，不是所有家务，边角还是得自己来。猫砂盆附近它进不去，沙发底也要挪开。耗材一年下来不算便宜，租房还要考虑搬家时怎么带走。',
+        author: '阿茶',
+        votes: 1540,
+        year: 2025,
+        created_at: '2025-03-18T09:12:00+08:00',
+        old_warning: false,
+        comments: ['搬家时确实麻烦。'],
+      },
+      {
+        n: 3,
+        content_id: 'qa-cat-3',
+        title: '租房养猫论坛：先想清楚搬家成本',
+        url: 'https://example.com/qa/rent-cat-vacuum',
+        source_type: 'global',
+        source_kind: 'global',
+        summary: '【摘要不应出现在卡片】租房与搬家成本。',
+        quote: '租房买带基站的大件，搬家时最麻烦的是它和配件。',
+        highlight_quote: '租房买带基站的大件，搬家时最麻烦的是它和配件。',
+        content_text:
+          '租房买带基站的大件，搬家时最麻烦的是它和配件。拖布、清洁液、备用滚刷都要打包，新房子还不一定有合适的位置。租期短的话，先算搬家和折价成本再决定。',
+        author: '租房党',
+        votes: 480,
+        year: 2024,
+        created_at: '2024-12-01T20:10:00+08:00',
+        old_warning: true,
+        comments: [],
+      },
+    ],
+    regret: [
+      { title: '拖布发臭与手洗', detail: '基站自清洁不等于不用管，拖布仍需每周拆洗 [1]。', citations: [1] },
+      { title: '边角与猫砂盆清理', detail: '机器只能覆盖地面，边角仍要人工补 [2]。', citations: [2] },
+      { title: '租房搬家成本', detail: '基站与配件占地方，搬家和折价都要算 [3]。', citations: [3] },
+    ],
+    exit_cost: {
+      money: '转手约亏 1000-1500 元',
+      time: '每周清洗约 40 分钟',
+      effort: '拆洗拖布、清理滚刷、倒尘盒',
+      notes: '具体维修报价需自行核实',
+    },
+    sim: [
+      '我半年前也买了带基站的机器，养猫以后拖布发臭是真的，每周都得拆洗 [1]。你家猫主要掉毛的区域，机器真的都能进去吗？',
+      '我最担心的是你租房的地面和家具布局 [2]。如果门槛多、沙发底进不去，省下的时间会被手动补漏吃掉；你愿意先量一下门槛和家具高度吗？',
+      '三轮聊到这里，决定还是你的。先把每周愿不愿意花时间清理拖布这件事确认清楚 [1]。能接受再买，不能接受就先租一台试两周。',
+    ],
+  },
+};
+
+// Synthetic UI fixture for the P1 display check. This is NOT real product data:
+// card 1 deliberately has a quote outside content_text (reader fallback path);
+// card 2 has the quote inside a >=1600-rune content window (inline-highlight path).
+const LATE_QUOTE = '我真的后悔在首发前换了显卡，后来只能低价出掉。';
+const LONG_NON_QUOTE = '这是一段很长的铺垫内容，用来验证阅读器在没有正文原句时仍然展示并高亮摘录原句。'.repeat(28);
+const WINDOW_PREFIX = '窗口前文：这张卡买回来以后，驱动和供电都折腾了很久，下面是真正想引用的原句。'.repeat(18);
+const LATE_CONTENT = `${WINDOW_PREFIX}${LATE_QUOTE}后续我还试过降分辨率，最后仍然选择出掉。`;
+CASES.lateQuote = {
+  key: 'lateQuote',
+  synthetic: true,
+  text: '晚引用窗口测试：一张显卡的 quote 在 1600 字窗口之外，阅读器应如何展示？',
+  domainTokens: ['显卡', '窗口', 'quote', '阅读器'],
+  questions: [
+    { id: 'q1', text: '这个合成测试关注显卡窗口还是阅读器展示？', chips: ['窗口', '阅读器', '两者', '都验证'], allow_extra: true },
+    { id: 'q2', text: 'quote 在 content_text 之外时，预期看到什么？', chips: ['摘录原句', '空白', '只显示正文', '不显示'], allow_extra: true },
+  ],
+  cards: [
+    {
+      n: 1,
+      content_id: 'qa-late-fallback',
+      title: '合成测试：quote 不在 content_text（回退路径）',
+      url: 'https://example.com/qa/late-fallback',
+      source_type: 'global',
+      source_kind: 'global',
+      summary: '【合成测试，不是真实产品数据】',
+      quote: LATE_QUOTE,
+      highlight_quote: LATE_QUOTE,
+      content_text: `${LONG_NON_QUOTE}${'无关正文。'.repeat(400)}`,
+      author: 'QA synthetic',
+      votes: 1,
+      year: 2026,
+      created_at: '2026-12-05T00:00:00+08:00',
+      old_warning: false,
+      comments: [],
+    },
+    {
+      n: 2,
+      content_id: 'qa-late-inline',
+      title: '合成测试：quote 在 content_text 窗口内（内联路径）',
+      url: 'https://example.com/qa/late-inline',
+      source_type: 'global',
+      source_kind: 'global',
+      summary: '【合成测试，不是真实产品数据】',
+      quote: LATE_QUOTE,
+      highlight_quote: LATE_QUOTE,
+      content_text: LATE_CONTENT,
+      author: 'QA synthetic',
+      votes: 1,
+      year: 2026,
+      created_at: '2026-12-05T00:00:00+08:00',
+      old_warning: false,
+      comments: [],
+    },
+    {
+      n: 3,
+      content_id: 'qa-late-normal',
+      title: '合成测试：普通正文卡片',
+      url: 'https://example.com/qa/late-normal',
+      source_type: 'global',
+      source_kind: 'global',
+      summary: '【合成测试，不是真实产品数据】',
+      quote: '显卡买早了，后来只能折价卖掉。',
+      highlight_quote: '显卡买早了，后来只能折价卖掉。',
+      content_text: '显卡买早了，后来只能折价卖掉。',
+      author: 'QA synthetic',
+      votes: 1,
+      year: 2026,
+      created_at: '2026-12-05T00:00:00+08:00',
+      old_warning: false,
+      comments: [],
+    },
+  ],
+  regret: [{ title: '合成测试', detail: '仅验证显示路径 [1]。', citations: [1] }],
+  exit_cost: { money: '合成', time: '合成', effort: '合成', notes: '合成测试' },
+  sim: [
+    '这是合成测试回复，只验证三卡与阅读器路径，不是真实体验 [1]。你看到窗口外的原句了吗？',
+    '这是第二轮合成回复，原句应被展示并高亮，而不是丢失 [1]。你确认了吗？',
+    '合成测试结束：决定和原句都在，不需要真实调用。',
+  ],
+};
+
+export function caseForText(text) {
+  const raw = String(text || '');
+  if (/晚引用|窗口测试/i.test(raw)) return CASES.lateQuote;
+  if (/GTA6|显卡|N\s*卡|A\s*卡|游戏/i.test(raw)) return CASES.gpu;
+  return CASES.vacuum;
+}
+
+export const SLOP_CORPUS = [
+  { id: 'therapist-1', text: '你真正在意的是预算，不是参数。', expect_blocked: true },
+  { id: 'therapist-2', text: '先别纠结买不买，我们先把需求拆开。', expect_blocked: true },
+  { id: 'therapist-3', text: '把预算上限写下来，再决定。', expect_blocked: true },
+  { id: 'therapist-4', text: '我不替你做决定，只帮你把代价看清楚。', expect_blocked: true },
+  { id: 'therapist-5', text: '我不替你下结论，你自己判断。', expect_blocked: true },
+  { id: 'therapist-6', text: '不妨先租一台试试看。', expect_blocked: true },
+  { id: 'therapist-7', text: '理性权衡之后，你会更清楚。', expect_blocked: true },
+  { id: 'therapist-8', text: '给自己留出三个月的缓冲。', expect_blocked: true },
+  { id: 'therapist-9', text: '把止损时间写下来，放在手机里。', expect_blocked: true },
+  { id: 'normal-1', text: '线上系统稳定性不能全靠 AI 保证。', expect_blocked: false },
+  { id: 'normal-2', text: '我半年前也买了扫地机器人，拖布发臭是最大的问题。', expect_blocked: false },
+  { id: 'normal-3', text: '预算四千，租房养猫，基站占地方，这些都是真实限制。', expect_blocked: false },
+];
+
+export const BYOK_SENTINEL = 'qa-v03-byok-sentinel-not-a-key';

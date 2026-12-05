@@ -1,0 +1,6 @@
+{
+  "Replace": {
+    "/mnt/d/projects/fanzhesou/internal/engine/qa_v03_engine_contract_test.go": "/mnt/d/projects/fanzhesou/qa/v03/go_overlay/engine_contract_test.go.txt",
+    "/mnt/d/projects/fanzhesou/internal/engine/qa_v03_engine_overlay_test.go": "/mnt/d/projects/fanzhesou/qa/v03/go_overlay/engine_overlay_test.go.txt"
+  }
+}

@@ -1,0 +1,640 @@
+{
+  "generated_at": "2026-12-05T11:43:55.657Z",
+  "health": {
+    "cache": "redis",
+    "deepseek_server_key": true,
+    "engine": "deepseek",
+    "go": "go1.23.12",
+    "oauth_enabled": false,
+    "ok": true,
+    "storage": "mysql",
+    "time": "2026-12-05T11:42:58Z",
+    "version": "0.2.0-rc1",
+    "zhihu_configured": true
+  },
+  "ledger_start": {
+    "date": "2026-12-05",
+    "container": "fanzhesou-redis",
+    "keys": [
+      "zp:quota:2026-12-05:zhihu_search",
+      "zp:quota:2026-12-05:global_search",
+      "zp:quota:2026-12-05:hot_list",
+      "zp:quota:2026-12-05:question_discovery",
+      "zp:quota:2026-12-05:user_data"
+    ],
+    "values": {
+      "zhihu_search": 15,
+      "global_search": 6,
+      "hot_list": 5,
+      "question_discovery": 0,
+      "user_data": 0
+    },
+    "total": 26,
+    "errors": [],
+    "read_at": "2026-12-05T11:42:59.798Z"
+  },
+  "ledger_end": {
+    "date": "2026-12-05",
+    "container": "fanzhesou-redis",
+    "keys": [
+      "zp:quota:2026-12-05:zhihu_search",
+      "zp:quota:2026-12-05:global_search",
+      "zp:quota:2026-12-05:hot_list",
+      "zp:quota:2026-12-05:question_discovery",
+      "zp:quota:2026-12-05:user_data"
+    ],
+    "values": {
+      "zhihu_search": 21,
+      "global_search": 8,
+      "hot_list": 5,
+      "question_discovery": 0,
+      "user_data": 0
+    },
+    "total": 34,
+    "errors": [],
+    "read_at": "2026-12-05T11:43:55.657Z"
+  },
+  "total_new": 8,
+  "steps": [
+    {
+      "case": "gpu",
+      "phase": "home",
+      "total": 26,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    },
+    {
+      "case": "gpu",
+      "phase": "clarify",
+      "total": 27,
+      "delta": {
+        "zhihu_search": 1,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 1
+    },
+    {
+      "case": "gpu",
+      "phase": "search",
+      "total": 30,
+      "delta": {
+        "zhihu_search": 2,
+        "global_search": 1,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 3
+    },
+    {
+      "case": "gpu",
+      "phase": "warm",
+      "total": 30,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    },
+    {
+      "case": "gpu",
+      "phase": "cancel",
+      "total": 30,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    },
+    {
+      "case": "vacuum",
+      "phase": "home",
+      "total": 30,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    },
+    {
+      "case": "vacuum",
+      "phase": "clarify",
+      "total": 31,
+      "delta": {
+        "zhihu_search": 1,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 1
+    },
+    {
+      "case": "vacuum",
+      "phase": "search",
+      "total": 34,
+      "delta": {
+        "zhihu_search": 2,
+        "global_search": 1,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 3
+    },
+    {
+      "case": "vacuum",
+      "phase": "warm",
+      "total": 34,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    },
+    {
+      "case": "vacuum",
+      "phase": "cancel",
+      "total": 34,
+      "delta": {
+        "zhihu_search": 0,
+        "global_search": 0,
+        "hot_list": 0,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "delta_total": 0
+    }
+  ],
+  "cases": {
+    "gpu": {
+      "case": "gpu",
+      "text": "预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？",
+      "steps": [
+        {
+          "phase": "home",
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "clarify",
+          "zhihu_search": 1,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "search",
+          "zhihu_search": 2,
+          "global_search": 1,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "warm",
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        }
+      ],
+      "screenshots": [
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-home-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-clarify-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-cards-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-reader-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-future-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-home-400.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-cards-400.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-reader-400.png"
+      ],
+      "categories": [
+        "消费大件",
+        "职业升学",
+        "技术选型",
+        "生活大事"
+      ],
+      "questions": [
+        "你之前玩过GTA系列前作吗，还是GTA6是你第一次接触这个系列？",
+        "如果GTA6跳票到2027年，你现在换的这张卡你还能接受吗？",
+        "你换卡主要是为了GTA6的光追和DLSS，还是只求能跑起来？"
+      ],
+      "decision_id": "9a94e8b8-0286-468d-b977-ab2840de51b7",
+      "answers": [
+        {
+          "question_id": "q1",
+          "chip": "玩过GTA5",
+          "extra": ""
+        },
+        {
+          "question_id": "q2",
+          "chip": "能接受，照常换",
+          "extra": ""
+        },
+        {
+          "question_id": "q3",
+          "chip": "光追DLSS拉满",
+          "extra": ""
+        }
+      ],
+      "search_done": {
+        "decision_id": "9a94e8b8-0286-468d-b977-ab2840de51b7",
+        "evidence_count": 3,
+        "cache_hit": false,
+        "elapsed_ms": 3000,
+        "llm_calls": 1,
+        "zhihu_calls": 2,
+        "quota_remaining": 1
+      },
+      "zhihu_calls_reported": 2,
+      "plan_zhihu_calls_reported": null,
+      "cards": [
+        {
+          "n": "1",
+          "title": "你的负债有多少? - 知乎",
+          "quote": "2020年开始投资股市，炒短线，想挣快钱，已经清仓，亏损29万 17年做这些事情来来回回折腾利息付出去到今年年底应该有20万",
+          "meta": "知乎真实吐槽 · 2021 年 · 510 赞同",
+          "text": "知乎真实吐槽 · 2021 年 · 510 赞同\n\n你的负债有多少? - 知乎\n2020年开始投资股市，炒短线，想挣快钱，已经清仓，亏损29万 17年做这些事情来来回回折腾利息付出去到今年年底应该有20万\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 55.375,
+            "clientHeight": 55,
+            "scrollHeight": 55,
+            "clientWidth": 722,
+            "textLength": 62,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        },
+        {
+          "n": "2",
+          "title": "初二焦虑抑郁沉迷网络,踩坑无条件接纳黑白颠倒近一年多后,停学16个月,如何戒网瘾,并复学3年的经验总结 - 知乎",
+          "quote": "就搜到了一篇戒网瘾的文章，从头到尾认真看了一遍，和我以前的那个踩坑机构完全不是一个理念和方向。",
+          "meta": "知乎真实吐槽 · 2024 年 · 284 赞同",
+          "text": "知乎真实吐槽 · 2024 年 · 284 赞同\n\n初二焦虑抑郁沉迷网络,踩坑无条件接纳黑白颠倒近一年多后,停学16个月,如何戒网瘾,并复学3年的经验总结 - 知乎\n就搜到了一篇戒网瘾的文章，从头到尾认真看了一遍，和我以前的那个踩坑机构完全不是一个理念和方向。\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 28.6875,
+            "clientHeight": 29,
+            "scrollHeight": 29,
+            "clientWidth": 722,
+            "textLength": 47,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        },
+        {
+          "n": "3",
+          "title": "在闲鱼捡漏,是一种怎么样的体验? - 知乎",
+          "quote": "事件简述：出50块全新无暇毛衣喜提买家拉黑退货退款申请，小法庭绞尽脑汁不择手段胡编乱造理由想要退货，它闲鱼小法庭走一半撤销跑了，",
+          "meta": "知乎真实吐槽 · 2024 年 · 131 赞同",
+          "text": "知乎真实吐槽 · 2024 年 · 131 赞同\n\n在闲鱼捡漏,是一种怎么样的体验? - 知乎\n事件简述：出50块全新无暇毛衣喜提买家拉黑退货退款申请，小法庭绞尽脑汁不择手段胡编乱造理由想要退货，它闲鱼小法庭走一半撤销跑了，\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 55.375,
+            "clientHeight": 55,
+            "scrollHeight": 55,
+            "clientWidth": 722,
+            "textLength": 64,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        }
+      ],
+      "card_count": 3,
+      "reader": {
+        "leftRatio": 0.44027777777777777,
+        "markText": "2020年开始投资股市，炒短线，想挣快钱，已经清仓，亏损29万 17年做这些事情来来回回折腾利息付出去到今年年底应该有20万",
+        "animation": "fzsFlash",
+        "scroll": [
+          {
+            "tag": "MARK",
+            "className": "fzs-quote-flash",
+            "text": "2020年开始投资股市，炒短线，想挣快钱，已经清仓，亏损29万 17年做这些事情来来回回折腾利息付出去到今年年底应该有2",
+            "block": "center",
+            "behavior": "smooth",
+            "at": 1796470994946
+          }
+        ]
+      },
+      "sidecar": {
+        "url": "https://www.zhihu.com/question/437774168/answer/1860015484#:~:text=2020%E5%B9%B4%E5%BC%80%E5%A7%8B%E6%8A%95%E8%B5%84%E8%82%A1%E5%B8%82%E7%82%92%E7%9F%AD%E7%BA%BF%E6%83%B3%E6%8C%A3%E5%BF%AB%E9%92%B1%E5%B7%B2%E7%BB%8F%E6%B8%85%E4%BB%93%E4%BA%8F%E6%8D%9F",
+        "name": "fanzhesou_zhihu_sidecar",
+        "features": "popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes",
+        "fragment": {
+          "ok": true,
+          "snippet": "2020年开始投资股市炒短线想挣快钱已经清仓亏损",
+          "length": 24,
+          "reason": "24 chars"
+        }
+      },
+      "warm": {
+        "status": 200,
+        "elapsed_ms": 49,
+        "meta": {
+          "decision_id": "9a94e8b8-0286-468d-b977-ab2840de51b7",
+          "mode": "free",
+          "quota_remaining": 1,
+          "cache_hit": false
+        },
+        "done": {
+          "decision_id": "9a94e8b8-0286-468d-b977-ab2840de51b7",
+          "evidence_count": 3,
+          "cache_hit": true,
+          "elapsed_ms": 37,
+          "llm_calls": 0,
+          "zhihu_calls": 0,
+          "quota_remaining": 1
+        },
+        "evidence_count": 3
+      },
+      "cancel": {
+        "cancel_ms": 14
+      },
+      "replies": [
+        "我半年前也怕麻烦，结果真麻烦的不是掉价。你还没算的是：卡买早了，等游戏发售那几个月，驱动、光追设置全得自己折腾，出问题申诉、返修都自己跑 [1]。你确认过这几个月你愿意花精力盯这些吗？",
+        "我半年前也说过“再确认一下”，结果确认来确认去，拖到发售前才下单，价格没降，返修排队倒先排上了[1]。你说怕麻烦，可麻烦不止掉价：真出问题，打包寄回、申诉、等检测，全得自己动手，来回耗的是精力[1]。你算过这几个月愿意搭进去多少精力吗？",
+        "我半年前也说过再确认，结果拖到发售前才下单，价格没降，返修排队倒先排上[1]。最想提醒你：如果这几个月你愿意自己盯驱动、跑申诉、等检测，就换；如果只想插上就玩、不想动手，就别现在换。"
+      ],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "externalRequests": [],
+      "ledger_end": {
+        "zhihu_search": 18,
+        "global_search": 7,
+        "hot_list": 5,
+        "question_discovery": 0,
+        "user_data": 0
+      }
+    },
+    "vacuum": {
+      "case": "vacuum",
+      "text": "预算 4000，租房养猫，想买一台带基站的扫地机器人，值不值得？",
+      "steps": [
+        {
+          "phase": "home",
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "clarify",
+          "zhihu_search": 1,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "search",
+          "zhihu_search": 2,
+          "global_search": 1,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        {
+          "phase": "warm",
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        }
+      ],
+      "screenshots": [
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-vacuum-home-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-vacuum-clarify-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-vacuum-cards-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-vacuum-reader-1440.png",
+        "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-vacuum-future-1440.png"
+      ],
+      "categories": [
+        "消费大件",
+        "职业升学",
+        "技术选型",
+        "生活大事"
+      ],
+      "questions": [
+        "你家猫掉毛和滚刷缠毛，哪样更让你头疼？",
+        "租房里基座位置能接上下水吗？",
+        "基站清洗盘发霉、拖布发闷，你能接受多久清一次？"
+      ],
+      "decision_id": "9a1931f4-e69d-47a2-9a21-96fb800f1a42",
+      "answers": [
+        {
+          "question_id": "q1",
+          "chip": "猫掉毛量大",
+          "extra": ""
+        },
+        {
+          "question_id": "q2",
+          "chip": "能接上下水",
+          "extra": ""
+        },
+        {
+          "question_id": "q3",
+          "chip": "每天顺手清",
+          "extra": ""
+        }
+      ],
+      "search_done": {
+        "decision_id": "9a1931f4-e69d-47a2-9a21-96fb800f1a42",
+        "evidence_count": 3,
+        "cache_hit": false,
+        "elapsed_ms": 6384,
+        "llm_calls": 1,
+        "zhihu_calls": 2,
+        "quota_remaining": 1
+      },
+      "zhihu_calls_reported": 2,
+      "plan_zhihu_calls_reported": null,
+      "cards": [
+        {
+          "n": "1",
+          "title": "扫地机器人是智商税么? - 知乎",
+          "quote": "我蹲在地上拿刷子抠了半天，边角缝里的黑垢刷都刷不掉，当时就想：我是请了个机器人来干活，还是请了个需要我伺候的基站？",
+          "meta": "知乎真实吐槽 · 2026 年 · 80 赞同",
+          "text": "知乎真实吐槽 · 2026 年 · 80 赞同\n\n扫地机器人是智商税么? - 知乎\n我蹲在地上拿刷子抠了半天，边角缝里的黑垢刷都刷不掉，当时就想：我是请了个机器人来干活，还是请了个需要我伺候的基站？\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 55.375,
+            "clientHeight": 55,
+            "scrollHeight": 55,
+            "clientWidth": 722,
+            "textLength": 57,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        },
+        {
+          "n": "2",
+          "title": "都说买扫地机器人的结局注定是吃灰,我们到底需要一台怎样的扫地机器人?它需要为家里做什么? - 知乎",
+          "quote": "5k➕的价格说实话不低了，但用下来发现，它居然还在以脏拖脏、垃圾发霉、基站大量脏污残留的基础功能上频频翻车，差点快气",
+          "meta": "知乎真实吐槽 · 2026 年 · 29 赞同",
+          "text": "知乎真实吐槽 · 2026 年 · 29 赞同\n\n都说买扫地机器人的结局注定是吃灰,我们到底需要一台怎样的扫地机器人?它需要为家里做什么? - 知乎\n5k➕的价格说实话不低了，但用下来发现，它居然还在以脏拖脏、垃圾发霉、基站大量脏污残留的基础功能上频频翻车，差点快气\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 55.375,
+            "clientHeight": 55,
+            "scrollHeight": 55,
+            "clientWidth": 722,
+            "textLength": 58,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        },
+        {
+          "n": "3",
+          "title": "都说买扫地机器人的结局注定是吃灰,我们到底需要一台怎样的扫地机器人?它需要为家里做什么? - 知乎",
+          "quote": "本来想解放双手，反而多了家务，慢慢就不想开机了。",
+          "meta": "知乎真实吐槽 · 2026 年 · 4 赞同",
+          "text": "知乎真实吐槽 · 2026 年 · 4 赞同\n\n都说买扫地机器人的结局注定是吃灰,我们到底需要一台怎样的扫地机器人?它需要为家里做什么? - 知乎\n本来想解放双手，反而多了家务，慢慢就不想开机了。\n原文",
+          "quoteStyle": {
+            "webkitLineClamp": "2",
+            "lineClamp": "",
+            "display": "flow-root",
+            "overflow": "hidden",
+            "lineHeight": "26.7px",
+            "height": 28.6875,
+            "clientHeight": 29,
+            "scrollHeight": 29,
+            "clientWidth": 722,
+            "textLength": 24,
+            "animationName": "none"
+          },
+          "hasSummaryNode": false,
+          "hasLink": true,
+          "openTarget": true
+        }
+      ],
+      "card_count": 3,
+      "reader": {
+        "leftRatio": 0.44027777777777777,
+        "markText": "我蹲在地上拿刷子抠了半天，边角缝里的黑垢刷都刷不掉，当时就想：我是请了个机器人来干活，还是请了个需要我伺候的基站？",
+        "animation": "fzsFlash",
+        "scroll": [
+          {
+            "tag": "MARK",
+            "className": "fzs-quote-flash",
+            "text": "我蹲在地上拿刷子抠了半天，边角缝里的黑垢刷都刷不掉，当时就想：我是请了个机器人来干活，还是请了个需要我伺候的基站？",
+            "block": "center",
+            "behavior": "smooth",
+            "at": 1796471023380
+          }
+        ]
+      },
+      "sidecar": {
+        "url": "https://www.zhihu.com/question/1971267518455870698/answer/2080608818950583952#:~:text=%E6%88%91%E8%B9%B2%E5%9C%A8%E5%9C%B0%E4%B8%8A%E6%8B%BF%E5%88%B7%E5%AD%90%E6%8A%A0%E4%BA%86%E5%8D%8A%E5%A4%A9%E8%BE%B9%E8%A7%92%E7%BC%9D%E9%87%8C%E7%9A%84%E9%BB%91%E5%9E%A2%E5%88%B7%E9%83%BD%E5%88%B7%E4%B8%8D%E6%8E%89",
+        "name": "fanzhesou_zhihu_sidecar",
+        "features": "popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes",
+        "fragment": {
+          "ok": true,
+          "snippet": "我蹲在地上拿刷子抠了半天边角缝里的黑垢刷都刷不掉",
+          "length": 24,
+          "reason": "24 chars"
+        }
+      },
+      "warm": {
+        "status": 200,
+        "elapsed_ms": 43,
+        "meta": {
+          "decision_id": "9a1931f4-e69d-47a2-9a21-96fb800f1a42",
+          "mode": "free",
+          "quota_remaining": 1,
+          "cache_hit": false
+        },
+        "done": {
+          "decision_id": "9a1931f4-e69d-47a2-9a21-96fb800f1a42",
+          "evidence_count": 3,
+          "cache_hit": true,
+          "elapsed_ms": 36,
+          "llm_calls": 0,
+          "zhihu_calls": 0,
+          "quota_remaining": 1
+        },
+        "evidence_count": 3
+      },
+      "cancel": {
+        "cancel_ms": 14
+      },
+      "replies": [
+        "我半年前也怕麻烦，觉得每天顺手清一下就行。真用起来，基站底槽两个月就积了滑腻污垢，蹲着拿刷子抠边角黑垢 [1]。你其实还没算的是：每天顺手清，清的是机器还是基站？",
+        "我半年前也说过“再确认一下”，结果拖到梅雨季，湿拖布在基站里闷出酸味，烘干不到位那股馊味散不掉 [1]。你犹豫的是值不值，我后来才看清另一笔：从天天用到一个月想不起来开，热情大概三个月就退了，转卖还得拍照打包搬运。这笔精力你算进去了吗？",
+        "我半年前也说过再确认，后来拖到梅雨季，湿拖布闷出酸味，基站底槽还得蹲着刷 [1]。六个月后我最想提醒你：如果每天顺手清基站底槽、倒污水、剪滚刷缠毛你能接受，就买；如果指望它替你省掉这些，就别买。同主题反馈里退出成本约1200元，热情三个月就退 [2]。"
+      ],
+      "consoleErrors": [],
+      "pageErrors": [],
+      "failedRequests": [],
+      "externalRequests": [],
+      "ledger_end": {
+        "zhihu_search": 21,
+        "global_search": 8,
+        "hot_list": 5,
+        "question_discovery": 0,
+        "user_data": 0
+      }
+    }
+  },
+  "version_warning": "healthz version=0.2.0-rc1 (expected 0.3.x)"
+}

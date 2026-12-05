@@ -1,0 +1,702 @@
+{
+  "suite": "final-real-v03",
+  "meta": {
+    "base": "http://127.0.0.1:8080",
+    "mode": "real-billable",
+    "authorization": "two cases, fresh profile each, no retries, max 10 new Zhihu, hard stop 36/40",
+    "health": {
+      "cache": "redis",
+      "deepseek_server_key": true,
+      "engine": "deepseek",
+      "go": "go1.23.12",
+      "oauth_enabled": false,
+      "ok": true,
+      "storage": "mysql",
+      "time": "2026-12-05T11:52:40Z",
+      "version": "0.3.0",
+      "zhihu_configured": true
+    },
+    "ledger_start": {
+      "date": "2026-12-05",
+      "container": "fanzhesou-redis",
+      "keys": [
+        "zp:quota:2026-12-05:zhihu_search",
+        "zp:quota:2026-12-05:global_search",
+        "zp:quota:2026-12-05:hot_list",
+        "zp:quota:2026-12-05:question_discovery",
+        "zp:quota:2026-12-05:user_data"
+      ],
+      "values": {
+        "zhihu_search": 21,
+        "global_search": 8,
+        "hot_list": 5,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "total": 34,
+      "errors": [],
+      "read_at": "2026-12-05T11:52:42.306Z"
+    },
+    "ledger_end": {
+      "date": "2026-12-05",
+      "container": "fanzhesou-redis",
+      "keys": [
+        "zp:quota:2026-12-05:zhihu_search",
+        "zp:quota:2026-12-05:global_search",
+        "zp:quota:2026-12-05:hot_list",
+        "zp:quota:2026-12-05:question_discovery",
+        "zp:quota:2026-12-05:user_data"
+      ],
+      "values": {
+        "zhihu_search": 24,
+        "global_search": 9,
+        "hot_list": 5,
+        "question_discovery": 0,
+        "user_data": 0
+      },
+      "total": 38,
+      "errors": [],
+      "read_at": "2026-12-05T11:53:13.615Z"
+    },
+    "steps": [
+      {
+        "case": "gpu",
+        "phase": "home",
+        "total": 34,
+        "delta": {
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        "delta_total": 0
+      },
+      {
+        "case": "gpu",
+        "phase": "clarify",
+        "total": 35,
+        "delta": {
+          "zhihu_search": 1,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        "delta_total": 1
+      },
+      {
+        "case": "gpu",
+        "phase": "search",
+        "total": 38,
+        "delta": {
+          "zhihu_search": 2,
+          "global_search": 1,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        "delta_total": 3
+      },
+      {
+        "case": "gpu",
+        "phase": "warm",
+        "total": 38,
+        "delta": {
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        "delta_total": 0
+      },
+      {
+        "case": "gpu",
+        "phase": "cancel",
+        "total": 38,
+        "delta": {
+          "zhihu_search": 0,
+          "global_search": 0,
+          "hot_list": 0,
+          "question_discovery": 0,
+          "user_data": 0
+        },
+        "delta_total": 0
+      }
+    ],
+    "cases": {
+      "gpu": {
+        "case": "gpu",
+        "text": "预算 8000，想玩明年发售的 GTA6，现在换 RTX 5070 还是等 A 卡？",
+        "steps": [
+          {
+            "phase": "home",
+            "zhihu_search": 0,
+            "global_search": 0,
+            "hot_list": 0,
+            "question_discovery": 0,
+            "user_data": 0
+          },
+          {
+            "phase": "clarify",
+            "zhihu_search": 1,
+            "global_search": 0,
+            "hot_list": 0,
+            "question_discovery": 0,
+            "user_data": 0
+          },
+          {
+            "phase": "search",
+            "zhihu_search": 2,
+            "global_search": 1,
+            "hot_list": 0,
+            "question_discovery": 0,
+            "user_data": 0
+          },
+          {
+            "phase": "warm",
+            "zhihu_search": 0,
+            "global_search": 0,
+            "hot_list": 0,
+            "question_discovery": 0,
+            "user_data": 0
+          }
+        ],
+        "screenshots": [
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-home-1440.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-clarify-1440.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-cards-1440.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-reader-1440.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-future-1440.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-home-400.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-cards-400.png",
+          "D:\\projects\\fanzhesou\\qa\\v03\\evidence\\final-real-gpu-rerun-reader-400.png"
+        ],
+        "categories": [
+          "消费大件",
+          "职业升学",
+          "技术选型",
+          "生活大事"
+        ],
+        "questions": [
+          "GTA6 发售前这几个月，你手上有没有能先顶着的显卡？",
+          "你更怕哪种后悔：买早了降价，还是等A卡错过首发？",
+          "8000预算里，你打算整卡花完还是留出电源机箱钱？"
+        ],
+        "decision_id": "5733f8d2-32e0-42e9-ba5a-eb79ae574e64",
+        "answers": [
+          {
+            "question_id": "q1",
+            "chip": "有卡能玩，不急",
+            "extra": ""
+          },
+          {
+            "question_id": "q2",
+            "chip": "怕买完就降价",
+            "extra": ""
+          },
+          {
+            "question_id": "q3",
+            "chip": "全砸显卡",
+            "extra": ""
+          }
+        ],
+        "search_done": {
+          "decision_id": "5733f8d2-32e0-42e9-ba5a-eb79ae574e64",
+          "evidence_count": 3,
+          "cache_hit": false,
+          "elapsed_ms": 3762,
+          "llm_calls": 1,
+          "zhihu_calls": 2,
+          "quota_remaining": 1
+        },
+        "zhihu_calls_reported": 2,
+        "plan_zhihu_calls_reported": null,
+        "cards": [
+          {
+            "n": "1",
+            "title": "[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎",
+            "quote": "需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接口，",
+            "meta": "知乎真实吐槽 · 2025 年 · 136 赞同",
+            "text": "知乎真实吐槽 · 2025 年 · 136 赞同\n\n[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎\n需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接口，\n原文",
+            "quoteStyle": {
+              "webkitLineClamp": "2",
+              "lineClamp": "",
+              "display": "flow-root",
+              "overflow": "hidden",
+              "lineHeight": "26.7px",
+              "height": 55.375,
+              "clientHeight": 55,
+              "scrollHeight": 55,
+              "clientWidth": 722,
+              "textLength": 63,
+              "animationName": "none"
+            },
+            "hasSummaryNode": false,
+            "hasLink": true,
+            "openTarget": true
+          },
+          {
+            "n": "2",
+            "title": "各位有没有买二手显卡翻车的经历? - 知乎",
+            "quote": "但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买来当玩黑苹果或者当摆件也不错。",
+            "meta": "知乎真实吐槽 · 2024 年 · 80 赞同",
+            "text": "知乎真实吐槽 · 2024 年 · 80 赞同\n\n各位有没有买二手显卡翻车的经历? - 知乎\n但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买来当玩黑苹果或者当摆件也不错。\n原文",
+            "quoteStyle": {
+              "webkitLineClamp": "2",
+              "lineClamp": "",
+              "display": "flow-root",
+              "overflow": "hidden",
+              "lineHeight": "26.7px",
+              "height": 55.375,
+              "clientHeight": 55,
+              "scrollHeight": 55,
+              "clientWidth": 722,
+              "textLength": 55,
+              "animationName": "none"
+            },
+            "hasSummaryNode": false,
+            "hasLink": true,
+            "openTarget": true
+          },
+          {
+            "n": "3",
+            "title": "外站用户的原话",
+            "quote": "但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,哪天风扇轴承坏了、显存出暗伤,维修要自己掏钱;",
+            "meta": "外站反馈 · post.smzdm.com · 2026 年",
+            "text": "外站反馈 · post.smzdm.com · 2026 年\n\n外站用户的原话\n但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,哪天风扇轴承坏了、显存出暗伤,维修要自己掏钱;\n原文",
+            "quoteStyle": {
+              "webkitLineClamp": "2",
+              "lineClamp": "",
+              "display": "flow-root",
+              "overflow": "hidden",
+              "lineHeight": "26.7px",
+              "height": 55.375,
+              "clientHeight": 55,
+              "scrollHeight": 55,
+              "clientWidth": 722,
+              "textLength": 56,
+              "animationName": "none"
+            },
+            "hasSummaryNode": false,
+            "hasLink": true,
+            "openTarget": true
+          }
+        ],
+        "card_count": 3,
+        "state_cards": [
+          {
+            "n": 1,
+            "title": "[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎",
+            "url": "https://zhuanlan.zhihu.com/p/30732742325",
+            "source_kind": "zhihu_argument",
+            "quote": "需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接口，",
+            "content_text_length": 1020,
+            "summary": "回到电脑旁，费了一番功夫才把这2公斤重的砖头塞进我的机箱，然而问题随着而来——屏幕无论如何都点不亮。这让我非常焦虑，50系显卡的问题众所皆知，缺rops掉缸黑屏烧接口，我一度以为自己拿走的根本就是一张坏卡。但后来证明只是虚惊一场，问题处在转接线。由于50系和40系后期的部分显卡更换了全新的12VHPWR接口，使得老电源不兼容，新卡附赠了一拖三官方转接线，需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接…"
+          },
+          {
+            "n": 2,
+            "title": "各位有没有买二手显卡翻车的经历? - 知乎",
+            "url": "https://www.zhihu.com/question/316091462/answer/3500643817",
+            "source_kind": "zhihu_argument",
+            "quote": "但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买来当玩黑苹果或者当摆件也不错。",
+            "content_text_length": 335,
+            "summary": "去年我买了一张二手Radeon VII（镭7）翻车了。 Radeon VII被称为一代矿王，这张显卡挖矿算力是同时期N卡旗舰RTX 2080 TI的两倍，投资回报率爆炸。Radeon VII一开始的时候降到三千多没人要，结果矿潮的时候涨到一万以上，所以二手AMD Radeon VII基本上100%都是矿卡。 但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买来当玩黑苹果或者当摆件也不错。（下图白色的是AMD Radeon VII，黑色的是公版A…"
+          },
+          {
+            "n": 3,
+            "title": "闲鱼900元RTX3060实测:是捡漏还是踩坑?_显卡_什么值得买",
+            "url": "https://post.smzdm.com/p/am9vq20p/",
+            "source_kind": "global",
+            "quote": "但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,哪天风扇轴承坏了、显存出暗伤,维修要自己掏钱;",
+            "content_text_length": 1600,
+            "summary": "最近刷闲鱼,被一堆标价九百上下的RTX 3060 12G刷屏了。 点进去看文案,清一色“个人自用升级出”“女生一 手机 ”“无拆无修”,配图是擦得干干净净的 显卡 ,风扇还很新,价格对比新卡便宜得离谱。说实话,我盯了好几天,心里也犯嘀咕:这个价位,到底是真捡漏,还是接手一张随时可能报废的老化卡? 我本来就是老机升级,旧显卡跑新2K游戏已经有点吃力,预算又卡死在一千以内,新中端卡随便一张都要两千往上,实在下不去手。抱着研究的心态,我翻了几十条链接,也联系了几个卖家,中间帮朋友…"
+          }
+        ],
+        "card_details": [
+          {
+            "n": "1",
+            "title": "[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎",
+            "quote": "需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接口，",
+            "meta": "知乎真实吐槽 · 2025 年 · 136 赞同",
+            "source_kind": "zhihu_argument",
+            "url": "https://zhuanlan.zhihu.com/p/30732742325",
+            "quote_exact": true,
+            "comment_rescue": false,
+            "gpu_relevant": true,
+            "offtopic_title_or_quote": false,
+            "review_or_ad": false,
+            "quote_clamp": "2"
+          },
+          {
+            "n": "2",
+            "title": "各位有没有买二手显卡翻车的经历? - 知乎",
+            "quote": "但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买来当玩黑苹果或者当摆件也不错。",
+            "meta": "知乎真实吐槽 · 2024 年 · 80 赞同",
+            "source_kind": "zhihu_argument",
+            "url": "https://www.zhihu.com/question/316091462/answer/3500643817",
+            "quote_exact": true,
+            "comment_rescue": false,
+            "gpu_relevant": true,
+            "offtopic_title_or_quote": false,
+            "review_or_ad": false,
+            "quote_clamp": "2"
+          },
+          {
+            "n": "3",
+            "title": "外站用户的原话",
+            "quote": "但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,哪天风扇轴承坏了、显存出暗伤,维修要自己掏钱;",
+            "meta": "外站反馈 · post.smzdm.com · 2026 年",
+            "source_kind": "global",
+            "url": "https://post.smzdm.com/p/am9vq20p/",
+            "quote_exact": false,
+            "comment_rescue": false,
+            "gpu_relevant": true,
+            "offtopic_title_or_quote": false,
+            "review_or_ad": false,
+            "quote_clamp": "2"
+          }
+        ],
+        "comment_rescue_count": 0,
+        "gpu_relevant_count": 3,
+        "reader": {
+          "leftRatio": 0.44027777777777777,
+          "markText": "需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电接口，",
+          "animation": "fzsFlash",
+          "scroll": [
+            {
+              "tag": "MARK",
+              "className": "fzs-quote-flash",
+              "text": "需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A650BN非模组电源，它只有2个8pin供电",
+              "block": "center",
+              "behavior": "smooth",
+              "at": 1796471578887
+            }
+          ]
+        },
+        "sidecar": {
+          "url": "https://zhuanlan.zhihu.com/p/30732742325#:~:text=%E9%9C%80%E8%A6%813%E4%B8%AA8pin%E6%8E%A5%E5%8F%A3%E5%90%8C%E6%97%B6%E6%8E%A5%E5%85%A5%E8%80%8C%E6%88%91%E5%9C%A8%E5%85%88%E5%89%8D40%E7%B3%BB%E8%A3%85%E6%9C%BA",
+          "name": "fanzhesou_zhihu_sidecar",
+          "features": "popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes",
+          "fragment": {
+            "ok": true,
+            "snippet": "需要3个8pin接口同时接入而我在先前40系装机",
+            "length": 24,
+            "reason": "24 chars"
+          }
+        },
+        "warm": {
+          "status": 200,
+          "elapsed_ms": 53,
+          "meta": {
+            "decision_id": "5733f8d2-32e0-42e9-ba5a-eb79ae574e64",
+            "mode": "free",
+            "quota_remaining": 1,
+            "cache_hit": false
+          },
+          "done": {
+            "decision_id": "5733f8d2-32e0-42e9-ba5a-eb79ae574e64",
+            "evidence_count": 3,
+            "cache_hit": true,
+            "elapsed_ms": 40,
+            "llm_calls": 0,
+            "zhihu_calls": 0,
+            "quota_remaining": 1
+          },
+          "evidence_count": 3
+        },
+        "cancel": {
+          "cancel_ms": 14
+        },
+        "replies": [
+          "我半年前也怕麻烦，结果麻烦不在掉价，在装。老电源只有2个8pin，新卡转接线要3个同时接，芯片判供电不足，屏幕点不亮 [1]。你其实还没算的是：你手上电源到底几个8pin、机箱塞不塞得下这块砖？",
+          "我半年前也想着再确认一下，结果确认来确认去还是下了单。你说怕麻烦，可装完驱动黑屏，我进BIOS把PCIe通道改成gen4才点亮，前后耗掉好几天 [1]。这笔时间你算进去了吗？",
+          "我半年前也这么犹豫，最后还是下了单。最想提醒你的是：先翻开机箱侧板数清电源8pin口，不够就先换电源，别等卡到了才拆装重来 [1]。如果数完够、机箱也塞得下，就等明年游戏真出了再买；如果不够又不想换电源，就别现在下单。"
+        ],
+        "consoleErrors": [],
+        "pageErrors": [],
+        "failedRequests": [],
+        "externalRequests": [],
+        "ledger_end": {
+          "zhihu_search": 24,
+          "global_search": 9,
+          "hot_list": 5,
+          "question_discovery": 0,
+          "user_data": 0
+        }
+      }
+    },
+    "new_total": 4,
+    "hot_delta": 0,
+    "non_hot_delta": 4,
+    "metrics_raw": "qa\\v03\\evidence\\METRICS_RAW_gpu_rerun.json"
+  },
+  "started_at": "2026-12-05T11:52:40.852Z",
+  "finished_at": "2026-12-05T11:53:14.795Z",
+  "duration_ms": 33941,
+  "counts": {
+    "total": 44,
+    "pass": 43,
+    "fail": 1,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "real: backend healthy",
+      "detail": "{\"version\":\"0.3.0\",\"storage\":\"mysql\",\"cache\":\"redis\"}"
+    },
+    {
+      "status": "PASS",
+      "label": "real: /healthz version is 0.3.x",
+      "detail": "version=0.3.0"
+    },
+    {
+      "status": "PASS",
+      "label": "real: start ledger below hard stop",
+      "detail": "34/40"
+    },
+    {
+      "status": "PASS",
+      "label": "real: enough headroom for selected case(s)",
+      "detail": "room=6"
+    },
+    {
+      "status": "PASS",
+      "label": "real: Chrome for Testing",
+      "detail": "159.0.8154.6",
+      "executable": "C:/Users/virgil/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] home 4 categories",
+      "detail": "[\"消费大件\",\"职业升学\",\"技术选型\",\"生活大事\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 2-3 clarify questions",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] domain-specific questions",
+      "detail": "GTA6 发售前这几个月，你手上有没有能先顶着的显卡？ | 你更怕哪种后悔：买早了降价，还是等A卡错过首发？ | 8000预算里，你打算整卡花完还是留出电源机箱钱？"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] exactly 3 quote cards",
+      "detail": "3"
+    },
+    {
+      "status": "FAIL",
+      "label": "[gpu] every quote is an exact source substring",
+      "detail": "[{\"n\":\"1\",\"exact\":true},{\"n\":\"2\",\"exact\":true},{\"n\":\"3\",\"exact\":false}]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] source_kind present",
+      "detail": "[\"zhihu_argument\",\"zhihu_argument\",\"global\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] comment rescue",
+      "detail": "0/3 cards are zhihu_comment"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] every card visibly about 显卡/GPU/N卡/A卡/RTX/5070/GTA6",
+      "detail": "[{\"n\":\"1\",\"title\":\"[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎\",\"quote\":\"需要3个8pin接口同时接入，而我在先前40系装机时为了图便宜，买了微星的A65\",\"ok\":true},{\"n\":\"2\",\"title\":\"各位有没有买二手显卡翻车的经历? - 知乎\",\"quote\":\"但是，我还是选择作死，知矿买矿，因为AMD Radeon VII颜值太高，九百买\",\"ok\":true},{\"n\":\"3\",\"title\":\"外站用户的原话\",\"quote\":\"但我也很清楚,这笔交易里承担了风险:没有官方质保,卡是五年旧硬件,哪天风扇轴承坏\",\"ok\":true}]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no 负债/戒网瘾/闲鱼 title or quote",
+      "detail": "[\"[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎\",\"各位有没有买二手显卡翻车的经历? - 知乎\",\"外站用户的原话\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no review/ad title",
+      "detail": "[\"[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎\",\"各位有没有买二手显卡翻车的经历? - 知乎\",\"外站用户的原话\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] quote-only cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no summary poster",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] source label",
+      "detail": "[\"知乎真实吐槽 · 2025 年 · 136 赞同\",\"知乎真实吐槽 · 2024 年 · 80 赞同\",\"外站反馈 · post.smzdm.com · 2026 年\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no review/ad title",
+      "detail": "[\"[DIY记录贴]我为显卡狂——被5070ti折磨的一周 - 知乎\",\"各位有没有买二手显卡翻车的经历? - 知乎\",\"外站用户的原话\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] quote 2-line clamp",
+      "detail": "[\"2\",\"2\",\"2\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] split reader ~44%",
+      "detail": "0.440"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] reader quote flash",
+      "detail": "fzsFlash"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] scroll center smooth",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] sidecar #:~:text= 12-24 clean chars",
+      "detail": "{\"ok\":true,\"snippet\":\"需要3个8pin接口同时接入而我在先前40系装机\",\"length\":24,\"reason\":\"24 chars\"}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] named sidecar",
+      "detail": "fanzhesou_zhihu_sidecar"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] warm cache hit",
+      "detail": "{\"decision_id\":\"5733f8d2-32e0-42e9-ba5a-eb79ae574e64\",\"evidence_count\":3,\"cache_hit\":true,\"elapsed_ms\":40,\"llm_calls\":0,\"zhihu_calls\":0,\"quota_remaining\":1}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] warm still exactly 3 cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] warm adds 0 zhihu calls",
+      "detail": "{\"zhihu_search\":0,\"global_search\":0,\"hot_list\":0,\"question_discovery\":0,\"user_data\":0}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] cancel latency < 2s",
+      "detail": "14ms"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] round 1 question mark",
+      "detail": "我半年前也怕麻烦，结果麻烦不在掉价，在装。老电源只有2个8pin，新卡转接线要3个同时接，芯片判供电不足，屏幕点不亮 [1]。你其实还没算的是：你手上电源到底几个8pin、机箱塞不塞得下这块砖？"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] round 2 question mark",
+      "detail": "我半年前也想着再确认一下，结果确认来确认去还是下了单。你说怕麻烦，可装完驱动黑屏，我进BIOS把PCIe通道改成gen4才点亮，前后耗掉好几天 [1]。这笔时间你算进去了吗？"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] round 3 calm close",
+      "detail": "我半年前也这么犹豫，最后还是下了单。最想提醒你的是：先翻开机箱侧板数清电源8pin口，不够就先换电源，别等卡到了才拆装重来 [1]。如果数完够、机箱也塞得下，就等明年游戏真出了再买；如果不够又不想换电源，就别现在下单。"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no therapist slop",
+      "detail": "[]"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] each reply cites [n]",
+      "detail": "[\"[1]\",\"[1]\",\"[1]\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "gpu 400 home no overflow",
+      "detail": "{\"scrollWidth\":400,\"clientWidth\":400,\"bodyScrollWidth\":400,\"viewport\":400,\"ok\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "gpu 400 reader sheet",
+      "detail": "{\"split\":true,\"sheet\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "gpu 400 reader no overflow",
+      "detail": "{\"scrollWidth\":400,\"clientWidth\":400,\"bodyScrollWidth\":400,\"viewport\":400,\"ok\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 0 console errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] 0 page errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "[gpu] no external requests",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "real: hot list used at most 1 call/cache",
+      "detail": "hot=0"
+    },
+    {
+      "status": "PASS",
+      "label": "real: <=4 new non-hot data-API calls",
+      "detail": "non_hot=4"
+    },
+    {
+      "status": "PASS",
+      "label": "real: total ledger <=40/40",
+      "detail": "38/40"
+    },
+    {
+      "status": "PASS",
+      "label": "real: requested case count completed",
+      "detail": "[\"gpu\"]"
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-home-1440.png",
+      "note": "gpu home 1440"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-clarify-1440.png",
+      "note": "gpu clarify 1440"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-cards-1440.png",
+      "note": "gpu 3 cards 1440"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-reader-1440.png",
+      "note": "gpu reader flash 1440"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-future-1440.png",
+      "note": "gpu future 3 rounds 1440"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-home-400.png",
+      "note": "gpu home 400"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-cards-400.png",
+      "note": "gpu 3 cards 400"
+    },
+    {
+      "file": "qa/v03/evidence/final-real-gpu-rerun-reader-400.png",
+      "note": "gpu reader 400"
+    }
+  ]
+}

@@ -1,0 +1,341 @@
+{
+  "suite": "browser-v03",
+  "meta": {
+    "base": "local mock backend",
+    "browser": "Chrome for Testing 159",
+    "billable_calls": 0,
+    "strict": false,
+    "upstream": {
+      "zhihu_search": 3,
+      "global_search": 1,
+      "hot_list": 0,
+      "question_discovery": 0,
+      "user_data": 0
+    }
+  },
+  "started_at": "2026-12-05T12:00:52.094Z",
+  "finished_at": "2026-12-05T12:01:04.405Z",
+  "duration_ms": 12308,
+  "counts": {
+    "total": 54,
+    "pass": 54,
+    "fail": 0,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "harness: v0.3 feature probe",
+      "detail": "{\"v03\":true,\"categories\":true,\"clamp\":true,\"flash\":true,\"fragment\":true,\"sidecar\":true}",
+      "features": {
+        "v03": true,
+        "categories": true,
+        "clamp": true,
+        "flash": true,
+        "fragment": true,
+        "sidecar": true
+      }
+    },
+    {
+      "status": "PASS",
+      "label": "chrome: version",
+      "detail": "159.0.8154.6",
+      "executable": "C:/Users/virgil/AppData/Local/ms-playwright/chromium-1255/chrome-win64/chrome.exe"
+    },
+    {
+      "status": "PASS",
+      "label": "chrome: Chrome for Testing 159",
+      "detail": "159.0.8154.6"
+    },
+    {
+      "status": "PASS",
+      "label": "home: loads FanZheSou shell",
+      "detail": "反着搜 FanZheSou · 先看后悔，再做决定"
+    },
+    {
+      "status": "PASS",
+      "label": "home: 4 real decision categories",
+      "detail": "[\"消费大件\",\"职业升学\",\"技术选型\",\"生活大事\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "home: category pool rendered as interactive groups",
+      "detail": "groups=5"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: composer submit",
+      "detail": "#composer-submit"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: 2-3 questions",
+      "detail": "3: GTA6 首发你主要打算在哪个平台玩？ | 你现在的显卡和显示器是什么档位？ | 这次换卡的预算上限是多少？"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: domain-specific GPU/GTA6 questions",
+      "detail": "GTA6 首发你主要打算在哪个平台玩？ | 你现在的显卡和显示器是什么档位？ | 这次换卡的预算上限是多少？"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: no generic cash/resale template",
+      "detail": "GTA6 首发你主要打算在哪个平台玩？ | 你现在的显卡和显示器是什么档位？ | 这次换卡的预算上限是多少？"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: answers captured",
+      "detail": "3/3 chips clicked"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: progress reports all questions answered",
+      "detail": "progress=3/3 已作答 expected=3/3"
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: submit starts search",
+      "detail": "#clarify-submit"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: exactly 3 quote cards",
+      "detail": "count=3 declared=3"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: every card has one quote",
+      "detail": "[\"我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不\",\"同款卡，4K 材质包一开显存就吃满，只能降纹理。\",\"首发优化没出来之前换卡，很容易买在价格最高点。\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: quote-only (no summary/parameter poster)",
+      "detail": "[false,false,false]"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: source label + year/votes metadata",
+      "detail": "[\"知乎真实吐槽 · 2025 年 · 1,280 赞同\",\"知乎高赞评论 · 2025 年 · 860 赞同\",\"外站反馈 · example.com · 2025 年 · 320 赞同\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: quote clamped to exactly 2 lines",
+      "detail": "[\"2\",\"2\",\"2\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "cards: clamp applied without clipping content invisibly",
+      "detail": "[\"29/29\",\"29/29\",\"29/29\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: click card opens split reader",
+      "detail": "[data-card-n=\"1\"] .card-title"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: split pane visible",
+      "detail": "split=true reader=true"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: left panel narrows to ~44%",
+      "detail": "0.440"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: quote wrapped in mark.fzs-quote-flash",
+      "detail": "我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不到五小时。"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: 2 soft terracotta flashes",
+      "detail": "fzsFlash"
+    },
+    {
+      "status": "PASS",
+      "label": "reader: quote scrolled to center smoothly",
+      "detail": "[{\"tag\":\"MARK\",\"className\":\"fzs-quote-flash\",\"text\":\"我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不到五小时。\",\"block\":\"center\",\"behavior\":\"smooth\",\"at\":1796472056820}]"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: open button",
+      "detail": "#reader-sidecar-open"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: window.open called once",
+      "detail": "[{\"url\":\"https://www.zhihu.com/question/910001/answer/920001#:~:text=%E6%88%91%E5%8E%BB%E5%B9%B4%E4%B8%BA%E4%BA%86%E7%AD%89GTA6%E5%85%88%E6%8A%8A%E6%98%BE%E5%8D%A1%E6%8D%A2%E4%BA%86%E7%BB%93%E6%9E%9C%E7%9C%9F%E6%AD%A3%E7%8E%A9%E7%9A%84%E6%97%B6%E9%97%B4\",\"name\":\"fanzhesou_zhihu_sidecar\",\"features\":\"popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes\",\"at\":1796472057367}]"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: #:~:text= snippet 12-24 clean chars",
+      "detail": "{\"url\":\"https://www.zhihu.com/question/910001/answer/920001#:~:text=%E6%88%91%E5%8E%BB%E5%B9%B4%E4%B8%BA%E4%BA%86%E7%AD%89GTA6%E5%85%88%E6%8A%8A%E6%98%BE%E5%8D%A1%E6%8D%A2%E4%BA%86%E7%BB%93%E6%9E%9C%E7%9C%9F%E6%AD%A3%E7%8E%A9%E7%9A%84%E6%97%B6%E9%97%B4\",\"snippet\":\"我去年为了等GTA6先把显卡换了结果真正玩的时间\",\"length\":24,\"reason\":\"\"}"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: named zhihu window",
+      "detail": "fanzhesou_zhihu_sidecar"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: popup features",
+      "detail": "popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: no noopener (login state preserved)",
+      "detail": "popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: stub captured named window",
+      "detail": "[{\"name\":\"fanzhesou_zhihu_sidecar\",\"opens\":1,\"focusCount\":1,\"lastUrl\":\"https://www.zhihu.com/question/910001/answer/920001#:~:text=%E6%88%91%E5%8E%BB%E5%B9%B4%E4%B8%BA%E4%BA%86%E7%AD%89GTA6%E5%85%88%E6%8A%8A%E6%98%BE%E5%8D%A1%E6%8D%A2%E4%BA%86%E7%BB%93%E6%9E%9C%E7%9C%9F%E6%AD%A3%E7%8E%A9%E7%9A%84%E6%97%B6%E9%97%B4\",\"features\":\"popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes\"}]"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: named window reused, not re-created",
+      "detail": "[{\"name\":\"fanzhesou_zhihu_sidecar\",\"opens\":2,\"focusCount\":2,\"lastUrl\":\"https://www.zhihu.com/question/910002/answer/920002#:~:text=%E5%90%8C%E6%AC%BE%E5%8D%A14K%E6%9D%90%E8%B4%A8%E5%8C%85%E4%B8%80%E5%BC%80%E6%98%BE%E5%AD%98%E5%B0%B1%E5%90%83%E6%BB%A1%E5%8F%AA%E8%83%BD%E9%99%8D%E7%BA%B9%E7%90%86\",\"features\":\"popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes\"}]"
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: reused window focused",
+      "detail": "[{\"name\":\"fanzhesou_zhihu_sidecar\",\"opens\":2,\"focusCount\":2,\"lastUrl\":\"https://www.zhihu.com/question/910002/answer/920002#:~:text=%E5%90%8C%E6%AC%BE%E5%8D%A14K%E6%9D%90%E8%B4%A8%E5%8C%85%E4%B8%80%E5%BC%80%E6%98%BE%E5%AD%98%E5%B0%B1%E5%90%83%E6%BB%A1%E5%8F%AA%E8%83%BD%E9%99%8D%E7%BA%B9%E7%90%86\",\"features\":\"popup=yes,width=605,height=774,left=835,top=63,resizable=yes,scrollbars=yes\"}]"
+    },
+    {
+      "status": "PASS",
+      "label": "future: round 1 ends with a question mark",
+      "detail": "我半年前也为 GTA6 提前换了卡，结果首发前真正玩的时间一周不到五小时 [1]。你现在最常玩的游戏和显示器，真的需要现在就换吗？"
+    },
+    {
+      "status": "PASS",
+      "label": "future: round 2 ends with a question mark",
+      "detail": "我更在意的是你现在的卡在常玩游戏里到底卡在哪 [1]。如果只是等一个新作，等首发优化和驱动稳定再换往往更省；你愿意等到首周补丁出来再决定吗？"
+    },
+    {
+      "status": "PASS",
+      "label": "future: 3 assistant replies",
+      "detail": "3"
+    },
+    {
+      "status": "PASS",
+      "label": "future: round 3 closes calmly without a question",
+      "detail": "三轮聊到这里，决定还是你的。先把常玩的游戏和显示器能不能撑到首发确认清楚 [1]。撑得住就等实测，撑不住再按实际体验换，不用今晚给答案。"
+    },
+    {
+      "status": "PASS",
+      "label": "future: no AI-therapist slop",
+      "detail": "[]"
+    },
+    {
+      "status": "PASS",
+      "label": "future: every reply cites a real card [n]",
+      "detail": "[\"[1]\",\"[1]\",\"[1]\"]"
+    },
+    {
+      "status": "PASS",
+      "label": "future: round meter shows 3/3 complete",
+      "detail": "3 / 3 轮 · 已结束"
+    },
+    {
+      "status": "PASS",
+      "label": "400: no horizontal overflow on home",
+      "detail": "{\"scrollWidth\":400,\"clientWidth\":400,\"bodyScrollWidth\":400,\"viewport\":400,\"ok\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "400: no horizontal overflow on 3 cards",
+      "detail": "{\"scrollWidth\":400,\"clientWidth\":400,\"bodyScrollWidth\":400,\"viewport\":400,\"ok\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "400: reader becomes sheet",
+      "detail": "{\"split\":true,\"sheet\":true,\"leftRatio\":0.94}"
+    },
+    {
+      "status": "PASS",
+      "label": "400: quote flash present in sheet",
+      "detail": "我去年为了等 GTA6 先把显卡换了，结果真正玩的时间一周不"
+    },
+    {
+      "status": "PASS",
+      "label": "400: no horizontal overflow after reader sheet",
+      "detail": "{\"scrollWidth\":400,\"clientWidth\":400,\"bodyScrollWidth\":400,\"viewport\":400,\"ok\":true}"
+    },
+    {
+      "status": "PASS",
+      "label": "mock: upstream zhihu plan counted locally",
+      "detail": "{\"zhihu_search\":3,\"global_search\":1,\"hot_list\":0,\"question_discovery\":0,\"user_data\":0}"
+    },
+    {
+      "status": "PASS",
+      "label": "mock: preprobe reuse means 3 zhihu calls for GPU case (1 clarify + 2 search)",
+      "detail": "{\"gpu\":{\"zhihu_search\":3,\"global_search\":1}}"
+    },
+    {
+      "status": "PASS",
+      "label": "mock: no key or deepseek query in request log",
+      "detail": "[{\"method\":\"GET\",\"path\":\"/api/v1/quota/me\",\"at_ms\":0,\"status\":200,\"byok\":false},{\"method\":\"POST\",\"path\":\"/api/v1/decisions/qa-1-6bc13f/simulate\",\"at_ms\":211,\"status\":200,\"byok\":false},{\"method\":\"GET\",\"path\":\"/api/v1/quota/me\",\"at_ms\":1,\"status\":200,\"byok\":false}]"
+    },
+    {
+      "status": "PASS",
+      "label": "browser: 0 console errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "browser: 0 uncaught page errors",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "browser: 0 failed requests",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "browser: no external network requests",
+      "detail": ""
+    },
+    {
+      "status": "PASS",
+      "label": "browser: no Zhihu iframe",
+      "detail": "{\"iframes\":0,\"frames\":0}"
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/v03/evidence/v03-home-1440.png",
+      "note": "home 1440"
+    },
+    {
+      "file": "qa/v03/evidence/v03-clarify-1440.png",
+      "note": "clarify 1440"
+    },
+    {
+      "file": "qa/v03/evidence/v03-cards-1440.png",
+      "note": "3 quote cards 1440"
+    },
+    {
+      "file": "qa/v03/evidence/v03-reader-flash-1440.png",
+      "note": "reader flash 1440"
+    },
+    {
+      "file": "qa/v03/evidence/v03-future-1440.png",
+      "note": "future-self 3 rounds 1440"
+    },
+    {
+      "file": "qa/v03/evidence/v03-home-400.png",
+      "note": "home 400"
+    },
+    {
+      "file": "qa/v03/evidence/v03-cards-400.png",
+      "note": "3 quote cards 400"
+    },
+    {
+      "file": "qa/v03/evidence/v03-reader-flash-400.png",
+      "note": "reader sheet 400"
+    }
+  ]
+}

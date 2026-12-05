@@ -1,0 +1,163 @@
+{
+  "suite": "metrics-v03",
+  "meta": {
+    "mode": "zero-billable-dry-run",
+    "base": "local mock",
+    "allowance": 0,
+    "slop": {
+      "total": 12,
+      "blocked": 9,
+      "block_rate_pct": 75,
+      "wrong": []
+    },
+    "mock_ledger": {
+      "zhihu_search": 9,
+      "global_search": 3,
+      "hot_list": 0,
+      "question_discovery": 0,
+      "user_data": 0
+    },
+    "timings": {
+      "cold_ms": [
+        332,
+        332
+      ],
+      "warm_ms": 72,
+      "cancel_ms": 2
+    },
+    "singleflight": {
+      "joined": 2,
+      "cold_delta": 2
+    },
+    "free2": {
+      "remaining": 0,
+      "joined": 2
+    },
+    "byok": {
+      "uses": 1
+    }
+  },
+  "started_at": "2026-12-05T12:01:12.129Z",
+  "finished_at": "2026-12-05T12:01:14.433Z",
+  "duration_ms": 2302,
+  "counts": {
+    "total": 22,
+    "pass": 22,
+    "fail": 0,
+    "pending": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "cold: both concurrent searches 200",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "singleflight: duplicate joined",
+      "detail": "{\"joined\":1}"
+    },
+    {
+      "status": "PASS",
+      "label": "singleflight: one upstream plan (2 new calls, preprobe reused)",
+      "detail": "{\"coldDelta\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "free: charged once under concurrent duplicate",
+      "detail": "{\"mode\":\"free\",\"remaining\":1,\"limit\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "cold: both responses 3 cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "warm: cache_hit",
+      "detail": "{\"decision_id\":\"qa-1-c825ce\",\"evidence_count\":3,\"cache_hit\":true,\"joined\":false,\"elapsed_ms\":69,\"llm_calls\":0,\"zhihu_calls\":0,\"plan_zhihu_calls\":0,\"quota_remaining\":1}"
+    },
+    {
+      "status": "PASS",
+      "label": "warm: faster than cold",
+      "detail": "{\"cold_ms\":[332,332],\"warm_ms\":72}"
+    },
+    {
+      "status": "PASS",
+      "label": "warm: adds 0 upstream calls",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "free-2: both concurrent searches 3 cards",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "free-2: exhausted exactly at 0",
+      "detail": "[0,0]"
+    },
+    {
+      "status": "PASS",
+      "label": "free-2: never overdrawn",
+      "detail": "{\"mode\":\"free\",\"remaining\":0,\"limit\":2}"
+    },
+    {
+      "status": "PASS",
+      "label": "402: third free decision",
+      "detail": "402"
+    },
+    {
+      "status": "PASS",
+      "label": "402: exact message",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK: bypasses exhausted quota",
+      "detail": "{\"decision_id\":\"qa-3-b1ac87\",\"mode\":\"byok\",\"quota_remaining\":0,\"cache_hit\":false,\"joined\":false}"
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK: sentinel absent from SSE",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK: sentinel absent from URL/log",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK: free quota unchanged",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: latency < 2s",
+      "detail": "2ms"
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: warm cancel spends 0 upstream calls",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "cancel: server observed close",
+      "detail": null
+    },
+    {
+      "status": "PASS",
+      "label": "slop: classifier matches all labels",
+      "detail": "[]"
+    },
+    {
+      "status": "PASS",
+      "label": "ledger(mock): <=12 zhihu calls",
+      "detail": "{\"zhihu_search\":9,\"global_search\":3,\"hot_list\":0,\"question_discovery\":0,\"user_data\":0}"
+    }
+  ],
+  "artifacts": []
+}
