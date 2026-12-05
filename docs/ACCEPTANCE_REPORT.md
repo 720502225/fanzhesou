@@ -318,3 +318,17 @@ node qa\tests\final-evidence.mjs
 | `web/_evidence/` | 19 张前端 mock + 2 张真实后端只读截图 |
 
 > 本报告所有“PASS”均以落盘证据为准。未使用任何真实密钥；报告本身不含 key/secret。
+
+---
+
+# v0.3.0 Addendum（2026-12-05）
+
+v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准：
+
+- **最终 QA**：`qa/v03/FINAL_QA.md`，H4 签 **PASS（with documented residual R-1）**。
+- **指标报告**：`docs/METRICS_REPORT.md`，包含 cold/warm、singleflight、AI-slop、free-2、BYOK、cancel、真实台账。
+- **真实台账**：第一次两用例 +8（26→34），GPU 相关性修复后重跑 +4（34→38）；最终 **38/40**（`zhihu_search=24`、`global_search=9`、`hot_list=5`）。无重试，无第 3 次真实运行。
+- **P0 历史**：第一次 GPU 返回负债/戒网瘾/闲鱼三张无关卡；`deriveTopic` 修复为 “显卡” 后重跑 3/3 相关，P0 关闭。原始证据保留在 `qa/v03/evidence/p0-firstrun/`。
+- **残余 R-1**：真实归档 GPU card 3 的 quote 在旧 1600 字 `content_text` 前缀之外，阅读器走“摘录原句”+闪烁 fallback；`cardContentWindow` 修复后新搜索内联。已归档卡无预算复跑（38→42 会超 40），作为发布说明限制。
+- **零计费**：static-unit 59/59、mock-api 58/58、browser 54/54、late-quote-ui 10/10、metrics 22/22；`go vet` + `go test -race ./...` PASS；web static 277/277 + smoke 174；secret scan 14/14。
+- **tag**：`v0.3.0` 指向 v0.3 closeout commit（`v0.2.0-rc1` 仍指向 `83fa3f0`）。

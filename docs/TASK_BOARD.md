@@ -1,6 +1,6 @@
 # FanZheSou — Task Board
 
-> **v0 IN_PROGRESS** — 40h to submission. 4 workstreams. Update after each milestone; commits must be milestone-sized.
+> **v0.3.0 PASS / released** — H4 signed PASS with documented residual R-1. v0.2 remains the prior gate; this board keeps the v0 history and the v0.3 closeout.
 > Root `D:\projects\fanzhesou`; module `fanzhesou`; branch `main`.
 
 | Stream | Owner | Status | Exclusive paths | Acceptance |
@@ -32,3 +32,26 @@ Tags: `v0.1.0-alpha` when loop runs; `v0.2.0-rc1` after all pass.
 - Every generated copy (clarify/regret/sim) passes Prompt + Go anti-slop.
 - No secret in logs/DB/reports/commits; `.env` gitignored.
 - No Xiaohongshu-style poster cards; clean structured evidence.
+
+---
+
+# v0.3.0 Upgrade Board (DONE)
+
+| Task | Owner | Status | Exclusive paths | Acceptance |
+|---|---|---|---|---|
+| H0 | Orchestrator | DONE | docs/api_contract.md, internal/model/product.go, internal/preprobe | v0.3 contract/types frozen |
+| H1 | Evidence Funnel & Hot Pool | DONE | internal/search/**, internal/engine/search.go, cards.go, topic.go, cmd/server/handlers_hot.go | review/ad kicked; comments rescued; numbered sentence AI selection; exactly 3 quote cards; global fallback; 4-category pool; GPU topic gate; late-quote content window |
+| H2 | Clarify Preprobe & Sim Rewrite | DONE | internal/engine/clarify.go, simulate.go, preprobe.go; internal/verify/slop.go | ≤1.8s preprobe + cached reuse; domain questions; sim includes answers/regrets/exit; round1/2 question mark; therapist slop blocked |
+| H3 | Web v0.3 | DONE | web/app.js, web/styles.css, web/index.html, web/tests/** | 3 quote-only cards; 2-line clamp; text fragment sidecar; reader scroll/highlight flash; 4 categories; 1440/400 |
+| H4 | QA v0.3 | DONE | qa/v03/** | unit/browser/metrics; real N卡/A卡 GTA6 + robot vacuum; go vet/race; no secret; final PASS with R-1 |
+| H5 | Closeout | DONE | docs/METRICS_REPORT.md, README update | metrics, tag v0.3.0 |
+
+Acceptance cap: total real Zhihu calls ≤40. Final v0.3 ledger **38/40** (zhihu_search 24 + global_search 9 + hot_list 5); first run 26→34, GPU rerun 34→38. No retries.
+
+## v0.3 final evidence
+
+- H4 signed `PASS（with documented residual R-1）` in `qa/v03/FINAL_QA.md`.
+- Real: GPU/GTA6 3 relevant quote cards (3762ms cold, 40ms warm-done, 14ms cancel), vacuum 3 relevant cards (6384ms cold, 43ms warm, 14ms cancel); 0 review/ad; 0 comment rescue in final cards.
+- Residual R-1: archived GPU card 3 quote sits outside old 1600-rune `content_text` prefix and renders via “摘录原句” fallback; `cardContentWindow` fixes future searches, but no budget for a third real run.
+- Zero-billable: static-unit 59/59, mock-api 58/58, browser 54/54, late-quote-ui 10/10, metrics 22/22; `go vet` + `go test -race ./...` PASS; web static 277/277 + smoke 174.
+- Tag: `v0.3.0` after closeout commit.

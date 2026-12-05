@@ -4,10 +4,12 @@
 
 FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市定居等决定的 Web 应用。它不做种草总结，而是先问 2–3 个极速分流问题，再双轨反搜：知乎找主观体验与暗坑，全网找参数、折价和政策。最后，你可以和“6 个月后已经后悔的自己”聊 3 句，再决定劝退还是建档。
 
-- 当前代码版本：`v0.2.0-rc1`（后端 `/healthz` 返回值）
-- 验收版本：`v0.2.0-rc1` QA gate，**F4 已签 PASS**（`qa/FINAL_QA.md`）；F6 独立安全审计 PASS（`qa/security/FINAL_SECURITY_AUDIT.md`）
-- tag：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`（已创建）
-- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`
+v0.3 把证据收成了**严格 3 张单句卡**：先踢掉测评/广告正文，再吃评论区，AI 只选句不改写，Go 按句号 ID 提取原文；右侧可分屏阅读，原帖用命名 sidecar 打开并自动滚到目标句居中闪一下。
+
+- 当前代码版本：`v0.3.0`（后端 `/healthz` 返回值）
+- 验收版本：`v0.3.0`，H4 独立 QA **PASS（with documented residual R-1）**（`qa/v03/FINAL_QA.md`）；指标报告 `docs/METRICS_REPORT.md`
+- tag：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` 见当前 HEAD（已创建）
+- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`、`qa/v03/`
 
 ## 产品命题：反向搜索证据 + 未来自我
 
@@ -23,29 +25,29 @@ FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市�
 
 1. **首页/热榜 + 极速反问**
    - 输入任意决定或知乎问题 URL。
-   - 5 条真实热榜决策角度 + 3 个常青场景（当前 `5 hot + 3 evergreen, degraded=false`）。
-   - 2–3 个点选问题，每题 3–4 个 chip，只依赖当场选择，不猜测身份。
+   - 四类真实决策池：消费大件 / 职业升学 / 技术选型 / 生活大事；真实回访主题置顶。
+   - 2–3 个点选问题，每题 3–4 个 chip，只依赖当场选择，不猜测身份；Clarify 先做 ≤1.75s 真实预探，超时降级不阻塞。
 
 2. **双轨反着搜（SSE）**
-   - 3 条知乎反向查询 + 1–2 条全网 / 官方 / GitHub 查询。
+   - 3 条知乎反向角度 + 1–2 条全网 / 官方 / GitHub 查询；Clarify 的 preprobe 复用为第 1 角度，Search 只新发 2 次知乎。
    - 五阶段 `dataset → zhihu → global → compose → verify`，SSE 实时进度。
-   - 6–10 张原帖证据卡：标题、来源、摘要、`content_text`、作者、年份、票数、评论样本；去重、无海报图、零编造。
-   - 搜索缓存 6 小时；同决策复搜 `cache_hit=true`，不重复消耗知乎调用。
+   - **严格 3 张 quote 卡**：测评/广告正文剔除，评论区救援为 `zhihu_comment`，不足 3 张用全网用户吐槽补足。
+   - 卡片字段：标题、来源、年份/赞、单句 `quote`、`content_text`；不渲染 summary 海报。搜索缓存 6h；warm 复搜 0 调用。
 
 3. **后悔点 + 退出成本**
    - 3–4 条后悔点，每条引用真实证据 `[n]`，引用必须落在真实卡号上。
    - 退出成本钱 / 时间 / 精力三栏；无来源标“需自行核实”。
    - 本地真实反馈只作为“个体经验”，不冒充统计结论。
 
-4. **未来自我三轮回信**
+4. **未来自我三轮回信（去 AI 咨询师味）**
    - 最多 3 轮，每轮 60–140 个中文字符；服务端保存 history。
-   - 引用真实证据卡编号；第 3 轮收束为冷静总结 + 下一步 CTA。
-   - Prompt 黑名单 + Go `ContainsAISlop` / grounding 校验；不通过就重写/丢弃。
+   - 轮 1/2 必须以问号收束，轮 3 平静总结 + 下一步 CTA；Prompt 注入澄清回答、后悔点、退出成本。
+   - Prompt 黑名单 + Go `ContainsAISlop` 双层；治疗师腔/叙事套话直接重写或丢弃。
 
-5. **建档与回访**
-   - 劝退 / 仍要冲；归档决策、证据、后悔点、退出成本、3 轮对话与结果。
-   - 匿名 cookie 隔离；跨 uid 读取返回 404。
-   - 提交真实回访吐槽；同话题再搜时，社区后悔比例、平均退出成本和原话即时回流。
+5. **分屏阅读 + 建档与回访**
+   - 点卡片进入 44% 右侧分屏阅读器：原文中 `mark.fzs-quote-flash` 居中平滑滚动、闪 2 次；400px 下变为全屏 sheet。
+   - 原帖 sidecar：命名窗口 `fanzhesou_zhihu_sidecar`，URL 带 12–24 字 `#:~:text=` 文本片段，自动滚到目标句；保留 opener。
+   - 劝退 / 仍要冲；归档决策、证据、后悔点、退出成本、3 轮对话与结果；跨 uid 404。
    - 免费 2 次额度、BYOK 无限、全局每日 200 次上限；查看归档和提交反馈不扣额度。
 
 ## 技术栈与架构
@@ -320,11 +322,11 @@ ENTRYPOINT ["/app/fanzhesou"]
 ```
 
 ```bash
-docker build -t fanzhesou:0.2.0-rc1 .
+docker build -t fanzhesou:0.3.0 .
 docker run -d --name fanzhesou-api \
   -p 127.0.0.1:8080:8080 --env-file .env \
   -e APP_ADDR=0.0.0.0:8080 -e FZS_ROOT=/app \
-  fanzhesou:0.2.0-rc1
+  fanzhesou:0.3.0
 ```
 
 容器内连接 MySQL / Redis 时，把 `MYSQL_DSN` / `REDIS_ADDR` 改成服务名（如 `mysql:3306`、`redis:6379`），并与数据库容器同一网络。不要把 `.env` 写进镜像层。
@@ -350,14 +352,14 @@ wsl bash -lc "cd /mnt/d/projects/fanzhesou && go test -race ./..."
 wsl bash -lc "cd /mnt/d/projects/fanzhesou && bash scripts/dev-wsl.sh all"
 ```
 
-本机结果（2026-12-05）：`go vet ./...` 通过；`go test ./...` 11 个包通过（`internal/model` 无测试）；`go test -race ./...` 通过。
+本机结果（2026-12-05）：`go vet ./...` 通过；`go test -race ./...` 通过（12 个有测试包）。
 
 ### 前端（mock，无网络、无后端调用）
 
 ```powershell
 cd D:\projects\fanzhesou
-node web\tests\check_static.mjs      # 226 项静态契约
-node web\tests\smoke.mjs             # 77 项 Playwright mock 冒烟，截图写 web\_evidence\
+node web\tests\check_static.mjs      # 277 项静态契约
+node web\tests\smoke.mjs             # 174 项 Playwright mock 冒烟，截图写 web\_evidence\
 ```
 
 Playwright 浏览器不在 PATH 时：
@@ -368,22 +370,31 @@ $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
 node web\tests\smoke.mjs
 ```
 
-### QA（真实后端；会消耗真实知乎 / DeepSeek 调用）
+### QA（v0.3；真实调用已到 38/40，不要重跑）
 
 ```powershell
-node qa\tests\secrets.mjs        # 密钥扫描；14/14 PASS
-node qa\tests\api-live.mjs       # API / 隔离 / 配额 / OAuth mock
-node qa\tests\e2e-real.mjs       # 真实 Chrome 全链路；182/182 PASS
-node qa\tests\postfreeze.mjs     # 归档 / 阅读器 / 400 / mock 402+BYOK 回归
-node qa\tests\final-evidence.mjs # final frozen build 14/14
+cd D:\projects\fanzhesou
+node qa\v03\tests\static-unit.mjs      # 59/59
+node qa\v03\tests\mock-api-v03.mjs     # 58/58
+node qa\v03\tests\browser-v03.mjs      # 54/54
+node qa\v03\tests\metrics.mjs          # 22/22
+node qa\v03\tests\late-quote-ui.mjs    # 10/10（quote 在/不在 content_text）
+node qa\tests\secrets.mjs              # 14/14
 ```
 
-当前验收记录（详见 `docs/ACCEPTANCE_REPORT.md`）：
+真实用例与台账（已执行，**不再重跑**）：
 
-- E2E 182/182（原 177/182，5 条为 harness 误判修正；原始记录保留在 `results-e2e-real.original.json`）。
-- 归档修复复测 19/19（10 证据 / 4 后悔点 / 3 退出成本 / 6 对话）。
-- final evidence 14/14；secret scan 14/14；hot 5+3。
-- 真实知乎调用台账：全 data API **16/40**（`zhihu_search=9` + `global_search=3` + `hot_list=4`）；窄口径 `zhihu_search + hot_list` **13/40**。40 次是本次构建验收预算，不是日上限。
+- GPU/GTA6：cold 3762ms，warm 53ms，cancel 14ms；3 张相关 quote 卡，0 测评/广告；3 轮 97/87/109 字，轮 1/2 问号结尾。
+- 租房养猫扫地机器人：cold 6384ms，warm 43ms，cancel 14ms；3 张相关 quote 卡；3 轮 81/118/126 字。
+- 全 data API 台账 **38/40**：第一次 +8（26→34），GPU 修复重跑 +4（34→38）；`zhihu_search=24`、`global_search=9`、`hot_list=5`。没有重试，没有第 3 次真实运行。
+- 第一次 GPU P0（负债/戒网瘾/闲鱼）原样保留在 `qa/v03/evidence/p0-firstrun/`；修复后 3/3 相关，P0 关闭。
+
+当前验收记录（详见 `docs/METRICS_REPORT.md` 与 `qa/v03/FINAL_QA.md`）：
+
+- H4 最终签收：**PASS（with documented residual R-1）**；P0 关闭，唯一残余是旧归档 card 3 的 quote 走阅读器 fallback（新搜索已内联）。
+- 零计费：static-unit 59/59、mock API 58/58、browser 54/54、metrics 22/22、late-quote-ui 10/10；`go vet` + `go test -race ./...` 通过。
+- 真实：38/40，未超硬停；GPU/真空两用例均 3 卡；0 console/page/failed/external 请求。
+- 真实 singleflight 与真实 BYOK 未执行（预算/无用户 key），仅有 mock + Go unit 证据；不把它们写成真实结果。
 
 真实 QA 会消耗 API；跑前确认 Redis 计数与余额。`ZHIHU_MAX_CALLS` 等是日上限（4000/4000/80/80/5000），不是 40 次验收预算。
 
@@ -400,15 +411,16 @@ node qa\tests\final-evidence.mjs # final frozen build 14/14
 ## 已知限制
 
 1. **知乎 OAuth 未启用**：`.env` 的 App ID / Key 为空；真实授权、回调、收藏夹、token 过期未线上验收，只有 mock 与 disabled 路径。按第 6 节配置后才可用；核心匿名闭环不受影响。
-2. **真实知乎调用预算 ≤40 次**：当前全 data API 16/40（zhihu_search 9 + global_search 3 + hot_list 4），窄口径 13/40（zhihu_search + hot_list）。`global_search` 是否计入 40 次需在发布说明/验收报告中按统一口径写明；不要只写“9/40”而不说明它只统计 `zhihu_search`。
-3. **数据不保证**：证据来自公开 UGC，不保证真实、完整、最新；反馈库当前 3 条真实反馈（同主题 2 条），统计不具代表性；没有第三方检测/官方质检数据。页面里的“需自行核实”不是免责套话，是真实缺口。
-4. **热榜语义**：当前 5 条实时热榜 + 3 条常青卡，`degraded=false`；热榜由实时新闻/热榜 + 决策视角提示框定，不伪造标题，但不等于严格的“决策型热点”语义；热榜内容会随上游变化。
-5. **归档依赖 cookie**：匿名归档按 `fzs_uid` 隔离；清浏览器数据/换设备后无法用同一身份读取历史。归档详情返回嵌套 `result` + `sim_messages`，前端已兼容，但复测必须覆盖 fresh profile + 原 cookie（19/19 已覆盖）。
-6. **性能不保证**：本机实测首次搜索约 2.5–3.8s（2534ms / 2916ms / 3826ms），缓存 40–66ms；随知乎/DeepSeek 网络波动；没有 SLA。
-7. **本地 demo 限制**：免费额度按 cookie 计，清 cookie 可重置；MySQL/Redis 是本地演示容器；Windows 后端 + WSL 仅用于交叉编译；静态前端从 `web/` 磁盘读取，移动 exe 必须带 `web/`、`migrations/`。
-8. **浏览器范围**：目标为现代 Chrome/Edge；旧版浏览器/无 JS 环境不可用。前端无构建、无 CDN、无 webfont。
-9. **发布状态**：`v0.1.0-alpha` tag（`bb19083`）与 `v0.2.0-rc1` tag（`83fa3f0`）均已创建；F4 QA 与 F6 安全审计均已签 PASS。
-10. **F6 已披露的 P2 残余（非阻塞）**：search/simulate 重复解析身份，无 cookie 的 404 探针会出现重复 `fzs_uid` Set-Cookie（正常浏览器流程不受影响）；持久化 `result_json` 有 5/10 张卡 `content_text` 超过 1600（SSE 本身恰好 1600）；citation footer 在 final mock/frozen 中验证，最终构建后未再跑真实 simulate。详见 `qa/security/FINAL_SECURITY_AUDIT.md` 与验收报告第 5A 节。
+2. **真实知乎调用预算**：v0.3 全 data API **38/40**（`zhihu_search=24`、`global_search=9`、`hot_list=5`）；第一次两用例 +8（26→34），GPU 修复重跑 +4（34→38）。`zhihu_search` 窄口径是 24，不要把总账 38 说成“仅知乎搜索”。剩余 2 次不足以再跑一个 GPU 用例（需 4 次），所以没有第 3 次真实运行。
+3. **R-1（已披露残余，不阻塞）**：真实 GPU card 3 是外站长文，旧 1600 字 `content_text` 前缀不包含被选 quote；阅读器走 `摘录原句` + `mark.fzs-quote-flash` fallback，仍展示/高亮原句。`cardContentWindow` 修复后新搜索会把 quote 纳入窗口内联高亮，但已归档卡无法在 40 次预算内真实复跑。quote 为真实原文句（API 半角标点），不是 AI 改写；0/3 卡来自 comment rescue。
+4. **数据不保证**：证据来自公开 UGC，不保证真实、完整、最新；反馈库当前 3 条真实反馈（同主题 2 条），统计不具代表性；没有第三方检测/官方质检数据。页面里的“需自行核实”不是免责套话，是真实缺口。
+5. **热榜语义**：首页是四类决策池（消费大件 / 职业升学 / 技术选型 / 生活大事）+ 真实回访置顶；`hot_list` 缓存 30m。不是严格“实时新闻热榜”，不伪造标题。
+6. **归档依赖 cookie**：匿名归档按 `fzs_uid` 隔离；清浏览器数据/换设备后无法用同一身份读取历史。归档详情返回嵌套 `result` + `sim_messages`，前端已兼容。
+7. **性能不保证**：v0.3 真实 cold 3762ms（GPU）/ 6384ms（扫地机器人），warm 53/43ms，cancel 14ms；随知乎/DeepSeek 网络波动，没有 SLA。
+8. **本地 demo 限制**：免费额度按 cookie 计，清 cookie 可重置；MySQL/Redis 是本地演示容器，Redis 关闭持久化（重建容器会丢缓存/日计数器；本次 QA 从已落盘台账恢复后继续）；Windows 后端 + WSL 仅用于交叉编译；静态前端从 `web/` 磁盘读取，移动 exe 必须带 `web/`、`migrations/`。
+9. **浏览器范围**：目标为现代 Chrome/Edge；旧版浏览器/无 JS 环境不可用。前端无构建、无 CDN、无 webfont。
+10. **发布状态**：`v0.1.0-alpha` → `bb19083`、`v0.2.0-rc1` → `83fa3f0`、`v0.3.0` → 当前 HEAD；v0.3 由 H4 签 **PASS with documented residual R-1**。
+11. **前版残余（非阻塞）**：v0.2 F6 披露的重复 `fzs_uid` Set-Cookie、DB/SSE 卡片 `content_text` 上限、citation footer 验证范围等仍记录在 `docs/ACCEPTANCE_REPORT.md` 与 `qa/security/FINAL_SECURITY_AUDIT.md`。
 
 ## 快速索引
 
@@ -416,12 +428,15 @@ node qa\tests\final-evidence.mjs # final frozen build 14/14
 |---|---|
 | API 契约 | `docs/api_contract.md` |
 | 任务板 | `docs/TASK_BOARD.md` |
+| v0.3 指标报告 | `docs/METRICS_REPORT.md` |
 | 验收报告 | `docs/ACCEPTANCE_REPORT.md` |
-| F4 最终 QA | `qa/FINAL_QA.md` |
+| v0.3 最终 QA | `qa/v03/FINAL_QA.md` |
+| v0.2 最终 QA | `qa/FINAL_QA.md` |
 | F6 安全审计 | `qa/security/FINAL_SECURITY_AUDIT.md` |
 | 启动/停止/构建 | `scripts/start.ps1`、`scripts/stop.ps1`、`scripts/build.ps1` |
 | WSL 检查 | `scripts/dev-wsl.sh` |
 | 前端说明 | `web/README.md` |
-| 真实 E2E 证据 | `qa/evidence/` |
+| v0.3 真实证据 | `qa/v03/evidence/` |
+| v0.2 真实 E2E 证据 | `qa/evidence/` |
 | 前端 mock 截图 | `web/_evidence/` |
 | 本地基础设施 | `docker-compose.yml` |
