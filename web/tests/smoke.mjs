@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * FanZheSou mock-mode browser smoke test.
+ * FanZheSou v0.3 mock-mode browser smoke test.
  *
  * - Starts a local static server for web/
  * - Uses the locally installed Playwright Chromium / Chrome
@@ -8,7 +8,7 @@
  * - Writes screenshots to web/_evidence/
  *
  * Run: node web/tests/smoke.mjs
- * Optional env: PLAYWRIGHT_MODULE, CHROME_PATH
+ * Optional env: PLAYWRIGHT_MODULE, CHROME_PATH, FZS_SMOKE_ONLY
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -24,6 +24,7 @@ fs.mkdirSync(evidenceDir, { recursive: true });
 const passed = [];
 const shots = [];
 const consoleErrors = [];
+const REVIEW_WORD_RE = /(测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
 
 function pass(label) {
   passed.push(label);
@@ -182,10 +183,61 @@ function attachDiagnostics(page, externalRequests) {
   });
 }
 
+async function installBrowserStubs(context) {
+  await context.addInitScript(() => {
+    window.__sidecarCalls = [];
+    window.__sidecarFocusCount = 0;
+    window.__scrollCalls = [];
+    const originalOpen = window.open;
+    window.open = function sidecarStub(url, name, features) {
+      window.__sidecarCalls.push({
+        url: String(url || ''),
+        name: String(name || ''),
+        features: String(features || ''),
+      });
+      return {
+        closed: false,
+        focus() {
+          window.__sidecarFocusCount += 1;
+        },
+      };
+    };
+    void originalOpen;
+    const originalScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function scrollStub(options) {
+      window.__scrollCalls.push({
+        tag: this.tagName,
+        className: String(this.className || ''),
+        block: options && options.block,
+        behavior: options && options.behavior,
+      });
+      if (originalScroll) return originalScroll.call(this, options);
+      return undefined;
+    };
+  });
+}
+
 async function gotoHome(page) {
   await page.goto(`${page.__base}/?mock=1#/home`, { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#composer-input', { timeout: 15000 });
-  await page.waitForSelector('.hot-card', { timeout: 15000 });
+  await page.waitForSelector('.pool-card', { timeout: 15000 });
+  await page.waitForSelector('.pool-group', { timeout: 15000 });
+}
+
+async function assertHomePool(page, label) {
+  check((await page.locator('.pool-group').count()) === 4, `${label}: exactly 4 decision categories`);
+  const groupTitles = await page.locator('.pool-group-title').allTextContents();
+  for (const category of ['消费大件', '职业升学', '技术选型', '生活大事']) {
+    check(groupTitles.includes(category), `${label}: category group ${category}`);
+  }
+  check((await page.locator('.pinned-item').count()) >= 3, `${label}: pinned real-feedback topics rendered`);
+  check(
+    (await page.locator('.pinned-label').textContent()).includes('真实回访'),
+    `${label}: pinned strip is labelled 真实回访`,
+  );
+  check((await page.locator('.pool-card').count()) >= 8, `${label}: category pool has enough clean cards`);
+  check((await page.locator('.hot-card').count()) === 0, `${label}: no macro hot list is rendered`);
+  check((await page.locator('.quick-chip').count()) === 3, `${label}: exactly 3 evergreen chips`);
 }
 
 async function fillClarify(page, decisionText) {
@@ -209,11 +261,58 @@ async function submitClarifyAndWaitForSearch(page) {
   await page.click('#clarify-submit');
   await page.waitForURL(/#\/search\//, { timeout: 15000 });
   await page.waitForFunction(
-    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length >= 6,
+    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length === 3,
     null,
     { timeout: 30000 },
   );
+  await page.waitForFunction(() => document.querySelectorAll('.card-quote').length === 3, null, {
+    timeout: 10000,
+  });
   await page.waitForSelector('#to-future', { timeout: 30000 });
+}
+
+async function assertQuoteCards(page, label) {
+  const cards = page.locator('.evidence-card:not(.is-skeleton)');
+  check((await cards.count()) === 3, `${label}: exactly 3 evidence cards`);
+  check((await page.locator('.card-summary').count()) === 0, `${label}: no summary paragraphs inside cards`);
+  check((await page.locator('.card-foot').count()) === 0, `${label}: cards only carry metadata/title/quote`);
+
+  const quotes = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.evidence-card:not(.is-skeleton) .card-quote')).map((quote) => {
+      const style = getComputedStyle(quote);
+      return {
+        text: (quote.textContent || '').trim(),
+        clamp: style.webkitLineClamp,
+        borderWidth: style.borderLeftWidth,
+        borderStyle: style.borderLeftStyle,
+        borderColor: style.borderLeftColor,
+        fontFamily: style.fontFamily,
+        overflow: style.overflow,
+      };
+    }),
+  );
+  check(quotes.length === 3, `${label}: three quote bodies rendered`);
+  check(quotes.every((quote) => quote.text.length >= 8), `${label}: every card has a real quote`);
+  check(quotes.every((quote) => quote.clamp === '2'), `${label}: quote clamps to 2 lines`);
+  check(
+    quotes.every((quote) => quote.borderWidth === '2px' && quote.borderStyle === 'solid'),
+    `${label}: quote has the 2px terracotta rule`,
+  );
+  check(quotes.every((quote) => /serif/i.test(quote.fontFamily)), `${label}: quote uses the warm serif stack`);
+  check(quotes.every((quote) => quote.overflow === 'hidden'), `${label}: clamped quote hides overflow`);
+
+  const meta = await page.locator('.card-meta-line').allTextContents();
+  check(meta.length === 3, `${label}: small metadata line on every card`);
+  check(
+    meta.every((line) => /知乎真实吐槽|知乎高赞评论|外站反馈/.test(line)),
+    `${label}: metadata uses v0.3 source labels`,
+  );
+  check(meta.some((line) => line.includes('nytimes.com')), `${label}: external card shows its host`);
+  check(meta.every((line) => /年/.test(line)), `${label}: metadata carries the year`);
+
+  const titles = await page.locator('.card-title').allTextContents();
+  check(titles.length === 3, `${label}: three clickable titles`);
+  check(titles.every((title) => !REVIEW_WORD_RE.test(title)), `${label}: no review/ad titles`);
 }
 
 async function answerThreeRounds(page) {
@@ -235,39 +334,16 @@ async function answerThreeRounds(page) {
   await page.waitForSelector('#outcome-dissuaded', { timeout: 20000 });
 }
 
-async function installSidecarStub(context) {
-  await context.addInitScript(() => {
-    window.__sidecarCalls = [];
-    const original = window.open;
-    window.open = function sidecarStub(url, name, features) {
-      window.__sidecarCalls.push({
-        url: String(url || ''),
-        name: String(name || ''),
-        features: String(features || ''),
-      });
-      return {
-        closed: false,
-        focus() {
-          window.__sidecarFocusCount = (window.__sidecarFocusCount || 0) + 1;
-        },
-      };
-    };
-    // Keep the original reachable for debugging without using it.
-    void original;
-  });
-}
-
 async function runDesktop(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-  await installSidecarStub(context);
+  await installBrowserStubs(context);
   const page = await context.newPage();
   page.__base = base;
   const externalRequests = [];
   attachDiagnostics(page, externalRequests);
 
   await gotoHome(page);
-  check((await page.locator('.hot-card').count()) >= 3, 'home shows hot decision cards');
-  check((await page.locator('.quick-chip').count()) === 3, 'home shows exactly 3 evergreen chips');
+  await assertHomePool(page, '1440 home');
   await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('免费'), null, {
     timeout: 10000,
   });
@@ -279,47 +355,74 @@ async function runDesktop(browser, base) {
   await assertClickableControlsNamed(page, '1440 home');
   await screenshot(page, '01-home-1440.png');
 
-  await page.fill('#composer-input', '想买由利 Yola X5 扫地机器人，家里有猫，值不值得？');
-  await page.click('#composer-submit');
-  await page.waitForSelector('#clarify-form', { timeout: 15000 });
-  const questionCount = await page.locator('.clarify-q').count();
-  check(questionCount >= 2 && questionCount <= 3, `clarify has 2–3 questions (${questionCount})`);
+  await fillClarify(page, '想买由利 Yola X5 扫地机器人，家里有猫，值不值得？');
   await screenshot(page, '02-clarify-1440.png');
-  for (let index = 0; index < questionCount; index += 1) {
-    await page.locator('.clarify-q').nth(index).locator('.chip').first().click();
-  }
   await submitClarifyAndWaitForSearch(page);
 
   check((await page.locator('.stage-item').count()) >= 5, 'search shows all five stage entries');
   check((await page.locator('.stage-item.is-done').count()) >= 4, 'search stages show done states');
   check((await page.locator('.regret-point').count()) >= 3, 'regret points rendered');
   check((await page.locator('.exit-cell').count()) === 3, 'exit cost has exactly 3 columns');
-  check((await page.locator('.evidence-card:not(.is-skeleton)').count()) >= 6, 'at least 6 evidence cards');
-  check((await page.locator('.evidence-card:not(.is-skeleton)').count()) <= 10, 'no more than 10 evidence cards');
+  await assertQuoteCards(page, '1440 search');
   check((await page.locator('.cite-chip').count()) >= 3, 'regret points contain clickable citations');
   check(await page.locator('#stop-search').isHidden(), 'stop button hides after completion');
+  await assertNoHorizontalOverflow(page, '1440 search');
 
   await page.locator('.evidence-card:not(.is-skeleton)').first().scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, -110));
   await screenshot(page, '03-search-1440.png');
 
-  await page.locator('.evidence-card .card-main').first().click();
+  // Title click opens the split reader, centres and flashes the quote.
+  await page.locator('.evidence-card .card-title').first().click();
+  await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
+  await page.waitForFunction(() => document.querySelectorAll('mark.fzs-quote-flash').length >= 1, null, {
+    timeout: 5000,
+  });
   await page.waitForFunction(
-    () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'false',
+    () => (window.__scrollCalls || []).some((call) => String(call.className).includes('fzs-quote-flash')),
     null,
     { timeout: 5000 },
   );
-  await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
   await delay(380);
   const splitRatio = await page.evaluate(
     () => document.querySelector('.main-col').getBoundingClientRect().width / window.innerWidth,
   );
-  check(splitRatio > 0.38 && splitRatio < 0.52, `split left pane is ~44% (${(splitRatio * 100).toFixed(1)}%)`);
+  check(splitRatio > 0.42 && splitRatio < 0.46, `left pane narrows to 44% (${(splitRatio * 100).toFixed(1)}%)`);
   check((await page.locator('#reader-title').textContent()).trim().length > 0, 'reader shows an evidence title');
   check((await page.locator('.reader-doc').count()) === 1, 'reader renders our own DOM document');
-  check((await page.locator('#reader-sidecar-label').textContent()).trim() === '在右侧附属窗口打开知乎原页（保持登录态）', 'reader sidecar label is exact');
+  check((await page.locator('.reader-content').count()) === 1, 'reader renders the full content_text');
+  check(
+    (await page.locator('#reader-sidecar-label').textContent()).trim() === '在右侧附属窗口打开知乎原页（保持登录态）',
+    'reader sidecar label is exact',
+  );
   check((await page.evaluate(() => document.querySelectorAll('iframe').length)) === 0, 'no embedded frames in the document');
-  check((await page.locator('.reader-content').textContent()).trim().length > 40, 'reader renders ContentText');
+  check(
+    (await page.locator('.reader-content').textContent()).trim().length > 40,
+    'reader renders ContentText',
+  );
+
+  const mark = page.locator('mark.fzs-quote-flash');
+  check((await mark.count()) === 1, 'reader wraps exactly one quote in mark.fzs-quote-flash');
+  const markText = (await mark.first().textContent()).trim();
+  const firstQuote = (await page.locator('.card-quote').first().textContent()).trim();
+  check(markText === firstQuote, 'the highlighted mark is the card quote verbatim');
+  const markStyle = await mark.first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return {
+      animationName: style.animationName,
+      iterationCount: style.animationIterationCount,
+      backgroundColor: style.backgroundColor,
+    };
+  });
+  check(markStyle.animationName === 'fzsFlash', 'quote mark runs the fzsFlash animation');
+  check(markStyle.iterationCount === '2', 'quote flashes exactly twice');
+  check(!/rgba\(0, 0, 0, 0\)/.test(markStyle.backgroundColor), 'quote mark has a terracotta wash');
+  const scrollCall = await page.evaluate(() =>
+    (window.__scrollCalls || []).find((call) => String(call.className).includes('fzs-quote-flash')),
+  );
+  check(Boolean(scrollCall), 'reader calls scrollIntoView for the quote mark');
+  check(scrollCall.block === 'center' && scrollCall.behavior === 'smooth', 'quote scroll is centered and smooth');
+
   await page.evaluate(() => window.scrollTo(0, 0));
   await delay(380);
   await screenshot(page, '04-split-reader-1440.png');
@@ -337,18 +440,33 @@ async function runDesktop(browser, base) {
   );
   check((await page.locator('.cite-chip').first().getAttribute('data-cite-n')) === citeN, 'citation chip opens the cited card');
 
+  // Text-fragment sidecar: right half, named window, reused, focused, opener kept.
   await page.locator('#reader-sidecar-open').click();
-  const sidecar = await page.evaluate(() => {
-    const calls = window.__sidecarCalls || [];
-    return calls.length ? calls[calls.length - 1] : null;
-  });
-  check(Boolean(sidecar), 'sidecar window.open is called');
-  check(sidecar.name === 'fanzhesou_zhihu_sidecar', 'sidecar reuses the required named window');
+  await page.locator('#reader-sidecar-open').click();
+  const sidecarCalls = await page.evaluate(() => window.__sidecarCalls || []);
+  check(sidecarCalls.length >= 2, 'sidecar window.open called on each open request');
+  check(
+    sidecarCalls.slice(-2).every((call) => call.name === 'fanzhesou_zhihu_sidecar'),
+    'sidecar reuses the required named window',
+  );
+  const sidecar = sidecarCalls[sidecarCalls.length - 1];
   check(sidecar.url.startsWith('https://www.zhihu.com/'), 'sidecar opens the validated clean zhihu URL');
+  check(
+    sidecar.url.indexOf('#') === sidecar.url.indexOf('#:~:text='),
+    'sidecar removes any existing fragment before the text fragment',
+  );
+  check(sidecar.url.includes('#:~:text='), 'sidecar URL carries a text fragment');
+  const fragment = decodeURIComponent(sidecar.url.split('#:~:text=')[1] || '');
+  const fragmentLength = Array.from(fragment).length;
+  check(fragmentLength >= 12 && fragmentLength <= 24, `text fragment snippet is 12–24 chars (${fragmentLength})`);
+  check(!/[\s\n\r，。！？、；：,.!?;:"'“”「」（）()]/.test(fragment), 'text fragment has no newline or punctuation');
   check(/width=\d+/.test(sidecar.features) && /height=\d+/.test(sidecar.features), 'sidecar gets explicit size');
-  check(/left=-?\d+/.test(sidecar.features) && /top=-?\d+/.test(sidecar.features), 'sidecar gets positioned coordinates');
+  const featuresLeft = Number((sidecar.features.match(/left=(-?\d+)/) || [])[1]);
+  const screenHalf = await page.evaluate(() => Math.round(window.screen.availWidth / 2) + (window.screen.availLeft || 0));
+  check(Number.isFinite(featuresLeft) && featuresLeft >= screenHalf, 'sidecar is positioned in the right half of screen.avail*');
+  check(/top=-?\d+/.test(sidecar.features), 'sidecar gets positioned coordinates');
   check(!/noopener|noreferrer/i.test(sidecar.features), 'sidecar does not cut the opener relationship');
-  check((await page.evaluate(() => window.__sidecarFocusCount || 0)) >= 1, 'sidecar window is focused');
+  check((await page.evaluate(() => window.__sidecarFocusCount || 0)) >= 2, 'sidecar window is focused on each open');
 
   await page.locator('label.switch[for="direct-sidecar-toggle"]').click();
   check(
@@ -383,6 +501,13 @@ async function runDesktop(browser, base) {
     })) === 'fanzhesou_zhihu_sidecar',
     'direct toggle makes an original-post click open the linked sidecar window',
   );
+  check(
+    (await page.evaluate(() => {
+      const calls = window.__sidecarCalls || [];
+      return calls[calls.length - 1].url;
+    })).includes('#:~:text='),
+    'original-post sidecar also locates the quote by text fragment',
+  );
   await page.locator('#reader-close').click();
   await page.waitForFunction(
     () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true',
@@ -408,6 +533,7 @@ async function runDesktop(browser, base) {
   await page.waitForURL(/#\/archive\//, { timeout: 15000 });
   await page.waitForSelector('#feedback-form', { timeout: 15000 });
   check((await page.locator('.outcome-badge.is-dissuaded').count()) >= 1, 'dissuaded outcome recorded in the archive');
+  check((await page.locator('.archive-quote').count()) === 3, 'archive keeps exactly 3 quote cards');
   await waitForToastsToClear(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot(page, '06-archive-1440.png');
@@ -461,18 +587,21 @@ async function runMobile(browser, base) {
     hasTouch: true,
     deviceScaleFactor: 1,
   });
+  await installBrowserStubs(context);
   const page = await context.newPage();
   page.__base = base;
   const externalRequests = [];
   attachDiagnostics(page, externalRequests);
 
   await gotoHome(page);
+  await assertHomePool(page, '400 home');
   await assertNoHorizontalOverflow(page, '400 home');
   await assertNoDuplicateIds(page, '400 home');
   await screenshot(page, '08-mobile-home-400.png');
 
   await fillClarify(page, '租房四十平，想买由利 X5，值得吗？');
   await submitClarifyAndWaitForSearch(page);
+  await assertQuoteCards(page, '400 search');
   await assertNoHorizontalOverflow(page, '400 search');
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot(page, '09a-mobile-search-top-400.png');
@@ -480,7 +609,7 @@ async function runMobile(browser, base) {
   await page.evaluate(() => window.scrollBy(0, -80));
   await screenshot(page, '09-mobile-search-400.png');
 
-  await page.locator('.evidence-card .card-main').first().click();
+  await page.locator('.evidence-card .card-title').first().click();
   await page.waitForFunction(
     () => document.querySelector('.reader')?.classList.contains('is-sheet-open'),
     null,
@@ -502,7 +631,16 @@ async function runMobile(browser, base) {
   check(sheet.position === 'fixed', '400 reader is a fixed overlay sheet');
   check(sheet.hasSheet, '400 reader locks background scroll');
   check(sheet.width >= sheet.viewport - 2 && sheet.height >= sheet.viewportHeight - 2, '400 sheet covers the viewport');
+  check((await page.locator('mark.fzs-quote-flash').count()) === 1, '400 sheet highlights the quote');
+  const mobileQuote = await page.locator('mark.fzs-quote-flash').first().evaluate((element) => {
+    const style = getComputedStyle(element);
+    return { animationName: style.animationName, iterationCount: style.animationIterationCount };
+  });
+  check(mobileQuote.animationName === 'fzsFlash', '400 sheet runs the same quote flash');
+  check((await page.locator('.card-quote').count()) === 3, '400 search keeps exactly 3 quote cards');
   await screenshot(page, '10-mobile-reader-sheet-400.png');
+  await delay(900);
+  await screenshot(page, '19-v03-reader-mark-400.png');
   await page.click('#reader-close');
   await page.waitForFunction(() => !document.body.classList.contains('has-sheet'), null, { timeout: 5000 });
   await assertNoHorizontalOverflow(page, '400 after closing reader');
@@ -510,8 +648,70 @@ async function runMobile(browser, base) {
   await context.close();
 }
 
+async function runEmptyEvidence(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await page.goto(`${base}/?mock=1&empty=1#/home`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.pool-card', { timeout: 15000 });
+  await fillClarify(page, '想买扫地机器人，但担心搜不到真实后悔。');
+  await page.click('#clarify-submit');
+  await page.waitForURL(/#\/search\//, { timeout: 15000 });
+  await page.waitForSelector('.empty-state .empty-title', { timeout: 30000 });
+  await page.waitForFunction(
+    () => (document.querySelector('#search-status')?.textContent || '').includes('反搜完成'),
+    null,
+    { timeout: 30000 },
+  );
+  check((await page.locator('.evidence-card').count()) === 0, 'empty evidence renders zero fake cards');
+  check((await page.locator('.card-quote').count()) === 0, 'empty evidence renders no quote cards');
+  check((await page.locator('#to-future').count()) === 0, 'empty evidence does not offer a fake next step');
+  const emptyCopy = await page.locator('.empty-state .empty-copy').first().textContent();
+  check(emptyCopy.includes('不放卡片') && emptyCopy.includes('不拿摘要凑数'), 'empty state is honest about no fabricated cards');
+  const status = await page.locator('#search-status').textContent();
+  check(status.includes('0 条') || status.includes('0 条原话'), 'status line reports zero quotes honestly');
+  await assertNoHorizontalOverflow(page, '1440 empty evidence');
+  await page.locator('.empty-state').scrollIntoViewIfNeeded();
+  await waitForToastsToClear(page);
+  await screenshot(page, '17-v03-empty-evidence-1440.png');
+  check(externalRequests.length === 0, 'empty evidence flow makes no external requests');
+  await context.close();
+}
+
+async function runDegradedHome(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await page.goto(`${base}/?mock=1&hotfail=1#/home`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.pool-card', { timeout: 15000 });
+  await page.waitForSelector('.pool-group', { timeout: 15000 });
+  check(
+    (await page.locator('#pool-note').isVisible()) === true,
+    'degraded home shows an honest note instead of pretending live hot data',
+  );
+  const note = await page.locator('#pool-note').textContent();
+  check(note.includes('编辑精选') && note.includes('不是实时热度'), 'degraded note labels curated fallback honestly');
+  check((await page.locator('.pool-group').count()) === 4, 'degraded home still renders 4 curated categories');
+  check((await page.locator('.pinned-item').count()) >= 3, 'degraded home still pins real-feedback topics');
+  await assertNoHorizontalOverflow(page, '1440 degraded home');
+  await page.waitForSelector('#pool-note', { timeout: 5000 });
+  await page.locator('#pool-note').scrollIntoViewIfNeeded();
+  await screenshot(page, '18-v03-home-degraded-1440.png');
+  check(externalRequests.length === 0, 'degraded home flow makes no external requests');
+  await context.close();
+}
+
 async function runQuota402(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
   const page = await context.newPage();
   page.__base = base;
   const externalRequests = [];
@@ -534,11 +734,9 @@ async function runQuota402(browser, base) {
   await screenshot(page, '12-key-dialog-1440.png');
   await page.fill('#key-input', 'sk-mock-smoke-1234567890');
   await page.click('#key-save');
-  await page.waitForFunction(
-    () => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'),
-    null,
-    { timeout: 10000 },
-  );
+  await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'), null, {
+    timeout: 10000,
+  });
   check(
     (await page.evaluate(() => localStorage.getItem('fzs.deepseekKey'))) === 'sk-mock-smoke-1234567890',
     'BYOK key stored locally after 402',
@@ -553,10 +751,11 @@ async function runQuota402(browser, base) {
   );
   await page.click('#retry-search');
   await page.waitForFunction(
-    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length >= 6,
+    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length === 3,
     null,
     { timeout: 30000 },
   );
+  await assertQuoteCards(page, '1440 BYOK search');
   check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'quota chip switches to BYOK');
   await screenshot(page, '13-byok-search-1440.png');
 
@@ -580,6 +779,7 @@ async function runQuota402(browser, base) {
 
 async function runStopAbort(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
   const page = await context.newPage();
   page.__base = base;
   const externalRequests = [];
@@ -615,7 +815,7 @@ async function runStopAbort(browser, base) {
 
   await page.click('#retry-search');
   await page.waitForFunction(
-    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length >= 6,
+    () => document.querySelectorAll('.evidence-card:not(.is-skeleton)').length === 3,
     null,
     { timeout: 30000 },
   );
@@ -650,7 +850,7 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
 
   console.log('');
-  console.log('FanZheSou mock browser smoke');
+  console.log('FanZheSou v0.3 mock browser smoke');
   console.log('────────────────────────────');
   console.log('Base: ' + base);
   console.log('Chromium: ' + (executablePath || 'bundled'));
@@ -658,18 +858,17 @@ try {
   const only = process.env.FZS_SMOKE_ONLY || '';
   if (!only || only === 'desktop') await runDesktop(browser, base);
   if (!only || only === 'mobile') await runMobile(browser, base);
+  if (!only || only === 'empty') await runEmptyEvidence(browser, base);
+  if (!only || only === 'degraded') await runDegradedHome(browser, base);
   if (!only || only === 'quota') await runQuota402(browser, base);
   if (!only || only === 'stop') await runStopAbort(browser, base);
+
+  check(consoleErrors.length === 0, `no console/page errors (${consoleErrors.slice(0, 3).join(' | ') || 'none'})`);
 
   console.log('');
   console.log(`RESULT: ${passed.length} checks passed`);
   console.log('Screenshots:');
   for (const shot of shots) console.log('  web/_evidence/' + shot);
-  if (consoleErrors.length) {
-    console.log('');
-    console.log('Non-fatal console output observed:');
-    for (const line of consoleErrors.slice(0, 20)) console.log('  ' + line);
-  }
   console.log('');
   console.log('Smoke complete. Mock data only; no backend or zhihu.com calls were made.');
 } catch (error) {

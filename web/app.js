@@ -51,6 +51,67 @@ const LOCAL_EVERGREEN = [
   '冲动办了健身年卡怎么办？',
 ];
 const MAX_ROUNDS = 3;
+/* v0.3 evidence funnel: the backend curates exactly three quotable cards. */
+const MAX_EVIDENCE = 3;
+const QUOTE_FALLBACK = '正文里没有可单独引用的原句，点开右侧核对原文的具体说法。';
+const SOURCE_KIND_LABELS = {
+  zhihu_argument: '知乎真实吐槽',
+  zhihu_comment: '知乎高赞评论',
+  global: '外站反馈',
+};
+const REVIEW_TITLE_RE = /(测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
+const HOME_CATEGORIES = [
+  { key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },
+  { key: 'career', label: '职业升学', note: '工作、读研与转行' },
+  { key: 'tech', label: '技术选型', note: '设备、方案与工具' },
+  { key: 'life', label: '生活大事', note: '搬家、养宠与长期安排' },
+];
+const CATEGORY_ALIASES = {
+  purchase: 'purchase',
+  big_purchase: 'purchase',
+  consumer: 'purchase',
+  消费大件: 'purchase',
+  消费: 'purchase',
+  career: 'career',
+  job: 'career',
+  education: 'career',
+  职业升学: 'career',
+  升学: 'career',
+  tech: 'tech',
+  technology: 'tech',
+  技术选型: 'tech',
+  life: 'life',
+  major_life: 'life',
+  生活大事: 'life',
+  feedback: 'feedback',
+  real_feedback: 'feedback',
+  真实回访: 'feedback',
+};
+/* Curated pool used only when the recommendation API is empty/degraded. It is
+   labelled as editor-picked, never as live popularity. */
+const FALLBACK_POOL = {
+  purchase: [
+    { title: '想买一台带基站的扫地机器人，家里有猫，值不值？', hint: '猫毛 / 基站 / 耗材' },
+    { title: '预算三十万，要不要现在把油车换成电车？', hint: '通勤 / 充电 / 折旧' },
+  ],
+  career: [
+    { title: '30 岁想辞职读研，值不值？', hint: '收入中断 / 机会成本' },
+    { title: '要不要从大厂回二线城市生活？', hint: '房价 / 工作机会 / 家人' },
+  ],
+  tech: [
+    { title: '想换显卡玩还没发售的 GTA6，现在买 N 卡还是等 A 卡？', hint: '规格 / 驱动 / 掉价' },
+    { title: '自建 NAS 还是继续买网盘会员？', hint: '硬盘 / 电费 / 维护' },
+  ],
+  life: [
+    { title: '租房养猫，要不要先买齐智能家电？', hint: '搬家 / 猫毛 / 闲置' },
+    { title: '要不要为了工作搬去另一个城市？', hint: '房租 / 通勤 / 社交' },
+  ],
+};
+const FALLBACK_PINNED = [
+  { title: '扫地机器人｜真实回访', hint: '用了 8 个月的真实反馈' },
+  { title: '由利 Yola X5｜真实回访', hint: '耗材与拖布负担' },
+  { title: '洗地机｜真实回访', hint: '不后悔的人怎么说' },
+];
 const isMock = Boolean(window.__FZS_MOCK__ && window.__FZS_MOCK__.enabled);
 
 /* ---------------------------------------------------------------------------
@@ -166,7 +227,7 @@ const state = {
   pendingClarify: null,
   quota: { mode: 'free', remaining: 2, limit: 2 },
   auth: { status: 'idle', logged_in: false, oauth_enabled: false, name: '', uid: '' },
-  hot: { status: 'idle', items: [], error: null, loadedAt: 0 },
+  hot: { status: 'idle', items: [], degraded: false, error: null, loadedAt: 0 },
   route: null,
   renderTicket: 0,
   hasRendered: false,
@@ -293,6 +354,59 @@ function errorMessage(error) {
 
 function sourceLabel(type) {
   return SOURCE_LABELS[type] || (type ? String(type) : '来源');
+}
+
+function normalizeQuote(value) {
+  return textValue(value).replace(/\s+/g, ' ').trim();
+}
+
+function normalizeSourceKind(kind, type, url) {
+  const raw = String(kind || '').trim();
+  if (SOURCE_KIND_LABELS[raw]) return raw;
+  const parsed = safeHttpsUrl(url);
+  if (type === 'zhihu' || (parsed && isZhihuHost(parsed.hostname))) return 'zhihu_argument';
+  return 'global';
+}
+
+function sourceKindLabel(card) {
+  const kind = card && SOURCE_KIND_LABELS[card.source_kind] ? card.source_kind : normalizeSourceKind('', card && card.source_type, card && card.url);
+  return SOURCE_KIND_LABELS[kind];
+}
+
+function evidenceHost(card) {
+  const url = safeHttpsUrl(card && card.url);
+  return url ? url.hostname.replace(/^www\./i, '') : '';
+}
+
+/* A review/ad title is never shown as a v0.3 quote card title. Comment-rescued
+   cards keep the comment, not the promotional headline. */
+function displayEvidenceTitle(card) {
+  if (!card) return '证据';
+  const title = textValue(card.title, '');
+  if (title && !REVIEW_TITLE_RE.test(title)) return title;
+  if (card.source_kind === 'zhihu_comment') return '该回答下的一条高赞评论';
+  if (card.source_kind === 'global') return '外站用户的原话';
+  return '一条真实后悔原话';
+}
+
+function displayQuote(card) {
+  if (!card) return QUOTE_FALLBACK;
+  const quote = normalizeQuote(card.quote);
+  return quote || QUOTE_FALLBACK;
+}
+
+function evidenceMetaParts(card) {
+  const parts = [sourceKindLabel(card)];
+  if (card.source_kind !== 'zhihu_argument' && card.source_kind !== 'zhihu_comment') {
+    const host = evidenceHost(card);
+    if (host) parts.push(host);
+  }
+  const year = evidenceYear(card);
+  if (year) parts.push(`${year} 年`);
+  if (Number.isFinite(Number(card.votes)) && Number(card.votes) > 0) {
+    parts.push(`${formatInt(card.votes)} 赞同`);
+  }
+  return parts;
 }
 
 function verdictLabel(verdict) {
@@ -533,20 +647,30 @@ function normalizeCards(cards) {
     if (!card || typeof card !== 'object') return;
     const n = Number(card.n) || index + 1;
     if (seen.has(n)) return;
+    const title = textValue(card.title, `证据 ${n}`);
+    const quote = normalizeQuote(card.quote || card.highlight_quote || '');
+    const contentText = textValue(card.content_text, '');
+    // v0.3: never render a summary-only card. A card needs one quotable
+    // sentence or real body content; otherwise it is not usable evidence.
+    if (!quote && !contentText) return;
     seen.add(n);
     normalized.push({
       ...card,
       n,
-      title: textValue(card.title, `证据 ${n}`),
+      title,
       url: typeof card.url === 'string' ? card.url : '',
       source_type: textValue(card.source_type, ''),
+      source_kind: normalizeSourceKind(card.source_kind, card.source_type, card.url),
       summary: textValue(card.summary, ''),
-      content_text: textValue(card.content_text, ''),
+      quote,
+      content_text: contentText,
       author: textValue(card.author, ''),
       comments: Array.isArray(card.comments) ? card.comments.map((entry) => textValue(entry)).filter(Boolean) : [],
     });
   });
-  return normalized.sort((a, b) => a.n - b.n);
+  return normalized
+    .sort((a, b) => a.n - b.n)
+    .slice(0, MAX_EVIDENCE);
 }
 
 function normalizeRegret(points) {
@@ -1325,26 +1449,30 @@ function buildHomeView(ticket) {
   const quickSlot = h('div', { class: 'quick-row', 'aria-label': '常青问题' });
   renderQuickChips(quickSlot, null, ticket);
 
-  const hotList = h('div', { class: 'hot-list', id: 'hot-list', 'aria-busy': 'false' });
-  const hotSection = h(
+  const pinnedSlot = h('div', { class: 'pinned-strip', id: 'pinned-reviews' });
+  const poolSlot = h('div', { class: 'pool-body', id: 'decision-pool', 'aria-busy': 'false' });
+  const poolNote = h('p', { class: 'pool-note', id: 'pool-note', role: 'note', hidden: true });
+  const poolSection = h(
     'section',
-    { class: 'section', 'aria-labelledby': 'hot-title' },
+    { class: 'section home-pool', 'aria-labelledby': 'pool-title' },
     h(
       'div',
       { class: 'section-head' },
       h(
         'div',
         {},
-        h('p', { class: 'eyebrow' }, 'HOT DECISIONS / 正在纠结'),
-        h('h2', { class: 'section-title', id: 'hot-title' }, '最近大家在纠结算什么'),
+        h('p', { class: 'eyebrow' }, 'DECISION POOL / 决策池'),
+        h('h2', { class: 'section-title', id: 'pool-title' }, '按你在纠结的事，挑一类'),
       ),
-      h('p', { class: 'section-note' }, '点一条直接开始，或自己写'),
+      h('p', { class: 'section-note' }, '真实个人决策，不做新闻热榜'),
     ),
-    hotList,
+    pinnedSlot,
+    poolSlot,
+    poolNote,
   );
 
-  view.append(hero, form, quickSlot, hotSection);
-  loadHomeRecommendations({ hotList, quickSlot, ticket });
+  view.append(hero, form, quickSlot, poolSection);
+  loadHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket });
   requestAnimationFrame(() => autoGrowTextarea(textarea, 190));
   return view;
 }
@@ -1397,20 +1525,78 @@ function renderQuickChips(container, items, ticket) {
   }
 }
 
-async function loadHomeRecommendations({ hotList, quickSlot, ticket }) {
-  const now = Date.now();
-  if (state.hot.status === 'ready' && now - state.hot.loadedAt < 10 * 60 * 1000) {
-    renderHomeRecommendations({ hotList, quickSlot, ticket });
+function homeCategoryKey(item) {
+  if (!item || typeof item !== 'object') return '';
+  const raw = String(item.category || '').trim();
+  if (!raw) return '';
+  return CATEGORY_ALIASES[raw] || CATEGORY_ALIASES[raw.toLowerCase()] || '';
+}
+
+function homeItemButton(item, extraClass) {
+  const title = textValue(item && item.title, '一个正在纠结的决定');
+  const hint = textValue((item && (item.decision_hint || item.summary)) || '', '');
+  return h(
+    'button',
+    {
+      class: `pool-card${extraClass ? ' ' + extraClass : ''}`,
+      type: 'button',
+      'aria-label': `开始反搜：${title}`,
+      on: {
+        click: (event) => {
+          const button = event.currentTarget;
+          if (button.disabled) return;
+          button.disabled = true;
+          beginClarify(title, 'hot');
+        },
+      },
+    },
+    h('span', { class: 'pool-title' }, title),
+    hint ? h('span', { class: 'pool-hint' }, hint) : null,
+    h('span', { class: 'pool-arrow', 'aria-hidden': 'true' }, '↗'),
+  );
+}
+
+function homeFallbackGroups() {
+  return HOME_CATEGORIES.map((category) => ({
+    ...category,
+    items: (FALLBACK_POOL[category.key] || []).map((item) => ({ ...item, category: category.key })),
+  }));
+}
+
+function renderPinnedReviews(pinnedSlot, pinned) {
+  pinnedSlot.replaceChildren();
+  if (!pinned.length) {
+    pinnedSlot.hidden = true;
     return;
   }
-  hotList.setAttribute('aria-busy', 'true');
-  hotList.replaceChildren(
+  pinnedSlot.hidden = false;
+  pinnedSlot.append(
+    h(
+      'p',
+      { class: 'pinned-label' },
+      h('span', { class: 'pin-dot', 'aria-hidden': 'true' }),
+      '真实回访 · 已归档的真实反馈',
+    ),
     h(
       'div',
-      { class: 'hot-loading' },
-      h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在取最近的热门纠结算…'),
-      h('div', { class: 'hot-loading-row' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })),
-      h('div', { class: 'hot-loading-row' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })),
+      { class: 'pinned-row' },
+      ...pinned.slice(0, 4).map((item) => homeItemButton(item, 'pinned-item')),
+    ),
+  );
+}
+
+async function loadHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket }) {
+  const now = Date.now();
+  if (state.hot.status === 'ready' && now - state.hot.loadedAt < 10 * 60 * 1000) {
+    renderHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket });
+    return;
+  }
+  poolSlot.setAttribute('aria-busy', 'true');
+  poolSlot.replaceChildren(
+    h(
+      'div',
+      { class: 'pool-loading' },
+      h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在取真实的个人决策池…'),
     ),
   );
   const controller = new AbortController();
@@ -1419,100 +1605,93 @@ async function loadHomeRecommendations({ hotList, quickSlot, ticket }) {
     const data = await requestJSON('/hot-decisions', { signal: controller.signal });
     if (ticket !== viewTicket()) return;
     const items = data && Array.isArray(data.items) ? data.items : [];
-    state.hot = { status: 'ready', items, error: null, loadedAt: Date.now() };
-    renderHomeRecommendations({ hotList, quickSlot, ticket });
+    state.hot = {
+      status: 'ready',
+      items,
+      degraded: Boolean(data && data.degraded),
+      error: null,
+      loadedAt: Date.now(),
+    };
+    renderHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket });
   } catch (error) {
     if (error.name === 'AbortError' || ticket !== viewTicket()) return;
-    state.hot = { status: 'error', items: [], error, loadedAt: 0 };
+    state.hot = { status: 'error', items: [], degraded: true, error, loadedAt: 0 };
     if (!stillOn('home')) return;
-    hotList.setAttribute('aria-busy', 'false');
-    hotList.replaceChildren();
-    renderQuickChips(quickSlot, null, ticket);
-    hotList.append(
-      h(
-        'div',
-        { class: 'error-state' },
-        h('p', { class: 'error-title' }, '热门榜暂时没有拿到'),
-        h('p', { class: 'error-copy' }, '可以直接输入你的决定，或点上面的常青问题开始。'),
-        h(
-          'div',
-          { class: 'error-actions' },
-          h(
-            'button',
-            {
-              class: 'btn btn-quiet btn-small',
-              type: 'button',
-              on: {
-                click: () => {
-                  loadHomeRecommendations({ hotList, quickSlot, ticket });
-                },
-              },
-            },
-            '重新加载',
-          ),
-        ),
-      ),
-    );
+    renderHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket });
   } finally {
     if (state.viewAbort === controller) state.viewAbort = null;
   }
 }
 
-function renderHomeRecommendations({ hotList, quickSlot, ticket }) {
+function renderHomeRecommendations({ poolSlot, pinnedSlot, quickSlot, poolNote, ticket }) {
   if (ticket !== viewTicket()) return;
   const items = state.hot.items || [];
   renderQuickChips(quickSlot, items, ticket);
-  hotList.setAttribute('aria-busy', 'false');
-  hotList.replaceChildren();
-  const hotItems = items.filter((item) => item && item.kind !== 'evergreen');
-  if (!hotItems.length) {
-    hotList.append(
+  poolSlot.setAttribute('aria-busy', 'false');
+
+  const live = items.filter((item) => item && item.kind !== 'evergreen');
+  const pinned = live.filter((item) => homeCategoryKey(item) === 'feedback');
+  const groups = HOME_CATEGORIES.map((category) => ({
+    ...category,
+    items: live.filter((item) => homeCategoryKey(item) === category.key),
+  }));
+  const known = new Set(['feedback', ...HOME_CATEGORIES.map((category) => category.key)]);
+  const extra = live.filter((item) => !known.has(homeCategoryKey(item)));
+  const hasLive = pinned.length > 0 || groups.some((group) => group.items.length > 0) || extra.length > 0;
+
+  const pinnedItems = hasLive ? pinned : FALLBACK_PINNED.map((item) => ({ ...item, category: 'feedback' }));
+  const visibleGroups = hasLive ? groups : homeFallbackGroups();
+  renderPinnedReviews(pinnedSlot, pinnedItems);
+
+  const grid = h('div', { class: 'category-grid' });
+  for (const group of visibleGroups) {
+    grid.append(
+      h(
+        'section',
+        { class: 'pool-group', dataset: { category: group.key }, 'aria-labelledby': `pool-${group.key}` },
+        h(
+          'div',
+          { class: 'pool-group-head' },
+          h(
+            'div',
+            { class: 'pool-group-copy' },
+            h('h3', { class: 'pool-group-title', id: `pool-${group.key}` }, group.label),
+            h('span', { class: 'pool-group-note' }, group.note),
+          ),
+          h('span', { class: 'pool-group-count mono' }, String(group.items.length).padStart(2, '0')),
+        ),
+        group.items.length
+          ? h('div', { class: 'pool-list' }, ...group.items.slice(0, 3).map((item) => homeItemButton(item)))
+          : h('p', { class: 'pool-empty' }, '这类暂时没有新决策，可以先自己写一句。'),
+      ),
+    );
+  }
+  poolSlot.replaceChildren(grid);
+
+  if (extra.length) {
+    poolSlot.append(
       h(
         'div',
-        { class: 'empty-state' },
-        h('p', { class: 'empty-title' }, '暂时没有热门榜单'),
-        h('p', { class: 'empty-copy' }, '直接输入你的纠结开始；常青问题也可以先试试。'),
+        { class: 'pool-supplement' },
+        h('p', { class: 'pool-supplement-label' }, '最近大家还在纠结'),
+        h('div', { class: 'pool-list' }, ...extra.slice(0, 3).map((item) => homeItemButton(item))),
       ),
     );
-    return;
   }
-  hotItems.slice(0, 5).forEach((item, index) => {
-    const title = textValue(item.title, '一个正在纠结的决定');
-    const summary = textValue(item.summary, '');
-    const hint = textValue(item.decision_hint, '');
-    hotList.append(
-      h(
-        'button',
-        {
-          class: 'hot-card',
-          type: 'button',
-          'aria-label': `开始反搜：${title}`,
-          on: {
-            click: (event) => {
-              const button = event.currentTarget;
-              if (button.disabled) return;
-              button.disabled = true;
-              beginClarify(title, 'hot');
-            },
-          },
-        },
-        h('span', { class: 'hot-index' }, String(index + 1).padStart(2, '0')),
-        h(
-          'span',
-          { class: 'hot-main' },
-          h('span', { class: 'hot-title' }, title),
-          summary ? h('span', { class: 'hot-summary' }, summary) : null,
-          h(
-            'span',
-            { class: 'hot-meta' },
-            h('span', { class: 'pill is-accent-dot' }, '热门'),
-            hint ? h('span', { class: 'hot-hint' }, hint) : null,
-          ),
-        ),
-        h('span', { class: 'hot-arrow', 'aria-hidden': 'true' }, '↗'),
-      ),
-    );
-  });
+
+  if (!hasLive) {
+    poolNote.hidden = false;
+    poolNote.textContent =
+      state.hot.status === 'error'
+        ? '决策池接口暂时不可用，下面是编辑精选的常青决策，不是实时热度。可以直接在输入框里写你的纠结。'
+        : '这次没有拿到实时的个人决策池，下面是编辑精选的常青决策，不是实时热度。';
+  } else if (state.hot.degraded) {
+    poolNote.hidden = false;
+    poolNote.textContent = '推荐服务这次返回的是降级结果，可能不完整；常青问题仍然可以正常反搜。';
+  } else {
+    poolNote.hidden = true;
+    poolNote.textContent = '';
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -1968,7 +2147,9 @@ function handleSearchEvent(decision, event, data) {
     const incoming = normalizeCards(data && data.cards);
     const merged = new Map((search.cards || []).map((card) => [card.n, card]));
     for (const card of incoming) merged.set(card.n, card);
-    search.cards = Array.from(merged.values()).sort((a, b) => a.n - b.n);
+    search.cards = Array.from(merged.values())
+      .sort((a, b) => a.n - b.n)
+      .slice(0, MAX_EVIDENCE);
   } else if (event === 'regret') {
     search.regret = normalizeRegret(data && data.points);
   } else if (event === 'exit_cost') {
@@ -2101,10 +2282,24 @@ function buildSearchView(decisionId) {
       return;
     }
     const opener = event.target.closest('[data-open-card]');
-    if (!opener) return;
-    const n = Number(opener.dataset.openCard);
-    openEvidence(decisionId, n, opener);
+    if (!opener) {
+      const cardEl = event.target.closest('[data-card-n]');
+      if (!cardEl) return;
+      openCardFromList(cardEl);
+      return;
+    }
+    openCardFromList(opener);
   });
+
+  function openCardFromList(target) {
+    const n = Number(target.dataset.openCard || target.dataset.cardN);
+    if (!Number.isFinite(n)) return;
+    const current = getDecision(decisionId);
+    const card = current && current.search.cards.find((item) => item.n === n);
+    if (!card) return;
+    openEvidence(decisionId, n, target);
+    if (state.directSidecar) openSidecarFor(card);
+  }
 
   view.append(errorSlot, stagePanel, datasetSlot, evidenceSlot, regretSlot, exitSlot, ctaSlot);
 
@@ -2158,8 +2353,8 @@ function refreshSearchUI(decision, refs) {
   } else if (status === 'done') {
     refs.statusLine.append(h('strong', {}, '反搜完成'));
     const bits = [];
-    if (Number.isFinite(Number(done.evidence_count))) bits.push(`${done.evidence_count} 条证据`);
-    else if (cards.length) bits.push(`${cards.length} 条证据`);
+    if (cards.length) bits.push(`${cards.length} 条原话`);
+    else if (Number.isFinite(Number(done.evidence_count))) bits.push(`${done.evidence_count} 条证据`);
     if (done.cache_hit || meta.cache_hit) bits.push('缓存命中');
     if (Number.isFinite(Number(done.elapsed_ms))) bits.push(`${(Number(done.elapsed_ms) / 1000).toFixed(1)}s`);
     if (bits.length) refs.statusLine.append(h('span', { class: 'mono' }, bits.join(' · ')));
@@ -2410,43 +2605,48 @@ function renderEvidence(decision, slot) {
   const search = decision.search;
   const cards = search.cards || [];
   slot.replaceChildren();
-  const section = h('section', { class: 'results-section', 'aria-labelledby': 'evidence-title' });
+  const section = h('section', { class: 'results-section evidence-section', 'aria-labelledby': 'evidence-title' });
   section.append(
     h(
       'div',
       { class: 'results-head' },
       h('h2', { class: 'results-title', id: 'evidence-title' }, '证据'),
-      h('span', { class: 'results-count mono' }, cards.length ? `${cards.length} 条 · 6–10 为限` : search.status === 'streaming' ? '检索中' : '0 条'),
+      h(
+        'span',
+        { class: 'results-count mono' },
+        cards.length ? `${cards.length} 条 · 每张一句原话` : search.status === 'streaming' ? '检索中' : '0 条',
+      ),
     ),
   );
 
   if (!cards.length) {
     if (search.status === 'streaming') {
       const skeletonList = h('div', { class: 'evidence-list', 'aria-hidden': 'true' });
-      for (let i = 0; i < 3; i += 1) {
+      for (let i = 0; i < MAX_EVIDENCE; i += 1) {
         skeletonList.append(
           h(
             'div',
             { class: 'evidence-card is-skeleton' },
             h(
               'div',
-              { style: { padding: '16px 17px' } },
-              h('div', { class: 'skeleton', style: { width: '38%', height: '18px', marginBottom: '10px' } }),
-              h('div', { class: 'skeleton', style: { width: '82%', height: '22px', marginBottom: '9px' } }),
+              { style: { padding: '15px 17px' } },
+              h('div', { class: 'skeleton', style: { width: '46%', height: '14px', marginBottom: '10px' } }),
+              h('div', { class: 'skeleton', style: { width: '82%', height: '20px', marginBottom: '9px' } }),
               h('div', { class: 'skeleton', style: { width: '100%', height: '14px', marginBottom: '6px' } }),
               h('div', { class: 'skeleton', style: { width: '70%', height: '14px' } }),
             ),
           ),
         );
       }
-      section.append(skeletonList, h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在筛选可引用的证据…'));
-    } else if (search.status === 'done') {
+      section.append(skeletonList, h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在筛出可引用的原句…'));
+    } else if (['done', 'partial', 'stopped', 'interrupted'].includes(search.status)) {
+      const emptyTitle = search.status === 'done' ? '这次没有可引用的原句' : '还没有收到带原句的证据';
       section.append(
         h(
           'div',
           { class: 'empty-state' },
-          h('p', { class: 'empty-title' }, '这次没有找到足够证据'),
-          h('p', { class: 'empty-copy' }, '没有证据就不编造。可以换个说法，或直接看看公开后悔档案。'),
+          h('p', { class: 'empty-title' }, emptyTitle),
+          h('p', { class: 'empty-copy' }, '没有原句就不放卡片，也不拿摘要凑数。可以换个说法，或直接看看公开后悔档案。'),
           h(
             'div',
             { class: 'empty-actions' },
@@ -2460,70 +2660,52 @@ function renderEvidence(decision, slot) {
     return;
   }
 
-  const counts = citationCounts(decision);
-  const list = h('div', { class: 'evidence-list' });
+  const list = h('div', { class: 'evidence-list', dataset: { evidenceCount: String(cards.length) } });
   for (const card of cards) {
-    const citedBy = counts.get(card.n) || 0;
+    const title = displayEvidenceTitle(card);
+    const quote = displayQuote(card);
     const validUrl = Boolean(card.url) && Boolean(safeHttpsUrl(card.url));
-    const metaBits = [];
-    if (evidenceYear(card)) metaBits.push(evidenceYear(card) + ' 年');
-    if (Number.isFinite(Number(card.votes)) && Number(card.votes) > 0) metaBits.push(`${formatInt(card.votes)} 赞同`);
-    if (card.comments && card.comments.length) metaBits.push(`${card.comments.length} 条评论摘录`);
-    const mainButton = h(
-      'button',
-      {
-        class: 'card-main',
-        type: 'button',
-        dataset: { openCard: String(card.n) },
-        'aria-label': `打开证据 ${card.n}：${card.title}`,
-      },
+    const main = h(
+      'div',
+      { class: 'card-main', dataset: { openCard: String(card.n) } },
+      h('p', { class: 'card-meta-line' }, evidenceMetaParts(card).join(' · ')),
       h(
-        'div',
-        { class: 'card-top' },
-        h('span', { class: 'n-badge' }, `[${card.n}]`),
-        h('span', { class: 'source-pill' }, sourceLabel(card.source_type)),
-        metaBits.length ? h('span', { class: 'card-meta' }, metaBits.join(' · ')) : null,
-        card.old_warning ? h('span', { class: 'badge-old', title: '发布时间较早，注意时效' }, '时效偏旧') : null,
+        'button',
+        {
+          class: 'card-title',
+          type: 'button',
+          dataset: { openCard: String(card.n) },
+          'aria-label': `打开证据 ${card.n}：${title}`,
+        },
+        title,
       ),
-      h('h3', { class: 'card-title' }, card.title),
-      card.summary ? h('p', { class: 'card-summary' }, card.summary) : null,
-      h(
-        'div',
-        { class: 'card-foot' },
-        h(
-          'span',
-          { class: 'card-cites' },
-          citedBy ? [h('span', { class: 'citation-dot', 'aria-hidden': 'true' }), `被 ${citedBy} 个后悔点引用`] : `证据 ${card.n}`,
-        ),
-        h('span', { class: 'card-read' }, '阅读全文'),
-      ),
+      h('blockquote', { class: 'card-quote', title: quote }, quote),
     );
 
     const actions = h('div', { class: 'card-actions' });
-    if (card.url) {
-      if (validUrl) {
-        actions.append(
-          h(
-            'button',
-            {
-              class: 'orig-link',
-              type: 'button',
-              dataset: { origN: String(card.n) },
-              title: state.directSidecar ? '打开原文并联动右侧附属窗口' : '打开原文（右侧阅读）',
-            },
-            '原文',
-          ),
-        );
-      } else {
-        actions.append(h('button', { class: 'orig-link', type: 'button', 'data-disabled': 'true', disabled: true, title: '来源链接不是有效的 https 地址' }, '原文不可用'));
-      }
+    if (validUrl) {
+      actions.append(
+        h(
+          'button',
+          {
+            class: 'orig-link',
+            type: 'button',
+            dataset: { origN: String(card.n) },
+            title: state.directSidecar ? '打开原文并联动右侧附属窗口' : '打开原文（右侧阅读）',
+          },
+          '原文',
+        ),
+      );
     }
 
     list.append(
-      h('article', { class: 'evidence-card', dataset: { cardN: String(card.n) } }, mainButton, actions),
+      h('article', { class: 'evidence-card', dataset: { cardN: String(card.n) } }, main, actions),
     );
   }
   section.append(list);
+  section.append(
+    h('p', { class: 'evidence-footnote' }, '卡片只保留来源原句；作者、年份、赞同数来自原页面。'),
+  );
   slot.append(section);
 }
 
@@ -2678,14 +2860,15 @@ function makeCiteChip(n, decision) {
   if (!card) {
     return h('span', { class: 'cite-chip is-missing', title: '证据编号没有找到' }, label);
   }
+  const title = displayEvidenceTitle(card);
   return h(
     'button',
     {
       class: 'cite-chip',
       type: 'button',
       dataset: { citeN: String(n) },
-      'aria-label': `查看证据 ${n}：${card.title}`,
-      title: `证据 ${n}：${card.title}`,
+      'aria-label': `查看证据 ${n}：${title}`,
+      title: `证据 ${n}：${title}`,
       on: {
         click: () => openEvidence(decision.id, n),
       },
@@ -2807,7 +2990,7 @@ function openEvidence(decisionId, n, trigger) {
   applyReaderPresentation();
   renderReader(card);
   applyActiveEvidence();
-  announce(`已在右侧打开证据 ${n}：${card.title}`);
+  announce(`已在右侧打开证据 ${n}：${displayEvidenceTitle(card)}`);
   if (!isSplitAvailable()) {
     requestAnimationFrame(() => dom.readerClose.focus());
   }
@@ -2818,19 +3001,19 @@ function renderReader(card) {
   if (!decision || !card) return;
   const cards = decision.search.cards;
   const index = cards.findIndex((item) => item.n === card.n);
+  const title = displayEvidenceTitle(card);
   dom.readerCount.textContent = `${index + 1} / ${cards.length}`;
-  dom.readerTitle.textContent = card.title;
+  dom.readerTitle.textContent = title;
   dom.readerPrev.disabled = index <= 0;
   dom.readerNext.disabled = index >= cards.length - 1;
-  dom.readerPrev.title = index > 0 ? `上一条：[${cards[index - 1].n}] ${cards[index - 1].title}` : '已经是第一条';
-  dom.readerNext.title = index < cards.length - 1 ? `下一条：[${cards[index + 1].n}] ${cards[index + 1].title}` : '已经是最后一条';
-  dom.readerSourceChip.textContent = sourceLabel(card.source_type);
+  dom.readerPrev.title = index > 0 ? `上一条：[${cards[index - 1].n}] ${displayEvidenceTitle(cards[index - 1])}` : '已经是第一条';
+  dom.readerNext.title =
+    index < cards.length - 1 ? `下一条：[${cards[index + 1].n}] ${displayEvidenceTitle(cards[index + 1])}` : '已经是最后一条';
+  dom.readerSourceChip.textContent = sourceKindLabel(card);
 
   dom.readerMeta.replaceChildren();
-  const metaBits = [];
+  const metaBits = evidenceMetaParts(card).slice();
   if (card.author) metaBits.push(`作者 ${card.author}`);
-  if (evidenceYear(card)) metaBits.push(`${evidenceYear(card)} 年`);
-  if (Number.isFinite(Number(card.votes)) && Number(card.votes) > 0) metaBits.push(`${formatInt(card.votes)} 赞同`);
   if (card.comments.length) metaBits.push(`${card.comments.length} 条评论摘录`);
   if (!metaBits.length) metaBits.push('后端没有提供作者与互动数据');
   for (const bit of metaBits) dom.readerMeta.append(h('span', {}, bit));
@@ -2841,22 +3024,63 @@ function renderReader(card) {
   dom.readerSidecarOpen.disabled = !external;
   dom.readerSidecarOpen.title = external
     ? zhihu
-      ? '在新窗口打开知乎原页，复用登录态；不内嵌页面'
-      : '在附属窗口打开原文'
+      ? '在新的命名窗口打开知乎原页，并用文本片段定位到这句原话'
+      : '在命名附属窗口打开原文，并定位到这句原话'
     : '这条证据没有有效的 https 原文链接';
 
   dom.directToggle.checked = state.directSidecar;
   dom.readerBody.replaceChildren(buildReaderDocument(card, decision));
-  dom.readerBody.scrollTop = 0;
+  scrollReaderToQuote();
+}
+
+function locateQuote(content, quote) {
+  if (!content || !quote) return null;
+  let index = content.indexOf(quote);
+  let length = quote.length;
+  if (index < 0) {
+    const trimmed = quote.replace(/[。！？!?；;，,、…\s]+$/u, '');
+    if (Array.from(trimmed).length >= 6) {
+      index = content.indexOf(trimmed);
+      length = trimmed.length;
+    }
+  }
+  if (index < 0) return null;
+  return { index, length };
+}
+
+function appendTextWithQuote(container, content, match) {
+  if (!match) {
+    container.append(document.createTextNode(content));
+    return;
+  }
+  if (match.index > 0) container.append(document.createTextNode(content.slice(0, match.index)));
+  container.append(h('mark', { class: 'fzs-quote-flash' }, content.slice(match.index, match.index + match.length)));
+  const rest = content.slice(match.index + match.length);
+  if (rest) container.append(document.createTextNode(rest));
+}
+
+function scrollReaderToQuote() {
+  requestAnimationFrame(() => {
+    const mark = dom.readerBody.querySelector('mark.fzs-quote-flash');
+    if (!mark) return;
+    try {
+      mark.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    } catch {
+      mark.scrollIntoView();
+    }
+  });
 }
 
 function buildReaderDocument(card, decision) {
   const doc = h('article', { class: 'reader-doc', 'aria-labelledby': 'reader-title' });
-  if (card.summary) doc.append(h('blockquote', { class: 'reader-highlight' }, card.summary));
+  const quote = normalizeQuote(card.quote);
+  const content = textValue(card.content_text, '');
+  const match = locateQuote(content, quote);
+  const host = evidenceHost(card);
 
   const dl = h('dl', { class: 'reader-meta-grid' });
   const rows = [
-    ['来源', sourceLabel(card.source_type)],
+    ['来源', sourceKindLabel(card) + (host ? ` · ${host}` : '')],
     ['作者', textValue(card.author, '未提供')],
     ['年份', evidenceYear(card) ? evidenceYear(card) + ' 年' : '未提供'],
     ['赞同', Number.isFinite(Number(card.votes)) ? formatInt(card.votes) : '未提供'],
@@ -2868,18 +3092,23 @@ function buildReaderDocument(card, decision) {
   }
   doc.append(dl);
 
-  doc.append(h('h3', { class: 'reader-body-title' }, '原文内容'));
-  if (card.content_text) {
-    doc.append(h('div', { class: 'reader-content' }, card.content_text));
-  } else {
+  if (quote && !match) {
+    doc.append(h('h3', { class: 'reader-body-title' }, '摘录原句'));
     doc.append(
-      h(
-        'div',
-        { class: 'reader-content' },
-        '后端没有返回这篇的正文摘录，只能先看上面的摘要。可以在附属窗口打开原页阅读。',
-      ),
+      h('blockquote', { class: 'reader-quote-lead' }, h('mark', { class: 'fzs-quote-flash' }, quote)),
     );
   }
+
+  doc.append(h('h3', { class: 'reader-body-title' }, '原文内容'));
+  const contentNode = h('div', { class: 'reader-content' });
+  if (content) {
+    appendTextWithQuote(contentNode, content, match);
+  } else if (quote) {
+    contentNode.append(h('mark', { class: 'fzs-quote-flash' }, quote));
+  } else {
+    contentNode.append('后端没有返回这篇的正文摘录，可以在附属窗口打开原页阅读。');
+  }
+  doc.append(contentNode);
 
   if (card.comments.length) {
     doc.append(h('h3', { class: 'reader-body-title' }, '评论摘录'));
@@ -2889,7 +3118,12 @@ function buildReaderDocument(card, decision) {
   }
 
   const actions = h('div', { class: 'reader-actions' });
-  const copyPayload = [card.title, card.summary, card.author ? `作者：${card.author}` : '', card.url || '']
+  const copyPayload = [
+    displayEvidenceTitle(card),
+    displayQuote(card),
+    card.author ? `作者：${card.author}` : '',
+    card.url || '',
+  ]
     .filter(Boolean)
     .join('\n');
   actions.append(
@@ -2898,9 +3132,9 @@ function buildReaderDocument(card, decision) {
       {
         class: 'btn btn-quiet',
         type: 'button',
-        on: { click: () => copyText(copyPayload, '证据摘要已复制。') },
+        on: { click: () => copyText(copyPayload, '原句与来源已复制。') },
       },
-      '复制摘要',
+      '复制原句',
     ),
   );
   if (cleanExternalUrl(card.url)) {
@@ -2921,7 +3155,7 @@ function buildReaderDocument(card, decision) {
     h(
       'p',
       { class: 'reader-footnote' },
-      '正文与评论来自后端检索结果，未做改写。原始内容以来源页面为准；这里不内嵌第三方页面。',
+      '划亮的是来源原句，正文与评论来自后端检索结果，未做改写；原始内容以来源页面为准，这里不内嵌第三方页面。',
     ),
   );
   return doc;
@@ -2976,35 +3210,54 @@ function currentReaderCard() {
   return decision.search.cards.find((item) => item.n === Number(state.reader.n)) || null;
 }
 
+function textFragmentSnippet(quote) {
+  const cleaned = normalizeQuote(quote)
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[，。！？、；：,.!?;:"'“”‘’「」『』（）()《》〈〉【】\[\]{}…—–\-·~`@#$%^&*+=|\\/<>]/g, '');
+  if (Array.from(cleaned).length < 12) return '';
+  return Array.from(cleaned).slice(0, 24).join('');
+}
+
+/* cleanUrl already drops any existing fragment; the snippet is plain text
+   (no newline/punctuation) encoded for a Chromium text fragment. */
+function buildTextFragmentUrl(rawUrl, quote) {
+  const clean = cleanZhihuUrl(rawUrl) || cleanExternalUrl(rawUrl);
+  if (!clean) return null;
+  const snippet = textFragmentSnippet(quote);
+  if (!snippet) return clean;
+  const url = new URL(clean);
+  url.hash = '';
+  return url.href + '#:~:text=' + encodeURIComponent(snippet);
+}
+
 function sidecarFeatures() {
+  const screenObj = window.screen || {};
   const availWidth = window.screen.availWidth || 1440;
   const availHeight = window.screen.availHeight || 900;
-  const availLeft = Number.isFinite(window.screen.availLeft) ? window.screen.availLeft : 0;
-  const availTop = Number.isFinite(window.screen.availTop) ? window.screen.availTop : 0;
+  const availLeft = Number.isFinite(screenObj.availLeft) ? screenObj.availLeft : 0;
+  const availTop = Number.isFinite(screenObj.availTop) ? screenObj.availTop : 0;
   const width = Math.min(780, Math.max(420, Math.round(availWidth * 0.42)));
   const height = Math.min(1000, Math.max(520, Math.round(availHeight * 0.86)));
+  // Prefer the right half of the available screen, without covering this window.
   const windowX = Number.isFinite(window.screenX) ? window.screenX : 0;
-  const windowY = Number.isFinite(window.screenY) ? window.screenY : 0;
-  const outerWidth = window.outerWidth || Math.round(window.innerWidth);
-  let left = Math.round(windowX + outerWidth + 16);
-  if (left + width > availLeft + availWidth) left = Math.round(availLeft + availWidth - width - 24);
-  if (left < availLeft) left = availLeft + 24;
-  let top = Math.round(windowY + 40);
-  if (top < availTop) top = availTop;
-  if (top + height > availTop + availHeight) top = Math.max(availTop, availTop + availHeight - height - 24);
+  const outerWidth = window.outerWidth || Math.round(window.innerWidth) || availWidth;
+  const rightHalf = availLeft + Math.round(availWidth * 0.5);
+  let left = Math.max(rightHalf, Math.round(windowX + outerWidth + 12));
+  if (left + width > availLeft + availWidth) left = Math.max(availLeft, availLeft + availWidth - width);
+  let top = Math.round(availTop + Math.max(0, (availHeight - height) / 2));
+  if (top + height > availTop + availHeight) top = Math.max(availTop, availTop + availHeight - height);
   return `popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes,scrollbars=yes`;
 }
 
 function openSidecarFor(card) {
   if (!card) return;
-  const url = cleanZhihuUrl(card.url);
-  const external = url ? null : cleanExternalUrl(card.url);
-  const clean = url || external;
+  const zhihu = Boolean(cleanZhihuUrl(card.url));
+  const clean = buildTextFragmentUrl(card.url, card.quote);
   if (!clean) {
     showToast('这条证据没有可打开的有效 https 原文链接。');
     return;
   }
-  const name = url ? SIDECAR_NAME : SOURCE_SIDECAR_NAME;
+  const name = zhihu ? SIDECAR_NAME : SOURCE_SIDECAR_NAME;
   let opened = null;
   try {
     opened = window.open(clean, name, sidecarFeatures());
@@ -3021,7 +3274,9 @@ function openSidecarFor(card) {
   } catch {
     /* cross-origin focus is still allowed, but guard older engines */
   }
-  const message = url ? '已在右侧附属窗口打开知乎原页，登录态保持。' : '已在附属窗口打开原文。';
+  const message = zhihu
+    ? '已在右侧命名窗口打开知乎原页，并定位到这句原话。'
+    : '已在命名附属窗口打开原文，并定位到这句原话。';
   showToast(message);
   announce(message);
 }
@@ -3971,26 +4226,30 @@ function buildArchiveDetailContent(decision) {
     section.append(h('h2', { class: 'archive-section-title' }, '证据'));
     const panel = h('div', { class: 'summary-panel' });
     const list = h('ol', { class: 'archive-evidence' });
-    for (const card of cards.slice(0, 10)) {
+    for (const card of cards.slice(0, MAX_EVIDENCE)) {
       list.append(
         h(
           'li',
-          {},
+          { dataset: { cardN: String(card.n) } },
           h('span', { class: 'n-badge' }, `[${card.n}]`),
           h(
             'span',
-            { style: { minWidth: '0' } },
+            { class: 'archive-evidence-body' },
             h(
               'button',
               {
-                class: 'btn btn-ghost btn-small',
+                class: 'btn btn-ghost btn-small archive-evidence-title',
                 type: 'button',
-                style: { padding: '0', minHeight: '0', whiteSpace: 'normal', textAlign: 'left', fontWeight: '400' },
                 on: { click: () => openEvidence(decision.id, card.n) },
               },
-              card.title,
+              displayEvidenceTitle(card),
             ),
-            h('span', { class: 'card-meta', style: { display: 'block', marginTop: '2px' } }, `${sourceLabel(card.source_type)}${evidenceYear(card) ? ' · ' + evidenceYear(card) + ' 年' : ''}`),
+            h(
+              'span',
+              { class: 'card-meta' },
+              `${sourceKindLabel(card)}${evidenceYear(card) ? ' · ' + evidenceYear(card) + ' 年' : ''}`,
+            ),
+            h('span', { class: 'archive-quote' }, displayQuote(card)),
           ),
         ),
       );

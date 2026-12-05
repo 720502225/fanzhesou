@@ -18,6 +18,8 @@ function check(condition, label, detail = '') {
   else failures.push(detail ? `${label} — ${detail}` : label);
 }
 
+const REVIEW_WORD_RE = /(测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购)/;
+
 function read(relativePath) {
   const full = path.join(webRoot, relativePath);
   if (!fs.existsSync(full)) {
@@ -287,6 +289,101 @@ check(/requestLog/.test(files.mock), 'mock records header/body/url key booleans 
 check(/演示模式/.test(files.app), 'mock banner copy is explicit in the app shell');
 check(!/XMLHttpRequest/.test(files.mock), 'mock uses fetch interception only');
 check(!/fetch\(\s*["']https?:\/\//.test(files.mock), 'mock performs no external fetch');
+
+/* ---------------------------------------------------------------------------
+   v0.3 evidence cards / quote reader / decision pool
+   ------------------------------------------------------------------------- */
+
+check(files.app.includes('const MAX_EVIDENCE = 3'), 'v0.3 evidence cap is exactly 3');
+check(/\.slice\(0,\s*MAX_EVIDENCE\)/.test(files.app), 'evidence normalization slices to the 3-card cap');
+check(/source_kind/.test(files.app) && /highlight_quote/.test(files.app), 'v0.3 source_kind and highlight_quote are parsed');
+check(/function normalizeQuote/.test(files.app), 'quotes are normalized to one line');
+check(/QUOTE_FALLBACK/.test(files.app), 'missing quote has one explicit fallback');
+check(!/class:\s*'card-summary'/.test(files.app), 'evidence cards never render summary paragraphs');
+check(!/card\.summary\s*\?/.test(files.app), 'summary is never conditionally rendered as a card body');
+check(!/reader-highlight/.test(files.app), 'reader no longer shows the old summary blockquote');
+check(!/class:\s*'card-foot'/.test(files.app), 'cards only carry metadata/title/quote');
+check(files.css.includes('.card-quote'), 'quote card style exists');
+check(/\.card-quote[\s\S]{0,420}-webkit-line-clamp:\s*2/.test(files.css), 'card quote clamps to 2 lines (webkit)');
+check(/\.card-quote[\s\S]{0,420}\n\s*line-clamp:\s*2/.test(files.css), 'card quote clamps to 2 lines (standard)');
+check(/\.card-quote[\s\S]{0,420}border-left:\s*2px solid var\(--accent\)/.test(files.css), 'card quote has a 2px terracotta rule');
+check(/\.card-quote[\s\S]{0,420}font-family:\s*var\(--font-serif\)/.test(files.css), 'card quote uses the warm serif stack');
+check(/function displayQuote/.test(files.app), 'card body renders exactly one quote');
+check(
+  files.app.includes('知乎真实吐槽') && files.app.includes('知乎高赞评论') && files.app.includes('外站反馈'),
+  'v0.3 source labels exist',
+);
+check(/card-meta-line/.test(files.app) && /card-meta-line/.test(files.css), 'small gray metadata line exists');
+check(/function evidenceHost/.test(files.app), 'external metadata shows the host');
+check(/REVIEW_TITLE_RE/.test(files.app) && /function displayEvidenceTitle/.test(files.app), 'review/ad titles are guarded out of the UI');
+check(
+  /scrollIntoView\(\{\s*block:\s*'center',\s*behavior:\s*'smooth'\s*\}\)/.test(files.app),
+  'reader centers the quote with a smooth scroll',
+);
+check(/mark\.fzs-quote-flash/.test(files.css) && /@keyframes fzsFlash/.test(files.css), 'quote flash mark and keyframes exist');
+check(/animation:\s*fzsFlash[^;]*\s2;/.test(files.css), 'quote flashes exactly twice, then settles');
+check(/#:~:text=/.test(files.app), 'sidecar URL uses a text fragment');
+check(
+  /function buildTextFragmentUrl/.test(files.app) && /encodeURIComponent\(snippet\)/.test(files.app),
+  'text fragment is encoded from a clean snippet',
+);
+check(
+  /function textFragmentSnippet/.test(files.app) && /length < 12/.test(files.app) && /slice\(0, 24\)/.test(files.app),
+  'fragment snippet is 12–24 chars',
+);
+check(
+  /const name = zhihu \? SIDECAR_NAME : SOURCE_SIDECAR_NAME/.test(files.app),
+  'text-fragment sidecar reuses the named windows',
+);
+check(
+  /const rightHalf = availLeft \+ Math\.round\(availWidth \* 0\.5\)/.test(files.app),
+  'sidecar targets the right half of screen.avail*',
+);
+check(!/noopener|noreferrer/.test(files.app), 'sidecar keeps the opener relationship');
+check(/fzs\.sidecar\.direct/.test(files.app), 'sidecar preference persists in localStorage');
+for (const label of ['消费大件', '职业升学', '技术选型', '生活大事', '真实回访']) {
+  check(files.app.includes(label), `home pool category: ${label}`);
+}
+check(/HOME_CATEGORIES/.test(files.app) && /FALLBACK_POOL/.test(files.app), 'category groups + curated fallback exist');
+check(
+  /function homeCategoryKey/.test(files.app) && /state\.hot\.degraded/.test(files.app),
+  'hot items use the API category with an honest degraded state',
+);
+check(/pool-group/.test(files.app) && /pool-group/.test(files.css), 'four category groups are rendered and styled');
+check(/pinned-item/.test(files.app) && /pinned-item/.test(files.css), 'real-feedback topics are pinned');
+check(
+  /没有原句就不放卡片，也不拿摘要凑数/.test(files.app),
+  'empty evidence renders an honest empty state, not fake cards',
+);
+
+const mockCards = files.mock.slice(files.mock.indexOf('const SEED_CARDS = ['), files.mock.indexOf('const SEED_REGRET = ['));
+check((mockCards.match(/\bn:\s*[123],/g) || []).length === 3, 'mock has exactly 3 evidence cards');
+check(
+  /source_kind:\s*'zhihu_argument'/.test(mockCards) &&
+    /source_kind:\s*'zhihu_comment'/.test(mockCards) &&
+    /source_kind:\s*'global'/.test(mockCards),
+  'mock cards cover argument, comment rescue and global sources',
+);
+check((mockCards.match(/\bquote:\s*'/g) || []).length === 3, 'every mock card carries one quote');
+const mockTitles = Array.from(mockCards.matchAll(/\btitle:\s*'([^']*)'/g), (match) => match[1]);
+check(
+  mockTitles.length === 3 &&
+    mockTitles.every((title) => !REVIEW_WORD_RE.test(title)),
+  'mock card titles are real-regret, not review titles',
+);
+check(
+  Array.from(mockCards.matchAll(/\bcontent_text:\s*'/g)).length === 3,
+  'every mock card keeps real body content for the reader',
+);
+check(/category:\s*'feedback'/.test(files.mock), 'mock hot pool pins real-feedback topics');
+for (const category of ['purchase', 'career', 'tech', 'life']) {
+  check(new RegExp(`category:\\s*'${category}'`).test(files.mock), `mock hot pool has ${category} items`);
+}
+check(
+  /buildSearchPayload\(\{ empty: MOCK_PARAMS\.get\('empty'\) === '1' \}\)/.test(files.mock),
+  'mock can simulate empty evidence honestly',
+);
+check(/SEED_DATASET_EMPTY/.test(files.mock), 'empty evidence also carries an empty dataset');
 
 /* ---------------------------------------------------------------------------
    README and state mapping

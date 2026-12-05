@@ -17,13 +17,14 @@ const QUOTA_MESSAGE = '2 次免费体验已用完，填入你的 DeepSeek API Ke
 const SEED_CARDS = [
   {
     n: 1,
-    title: '由利 Yola X5 用了八个月，猫毛才是真正的对手',
+    title: '由利 Yola X5 用了八个月，主刷和拖布才是最烦的',
     url: 'https://www.zhihu.com/question/612345678/answer/1987654321',
     source_type: 'zhihu',
-    summary:
-      '每天跑一遍能压住地板浮毛，但主刷每三周就要拆一次。拖布阴干不及时会有味道，边角还是得自己补。',
+    source_kind: 'zhihu_argument',
+    quote: '主刷缠毛比想象中严重，平均三周就要拆一次，用剪刀清理大概十分钟。',
     content_text:
-      '家里两只长毛猫，买之前最担心扫地机被猫毛卡死。用了八个月，说几个真实感受。\n\n好的部分：每天定时跑客厅，地面浮毛确实少了，床底的灰也能带出来，尘盒两天一倒。\n\n后悔的部分：主刷缠毛比想象中严重，平均三周拆一次，用剪刀清理大概十分钟。拖布如果没及时晾干，第二天会有闷味，我现在每次用完都拆下来挂阳台。边角和沙发腿附近还是要人工补，宣传里的“贴边清扫”别期待太高。\n\n如果你和我一样懒，机器帮你省的是每天扫一遍的十分钟，不是所有家务。',
+      '家里两只长毛猫，由利 Yola X5 用了八个月，说几个真实感受。\n\n好的部分：每天定时跑客厅，地面浮毛确实少了，床底的灰也能带出来，尘盒两天一倒。\n\n后悔的部分：主刷缠毛比想象中严重，平均三周就要拆一次，用剪刀清理大概十分钟。拖布如果没及时晾干，第二天会有闷味，我现在每次用完都拆下来挂阳台。边角和沙发腿附近还是要人工补，宣传里的“贴边清扫”别期待太高。\n\n如果你和我一样懒，机器帮你省的是每天扫一遍的十分钟，不是所有家务。',
+    summary: '长测八个月：浮毛变少，但主刷缠毛、拖布闷味和边角补扫是每天都要面对的成本。',
     author: '阿茶',
     votes: 2841,
     year: 2025,
@@ -37,45 +38,31 @@ const SEED_CARDS = [
   },
   {
     n: 2,
-    title: '扫地机器人拖布发臭，我试了三种解决办法',
+    title: '回答是品牌合作，评论区里才有人说真话',
     url: 'https://www.zhihu.com/question/598765432/answer/1765432109',
     source_type: 'zhihu',
-    summary:
-      '每天洗拖布、开热风烘干、备两块轮换，味道才压住。基站自清洁不等于不用管。',
+    source_kind: 'zhihu_comment',
+    quote: '基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。',
     content_text:
-      '拖布发臭不是个例。我的做法：一是每次拖完把拖布拆下来冲洗，不要留在基站里闷着；二是开启热风烘干，没有烘干功能就放阳台；三是买两块拖布轮换，别有味道了才想起洗。基站清洗盘每周刷一次，不然底下会积一层灰泥。\n\n这些事加起来每周大概二十分钟。买之前以为“自清洁”就是全自动，用下来发现它只是把脏东西集中到一个地方，还是得人去倒、去刷。',
-    author: '陆小满',
+      '这条证据只保留评论区原话。原回答带品牌合作标注，正文按规则不作为证据。\n\n评论区高赞：「基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。」\n\n下面还有人跟帖：把清洗盘拆下来才发现卡扣里全是灰泥，所谓自清洁只是把脏东西集中到一个地方，还是要人去倒、去刷。',
+    summary: '原回答是品牌合作内容，正文被排除；评论区里的真实使用反馈被保留下来。',
+    author: '评论区',
     votes: 1203,
     year: 2024,
     created_at: '2024-11-02T20:30:00+08:00',
     old_warning: false,
-    comments: ['热风烘干很有用，但拖布还是要定期换。', '基站清洗盘我一个月才刷，已经发霉了。'],
+    comments: ['同款基站，清洗盘不刷真的会发霉。', '我每周刷一次，卡扣里还是会积灰泥。'],
   },
   {
     n: 3,
-    title: '为什么我把带基站的扫地机器人退了',
-    url: 'https://www.zhihu.com/question/587654321/answer/1654321098',
-    source_type: 'zhihu',
-    summary:
-      '基站占地、清洗盘发霉、上下水改装麻烦。租房用户尤其要想清楚，搬家时它比机器本身更难带走。',
-    content_text:
-      '租房，四十多平，看到“自动集尘、自动洗拖布”就下单了。到货才发现基站比想象中占地方，放在客厅角落，扫地机回充要留出空间。上下水改装要打孔，房东不同意，只能手动加水倒水。\n\n用了一个月，基站清洗盘开始有味道，拖布也要自己晾。所谓自动，只是把几个步骤合在一起。退货时运费和包装折腾了两天。\n\n小户型或者租房，先量好基站尺寸，再想清楚搬家时怎么带走。',
-    author: '白桃',
-    votes: 876,
-    year: 2024,
-    created_at: '2024-06-12T11:05:00+08:00',
-    old_warning: false,
-    comments: ['上下水改装确实是大坑。', '同租房，我最后买了不带基站的。'],
-  },
-  {
-    n: 4,
-    title: 'The Best Robot Vacuums',
+    title: 'Robot vacuums help, but they are not a hands-off appliance',
     url: 'https://www.nytimes.com/wirecutter/reviews/best-robot-vacuums/',
     source_type: 'global',
-    summary:
-      '长期评测认为扫拖一体机更适合日常维持，不适合替代深度清洁；维护耗材和清理频率必须算进使用成本。',
+    source_kind: 'global',
+    quote: 'Brushes, filters, mops, and base-station cleaning add recurring cost and time that the sticker price hides.',
     content_text:
-      'Robot vacuums are best at keeping floors tidy between deeper cleans, not replacing them. Our long-term testing shows that brushes, filters, mops, and base-station cleaning add recurring cost and time. Models with self-emptying bases reduce one chore but introduce another: maintaining the base. Expect to clear hair from rollers regularly, especially in homes with pets, and budget for replacement parts. A robot vacuum can still be worthwhile—just not as a hands-off appliance.',
+      'Robot vacuums are good at keeping floors tidy between deeper cleans, but they do not replace them. Brushes, filters, mops, and base-station cleaning add recurring cost and time that the sticker price hides. Expect to clear hair from rollers regularly, especially in homes with pets, and budget for replacement parts. A robot vacuum can still be worthwhile—just not as a hands-off appliance.',
+    summary: 'Long-term testing: robot vacuums maintain floors between deep cleans and add recurring maintenance cost.',
     author: 'Wirecutter',
     votes: null,
     year: 2025,
@@ -83,92 +70,28 @@ const SEED_CARDS = [
     old_warning: false,
     comments: [],
   },
-  {
-    n: 5,
-    title: 'Robot Vacuum Maintenance Costs Add Up',
-    url: 'https://www.consumerreports.org/home-garden/vacuum-cleaners/robot-vacuum-maintenance-costs-a1234567890/',
-    source_type: 'global',
-    summary:
-      '滤网、主刷、拖布和电池是持续支出；早期机型的配件供应和地图稳定性也影响长期体验。',
-    content_text:
-      'Maintenance is part of ownership. Replacement filters, brushes, mop pads, and eventually batteries can add a meaningful yearly cost. Older robot vacuums may also lose app support or replacement-part availability. Before buying, check how long the model has been on the market, whether consumables are easy to buy, and how much a replacement battery costs. A lower purchase price does not always mean a lower total cost.',
-    author: 'Consumer Reports',
-    votes: null,
-    year: 2021,
-    created_at: '2021-09-14T00:00:00Z',
-    old_warning: true,
-    comments: [],
-  },
-  {
-    n: 6,
-    title: 'home-assistant/core: robot vacuum cloud dependency notes',
-    url: 'https://github.com/home-assistant/core/discussions/123456',
-    source_type: 'github',
-    summary:
-      '社区讨论指出，不少扫地机依赖厂商云服务；断网、换区或账号异常时地图可能丢失，需要重新建图。',
-    content_text:
-      'Several integrations depend on the vendor cloud. When the cloud session expires or the device changes region, the stored map may become unavailable and the robot needs to remap the home. For large homes this can take multiple runs and battery cycles. Local-only control is the exception, not the default. If you care about offline behavior, verify support before buying and keep the app account stable.',
-    author: 'home-assistant community',
-    votes: null,
-    year: 2025,
-    created_at: '2025-01-22T00:00:00Z',
-    old_warning: false,
-    comments: [],
-  },
-  {
-    n: 7,
-    title: '由利 X5 耗材更换与保养说明',
-    url: 'https://www.yolasmart.com/pages/x5-maintenance',
-    source_type: 'official',
-    summary:
-      '官方建议主刷 6–12 个月更换、滤网 3–6 个月、拖布按频率约 3 个月；实际以官方页面和当地售后为准。',
-    content_text:
-      '耗材更换周期建议：主刷 6–12 个月，视毛发缠绕和磨损情况提前更换；滤网 3–6 个月，宠物家庭可缩短；拖布建议约 3 个月更换，日常用后清洗并晾干；基站清洗盘建议每周清洁。以上为常规建议，实际周期取决于使用频率、地面材质与宠物情况。购买配件请以官方渠道和当地售后信息为准。',
-    author: '由利官方',
-    votes: null,
-    year: 2025,
-    created_at: '2025-04-01T00:00:00Z',
-    old_warning: false,
-    comments: [],
-  },
-  {
-    n: 8,
-    title: '宠物家庭扫地机器人半年使用报告：能买，但别神化',
-    url: 'https://www.zhihu.com/question/601234567/answer/1823456789',
-    source_type: 'zhihu',
-    summary:
-      '两只猫的家庭，扫地机把地面浮毛控制住了，但主刷、尘盒和滤网清理频率明显上升；买的是机器，不是保洁。',
-    content_text:
-      '半年下来，最大的收益是地面浮毛肉眼可见地少了，猫跑过不再一团团飞。代价是主刷和尘盒清理更频繁，滤网两个月就换了一次。\n\n机器适合每天维持，不适合替代周末大扫除。沙发腿、墙角、猫爬架下面这些地方，它进不去就是进不去。还有一点：机器工作时猫会追，前两周需要适应。\n\n结论是能买，但别把它当成不用管的保洁。先想清楚你愿不愿意每月花时间拆洗。',
-    author: '两只猫的铲屎官',
-    votes: 1960,
-    year: 2024,
-    created_at: '2024-08-20T16:40:00+08:00',
-    old_warning: false,
-    comments: ['猫追机器人这段太真实了。', '滤网两个月一换，成本别忘了算。'],
-  },
 ];
 
 const SEED_REGRET = [
   {
     title: '猫毛和长发会缠主刷，清理频率比宣传高',
-    detail: '两位长测用户都提到主刷缠绕，需要定期拆洗；家里有猫时更明显。[1][8]',
-    citations: [1, 8],
+    detail: '长测用户八个月里平均三周拆一次主刷，用剪刀清理大概十分钟。[1]',
+    citations: [1],
   },
   {
     title: '拖布和基站容易闷出味道',
-    detail: '拖布不及时晾干会发闷，基站清洗盘也要每周刷；自清洁不等于免维护。[2][7]',
-    citations: [2, 7],
+    detail: '拖布不及时晾干会发闷，基站清洗盘两个月不刷就会发霉。[2]',
+    citations: [2],
   },
   {
     title: '边角和家具腿附近仍需人工补扫',
-    detail: '贴边清扫在实测里更多是宣传口径，沙发腿、墙角仍要自己补。[1][3]',
+    detail: '贴边清扫更多是宣传口径，沙发腿和墙角还是要自己补。[1][3]',
     citations: [1, 3],
   },
   {
-    title: '耗材与维修会把总成本抬高',
-    detail: '主刷、滤网、拖布都是持续支出，二手折价也要算进退出成本。[4][5][7]',
-    citations: [4, 5, 7],
+    title: '耗材与额外清洁时间会把总成本抬高',
+    detail: '主刷、滤网、拖布和基站清洁都是持续支出，标价里看不出来。[1][3]',
+    citations: [1, 3],
   },
 ];
 
@@ -176,10 +99,14 @@ const SEED_DATASET = {
   total: 42,
   regret_ratio: 0.62,
   avg_exit_cost_cny: 980,
-  quotes: [
-    '买了八个月，最烦的是拆主刷。',
-    '拖布味道比扫地本身更劝退。',
-  ],
+  quotes: ['买了八个月，最烦的是拆主刷。', '拖布味道比扫地本身更劝退。'],
+};
+
+const SEED_DATASET_EMPTY = {
+  total: 0,
+  regret_ratio: 0,
+  avg_exit_cost_cny: 0,
+  quotes: [],
 };
 
 const SEED_EXIT_COST = {
@@ -191,44 +118,103 @@ const SEED_EXIT_COST = {
 
 const SEED_HOT = [
   {
-    id: 'hot:yola-x5-cat',
-    title: '想买由利 Yola X5 扫地机器人，家里有猫，值不值？',
+    id: 'feedback:robot-vacuum',
+    title: '扫地机器人｜真实回访',
+    url: 'https://www.zhihu.com/question/612345678',
+    summary: '用了 8 个月，猫毛、拖布和耗材是主要负担。',
+    kind: 'hot',
+    category: 'feedback',
+    decision_hint: '真实反馈 / 耗材',
+  },
+  {
+    id: 'feedback:yola-x5',
+    title: '由利 Yola X5｜真实回访',
+    url: 'https://www.zhihu.com/question/612345678/answer/1987654321',
+    summary: '耗材约 300，二手折价约 600。',
+    kind: 'hot',
+    category: 'feedback',
+    decision_hint: '真实反馈 / 折价',
+  },
+  {
+    id: 'feedback:washer',
+    title: '洗地机｜真实回访',
+    url: 'https://www.zhihu.com/question/555555555',
+    summary: '不后悔的人：当场处理掉在地上的饭，比等扫地机快。',
+    kind: 'hot',
+    category: 'feedback',
+    decision_hint: '真实反馈 / 场景',
+  },
+  {
+    id: 'hot:purchase-robot',
+    title: '想买由利 Yola X5 扫地机器人，家里有猫，值不值得？',
     url: 'https://www.zhihu.com/question/612345678',
     summary: '预算三千，主要想解决猫毛和每天扫地的十分钟。',
     kind: 'hot',
+    category: 'purchase',
     decision_hint: '猫毛 / 耗材 / 边角',
   },
   {
-    id: 'hot:mop-smell',
-    title: '扫地机器人拖布发臭，是机器的问题还是我的问题？',
-    url: 'https://www.zhihu.com/question/598765432',
-    summary: '基站自清洁用了两个月，打开还是一股味道。',
-    kind: 'hot',
-    decision_hint: '基站清洁 / 拖布晾晒',
-  },
-  {
-    id: 'hot:idle-two-months',
-    title: '双十一买的扫地机器人，用了两个月就闲置了',
+    id: 'hot:purchase-car',
+    title: '预算二十万，要不要现在买第一辆车？',
     url: 'https://www.zhihu.com/question/577777777',
-    summary: '新鲜感过去之后，清理机器比扫地还累。',
+    summary: '通勤单程十八公里，地铁要换两次，停车位每月六百。',
     kind: 'hot',
-    decision_hint: '闲置 / 使用习惯',
+    category: 'purchase',
+    decision_hint: '通勤 / 停车 / 折旧',
   },
   {
-    id: 'hot:rental-base',
-    title: '租房有必要买带基站的扫地机器人吗？',
+    id: 'hot:career-master',
+    title: '30 岁想辞职读研，值不值得？',
     url: 'https://www.zhihu.com/question/566666666',
-    summary: '四十平，房东不让改上下水，搬家还要带走基站。',
+    summary: '存款够两年，但担心毕业后年龄和岗位都变了。',
     kind: 'hot',
-    decision_hint: '搬家 / 上下水',
+    category: 'career',
+    decision_hint: '收入中断 / 机会成本',
   },
   {
-    id: 'hot:washer-vs-robot',
-    title: '洗地机和扫地机器人，只能选一个怎么选？',
+    id: 'hot:career-city',
+    title: '要不要从大厂回二线城市生活？',
     url: 'https://www.zhihu.com/question/555555555',
-    summary: '预算三千，不想两样都买，也不可能天天手拖。',
+    summary: '父母年纪大了，房价低一半，但工作机会也少一半。',
     kind: 'hot',
-    decision_hint: '拖地 / 预算',
+    category: 'career',
+    decision_hint: '房价 / 工作机会 / 家人',
+  },
+  {
+    id: 'hot:tech-gpu',
+    title: '想换显卡玩还没发售的 GTA6，现在买 N 卡还是等 A 卡？',
+    url: 'https://www.zhihu.com/question/544444444',
+    summary: '现在的卡还能用，但担心新游戏发布后带不动。',
+    kind: 'hot',
+    category: 'tech',
+    decision_hint: '规格 / 驱动 / 掉价',
+  },
+  {
+    id: 'hot:tech-nas',
+    title: '自建 NAS 还是继续买网盘会员？',
+    url: 'https://www.zhihu.com/question/533333333',
+    summary: '照片和素材越来越多，网盘限速，自建又怕维护。',
+    kind: 'hot',
+    category: 'tech',
+    decision_hint: '硬盘 / 电费 / 维护',
+  },
+  {
+    id: 'hot:life-cat',
+    title: '租房养猫，要不要先买齐智能家电？',
+    url: 'https://www.zhihu.com/question/522222222',
+    summary: '四十平，房东不让改硬装，搬家时东西越多越麻烦。',
+    kind: 'hot',
+    category: 'life',
+    decision_hint: '搬家 / 猫毛 / 闲置',
+  },
+  {
+    id: 'hot:life-move',
+    title: '要不要为了工作搬去另一个城市？',
+    url: 'https://www.zhihu.com/question/511111111',
+    summary: '新机会涨薪三成，但对象的工作和租房都要重来。',
+    kind: 'hot',
+    category: 'life',
+    decision_hint: '房租 / 通勤 / 社交',
   },
   {
     id: 'evergreen:worth-it',
@@ -239,20 +225,20 @@ const SEED_HOT = [
     decision_hint: '决策入门',
   },
   {
-    id: 'evergreen:pets',
-    title: '宠物家庭怎么选扫拖机器人？',
+    id: 'evergreen:phone',
+    title: '想换新手机，但旧的还能用',
     url: 'https://www.zhihu.com/question/433333333',
-    summary: '猫毛、除臭、主刷清理，是宠物家庭绕不开的三件事。',
+    summary: '电池和存储先撑不住的时候，才是真的该换。',
     kind: 'evergreen',
-    decision_hint: '猫毛 / 除臭',
+    decision_hint: '换机周期',
   },
   {
-    id: 'evergreen:small-home',
-    title: '小户型扫地机器人会闲置吗？',
+    id: 'evergreen:gym',
+    title: '冲动办了健身年卡怎么办？',
     url: 'https://www.zhihu.com/question/422222222',
-    summary: '面积小，手动扫也不慢，机器的意义要先想清楚。',
+    summary: '先把去一次的成本算清楚，再决定要不要续。',
     kind: 'evergreen',
-    decision_hint: '面积 / 收纳',
+    decision_hint: '沉没成本',
   },
 ];
 
@@ -555,10 +541,20 @@ function buildClarifyQuestions(text, source) {
   ];
 }
 
-function buildSearchPayload() {
+function buildSearchPayload(options = {}) {
+  if (options.empty) {
+    return {
+      cards: [],
+      regret: [],
+      exitCost: null,
+      dataset: { ...SEED_DATASET_EMPTY, quotes: [] },
+    };
+  }
   return {
-    cards: SEED_CARDS.map((card) => ({
+    cards: SEED_CARDS.slice(0, 3).map((card) => ({
       ...card,
+      quote: card.quote,
+      highlight_quote: card.quote,
       comments: [...card.comments],
     })),
     regret: SEED_REGRET.map((point) => ({ ...point, citations: [...point.citations] })),
@@ -605,20 +601,20 @@ function buildSearchSteps(decision, hasKey) {
     stage: 'zhihu',
     status: 'done',
     label: '知乎体验',
-    detail: '筛出 5 条可引用回答',
+    detail: payload.cards.length ? '筛出 2 条知乎原句，1 条来自评论区' : '没有找到可引用的原句',
   });
   push(40, 'evidence', { cards: payload.cards });
   push(60, 'stage', {
     stage: 'global',
     status: 'running',
-    label: '全网评测',
-    detail: '补充海外评测与官方耗材说明',
+    label: '外站反馈',
+    detail: '补充海外长测与官方耗材说明',
   });
   push(340, 'stage', {
     stage: 'global',
     status: 'done',
-    label: '全网评测',
-    detail: '补入 3 条来源，去重后保留 8 条',
+    label: '外站反馈',
+    detail: payload.cards.length ? '补入 1 条外站原句，去重后保留 3 条' : '没有找到合格的外站原句',
   });
   push(50, 'stage', {
     stage: 'compose',
@@ -632,7 +628,7 @@ function buildSearchSteps(decision, hasKey) {
     stage: 'compose',
     status: 'done',
     label: '归纳后悔点',
-    detail: '归纳出 4 个后悔点，全部带引用',
+    detail: `归纳出 ${payload.regret.length} 个后悔点${payload.regret.length ? '，全部带引用' : ''}`,
   });
   push(50, 'stage', {
     stage: 'verify',
@@ -644,7 +640,9 @@ function buildSearchSteps(decision, hasKey) {
     stage: 'verify',
     status: 'done',
     label: '核对引用',
-    detail: '8 条证据、4 个后悔点引用有效',
+    detail: payload.cards.length
+      ? `${payload.cards.length} 条证据、${payload.regret.length} 个后悔点引用有效`
+      : '没有可引用的证据，按真实空结果返回',
   });
   push(110, 'done', {
     decision_id: decision.id,
@@ -670,14 +668,14 @@ function simulateReply(round) {
   if (round === 2) {
     return {
       reply:
-        '最容易被低估的坑是基站和拖布：清洗盘不刷会发霉，拖布不晾会发闷。边角实测仍要人工补，别把宣传里的贴边当成零死角。[2][3][7]',
-      citations: [2, 3, 7],
+        '最容易被低估的坑是基站和拖布：清洗盘不刷会发霉，拖布不晾会发闷。边角实际用下来仍要人工补，别把宣传里的贴边当成零死角。[2][3]',
+      citations: [2, 3],
     };
   }
   return {
     reply:
-      '三轮聊完，结论不该由机器替你写。按现有证据，你每月要留出清洁时间，也要接受耗材支出；如果这两点做不到，先别下单。[1][4][7]',
-    citations: [1, 4, 7],
+      '三轮聊完，结论不该由机器替你写。按现有证据，你每月要留出清洁时间，也要接受耗材支出；如果这两点做不到，先别下单。[1][3]',
+    citations: [1, 3],
   };
 }
 
@@ -935,7 +933,7 @@ async function handleMockFetch(input, init = {}) {
     }
     if (hasKey) decision.charged = true;
     decision.status = 'done';
-    if (!decision.payload) decision.payload = buildSearchPayload();
+    if (!decision.payload) decision.payload = buildSearchPayload({ empty: MOCK_PARAMS.get('empty') === '1' });
     saveStore();
     const steps = buildSearchSteps(decision, hasKey);
     return sseResponse(steps, init.signal);
@@ -1075,7 +1073,7 @@ async function handleMockFetch(input, init = {}) {
 
 window.__FZS_MOCK__ = {
   enabled: true,
-  version: 'fzs-mock-0.1',
+  version: 'fzs-mock-0.3',
   requestLog: [],
   getQuota() {
     return { ...store.quota };
