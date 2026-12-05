@@ -4078,26 +4078,33 @@ async function fetchArchiveDetail(id, ticket) {
 function applyArchivePayload(decision, data) {
   if (!decision || !data || typeof data !== 'object') return decision;
   const source = data.decision && typeof data.decision === 'object' ? data.decision : data;
+  const result = source.result && typeof source.result === 'object' ? source.result : source;
   if (source.decision_text || source.text) decision.text = textValue(source.decision_text || source.text, decision.text);
   if (source.created_at || source.createdAt) decision.createdAt = source.created_at || source.createdAt;
   if (source.outcome === 'dissuaded' || source.outcome === 'committed') decision.outcome = source.outcome;
   if (source.feedback_submitted !== undefined) decision.feedbackSubmitted = Boolean(source.feedback_submitted);
-  if (Array.isArray(source.evidence)) decision.search.cards = normalizeCards(source.evidence);
+  if (Array.isArray(result.evidence)) decision.search.cards = normalizeCards(result.evidence);
+  else if (Array.isArray(source.evidence)) decision.search.cards = normalizeCards(source.evidence);
   else if (Array.isArray(source.cards)) decision.search.cards = normalizeCards(source.cards);
   else if (source.search && Array.isArray(source.search.cards)) decision.search.cards = normalizeCards(source.search.cards);
-  const regret = source.regret_points || source.regret || (source.search && source.search.regret);
+  const regret = result.regret_points || source.regret_points || source.regret || (source.search && source.search.regret);
   if (Array.isArray(regret)) decision.search.regret = normalizeRegret(regret);
-  const exitCost = source.exit_cost || (source.search && source.search.exitCost);
+  const exitCost = result.exit_cost || source.exit_cost || (source.search && source.search.exitCost);
   if (exitCost && typeof exitCost === 'object') decision.search.exitCost = exitCost;
-  const messages = source.messages || source.chat_messages || (source.chat && source.chat.messages);
+  const messages =
+    source.sim_messages ||
+    result.sim_messages ||
+    source.messages ||
+    source.chat_messages ||
+    (source.chat && source.chat.messages);
   if (Array.isArray(messages) && messages.length) {
     decision.chat.messages = messages
-      .filter((message) => message && (message.role === 'user' || message.role === 'assistant'))
+      .filter((message) => message && ['user', 'assistant', 'future_self'].includes(message.role))
       .map((message, index) => ({
-        role: message.role,
+        role: message.role === 'future_self' ? 'assistant' : message.role,
         content: textValue(message.content),
         round: Number(message.round) || Math.ceil((index + 1) / 2),
-        status: message.role === 'assistant' ? 'done' : undefined,
+        status: message.role === 'future_self' || message.role === 'assistant' ? 'done' : undefined,
         citations: Array.isArray(message.citations) ? message.citations : [],
       }));
     const assistantRounds = decision.chat.messages.filter((message) => message.role === 'assistant').length;
