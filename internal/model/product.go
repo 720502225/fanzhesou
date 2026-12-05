@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 type DecisionStatus string
 
@@ -32,45 +35,45 @@ type MatchedCollection struct {
 }
 
 type ClarifyResponse struct {
-	DecisionID         string               `json:"decision_id"`
-	Questions          []ClarifyQuestion    `json:"questions"`
-	MatchedCollections []MatchedCollection  `json:"matched_collections"`
-	OAuthEnabled       bool                 `json:"oauth_enabled"`
-	Quota              QuotaState           `json:"quota"`
-	Background         string               `json:"background,omitempty"`
-	Degraded           bool                 `json:"degraded,omitempty"`
+	DecisionID         string              `json:"decision_id"`
+	Questions          []ClarifyQuestion   `json:"questions"`
+	MatchedCollections []MatchedCollection `json:"matched_collections"`
+	OAuthEnabled       bool                `json:"oauth_enabled"`
+	Quota              QuotaState          `json:"quota"`
+	Background         string              `json:"background,omitempty"`
+	Degraded           bool                `json:"degraded,omitempty"`
 }
 
 type Decision struct {
-	ID               string          `json:"id"`
-	UserKey          string          `json:"-"`
-	DecisionText     string          `json:"decision_text"`
-	SourceURL        string          `json:"source_url,omitempty"`
-	ClarifyJSON      string          `json:"-"`
-	AnswersJSON      string          `json:"-"`
-	Status           DecisionStatus  `json:"status"`
-	ResultJSON       string          `json:"-"`
-	SimJSON          string          `json:"-"`
-	Outcome          string          `json:"outcome,omitempty"`
-	SavedCostCNY     float64         `json:"saved_cost_cny,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	ID           string         `json:"id"`
+	UserKey      string         `json:"-"`
+	DecisionText string         `json:"decision_text"`
+	SourceURL    string         `json:"source_url,omitempty"`
+	ClarifyJSON  string         `json:"-"`
+	AnswersJSON  string         `json:"-"`
+	Status       DecisionStatus `json:"status"`
+	ResultJSON   string         `json:"-"`
+	SimJSON      string         `json:"-"`
+	Outcome      string         `json:"outcome,omitempty"`
+	SavedCostCNY float64        `json:"saved_cost_cny,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
 }
 
 type EvidenceCard struct {
-	N          int      `json:"n"`
-	ContentID  string   `json:"content_id,omitempty"`
-	Title      string   `json:"title"`
-	URL        string   `json:"url"`
-	SourceType string   `json:"source_type"` // zhihu | global | github | official
-	Summary    string   `json:"summary"`
-	ContentText string  `json:"content_text,omitempty"`
-	Author     string   `json:"author,omitempty"`
-	Votes      int      `json:"votes"`
-	Year       int      `json:"year"`
-	CreatedAt  string   `json:"created_at,omitempty"`
-	OldWarning bool     `json:"old_warning"`
-	Comments   []string `json:"comments,omitempty"`
+	N           int      `json:"n"`
+	ContentID   string   `json:"content_id,omitempty"`
+	Title       string   `json:"title"`
+	URL         string   `json:"url"`
+	SourceType  string   `json:"source_type"` // zhihu | global | github | official
+	Summary     string   `json:"summary"`
+	ContentText string   `json:"content_text,omitempty"`
+	Author      string   `json:"author,omitempty"`
+	Votes       int      `json:"votes"`
+	Year        int      `json:"year"`
+	CreatedAt   string   `json:"created_at,omitempty"`
+	OldWarning  bool     `json:"old_warning"`
+	Comments    []string `json:"comments,omitempty"`
 }
 
 type RegretPoint struct {
@@ -95,16 +98,16 @@ type DatasetStats struct {
 }
 
 type SearchResult struct {
-	DecisionID      string        `json:"decision_id"`
-	Evidence        []EvidenceCard `json:"evidence"`
-	RegretPoints    []RegretPoint `json:"regret_points"`
-	ExitCost        ExitCost      `json:"exit_cost"`
-	Dataset         DatasetStats  `json:"dataset"`
-	GeneratedAt     string        `json:"generated_at"`
-	CacheHit        bool          `json:"cache_hit"`
-	LLMCalls        int           `json:"llm_calls"`
-	ZhihuCalls      int           `json:"zhihu_calls"`
-	Degraded        bool          `json:"degraded,omitempty"`
+	DecisionID   string         `json:"decision_id"`
+	Evidence     []EvidenceCard `json:"evidence"`
+	RegretPoints []RegretPoint  `json:"regret_points"`
+	ExitCost     ExitCost       `json:"exit_cost"`
+	Dataset      DatasetStats   `json:"dataset"`
+	GeneratedAt  string         `json:"generated_at"`
+	CacheHit     bool           `json:"cache_hit"`
+	LLMCalls     int            `json:"llm_calls"`
+	ZhihuCalls   int            `json:"zhihu_calls"`
+	Degraded     bool           `json:"degraded,omitempty"`
 }
 
 type SimMessage struct {
@@ -116,19 +119,19 @@ type SimMessage struct {
 }
 
 type Feedback struct {
-	ID               string    `json:"id"`
-	DecisionID       string    `json:"decision_id,omitempty"`
-	UserKey          string    `json:"-"`
-	Topic            string    `json:"topic"`
-	DecisionSummary  string    `json:"decision_summary"`
-	Verdict          string    `json:"verdict"` // regret_heavy | regret_mild | worth_it
-	UsageDuration    string    `json:"usage_duration"`
-	ActualExitCNY    float64   `json:"actual_exit_cost_cny,omitempty"`
-	ExitCostDetail   string    `json:"exit_cost_detail,omitempty"`
-	HitRegretPoints  []string  `json:"hit_regret_points,omitempty"`
-	ComplaintText    string    `json:"complaint_text"`
-	Source           string    `json:"source"` // archived | public
-	CreatedAt        time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	DecisionID      string    `json:"decision_id,omitempty"`
+	UserKey         string    `json:"-"`
+	Topic           string    `json:"topic"`
+	DecisionSummary string    `json:"decision_summary"`
+	Verdict         string    `json:"verdict"` // regret_heavy | regret_mild | worth_it
+	UsageDuration   string    `json:"usage_duration"`
+	ActualExitCNY   float64   `json:"actual_exit_cost_cny,omitempty"`
+	ExitCostDetail  string    `json:"exit_cost_detail,omitempty"`
+	HitRegretPoints []string  `json:"hit_regret_points,omitempty"`
+	ComplaintText   string    `json:"complaint_text"`
+	Source          string    `json:"source"` // archived | public
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type FeedbackStats struct {
@@ -138,18 +141,18 @@ type FeedbackStats struct {
 }
 
 type QuotaState struct {
-	Mode                string `json:"mode"` // free | byok
-	Remaining           int    `json:"remaining"`
-	Limit               int    `json:"limit"`
-	DailyGlobalRemaining int   `json:"daily_global_remaining"`
+	Mode                 string `json:"mode"` // free | byok
+	Remaining            int    `json:"remaining"`
+	Limit                int    `json:"limit"`
+	DailyGlobalRemaining int    `json:"daily_global_remaining"`
 }
 
 type AuthUser struct {
-	LoggedIn   bool   `json:"logged_in"`
-	OAuthEnabled bool `json:"oauth_enabled"`
-	UID        string `json:"uid,omitempty"`
-	Name       string `json:"name,omitempty"`
-	AvatarURL  string `json:"avatar_url,omitempty"`
+	LoggedIn     bool   `json:"logged_in"`
+	OAuthEnabled bool   `json:"oauth_enabled"`
+	UID          string `json:"uid,omitempty"`
+	Name         string `json:"name,omitempty"`
+	AvatarURL    string `json:"avatar_url,omitempty"`
 }
 
 type HotDecision struct {
@@ -159,4 +162,20 @@ type HotDecision struct {
 	Summary      string `json:"summary"`
 	Kind         string `json:"kind"` // hot | evergreen
 	DecisionHint string `json:"decision_hint"`
+}
+
+// ProductStore is implemented by internal/repo (MySQL + memory fallback) and
+// consumed by the decision engine and HTTP layer.
+type ProductStore interface {
+	CreateDecision(ctx context.Context, d *Decision) error
+	GetDecision(ctx context.Context, id, userKey string) (*Decision, error)
+	UpdateDecision(ctx context.Context, d *Decision) error
+	ListDecisions(ctx context.Context, userKey string, limit int) ([]Decision, error)
+	AddFeedback(ctx context.Context, f *Feedback) error
+	FeedbackForTopic(ctx context.Context, topic string, limit int) ([]Feedback, error)
+	FeedbackStats(ctx context.Context, topic string) (FeedbackStats, error)
+	ListFeedback(ctx context.Context, q, verdict string, limit int) ([]Feedback, error)
+	SaveMessage(ctx context.Context, m *SimMessage) error
+	ListMessages(ctx context.Context, decisionID string) ([]SimMessage, error)
+	Close() error
 }

@@ -1,4 +1,4 @@
-﻿module fanzhesou
+module fanzhesou
 
 go 1.23
 
