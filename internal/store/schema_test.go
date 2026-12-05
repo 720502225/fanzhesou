@@ -135,15 +135,14 @@ func TestSchemaFileContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SplitStatements: %v", err)
 	}
-	if len(statements) != 4 {
-		t.Fatalf("schema must contain exactly 4 statements, got %d", len(statements))
+	if len(statements) != 3 {
+		t.Fatalf("schema must contain exactly 3 product statements, got %d", len(statements))
 	}
 
 	wantTables := map[string]bool{
-		"debate_session": false,
-		"debate_run":     false,
-		"argument_unit":  false,
-		"llm_trace_log":  false,
+		"decisions":         false,
+		"decision_feedback": false,
+		"decision_messages": false,
 	}
 	for _, stmt := range statements {
 		match := createTableRe.FindStringSubmatch(stmt)
@@ -170,12 +169,11 @@ func TestSchemaFileContract(t *testing.T) {
 
 	schema := string(raw)
 	for _, want := range []string{
-		"FULLTEXT KEY ft_argument (quote, approach, analogy, tags) WITH PARSER ngram",
-		"UNIQUE KEY uq_unit_url_hash (source_url_hash)",
-		"quality_score    DECIMAL(4,3)",
-		"KEY idx_run_status_created (status, created_at)",
-		"CONSTRAINT fk_run_session FOREIGN KEY (session_id)",
-		"KEY idx_trace_run (run_id, created_at)",
+		"FULLTEXT KEY ft_feedback_topic (topic, decision_summary, complaint_text) WITH PARSER ngram",
+		"KEY idx_feedback_verdict_created (verdict, created_at)",
+		"free_charged   TINYINT(1)",
+		"KEY idx_decisions_user_created (user_key, created_at)",
+		"KEY idx_messages_decision_round (decision_id, round, created_at)",
 	} {
 		if !strings.Contains(schema, want) {
 			t.Errorf("schema.sql missing %q", want)

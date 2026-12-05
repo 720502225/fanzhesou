@@ -44,17 +44,50 @@ const (
 	DefaultRedisAddr       = "127.0.0.1:16379"
 	DefaultDeepSeekBaseURL = "https://api.deepseek.com"
 	DefaultDeepSeekModel   = "deepseek-chat"
-	DefaultZhihuMaxCalls   = 500
+	DefaultZhihuMaxCalls   = 4000
 	DefaultLogLevel        = "info"
 	DefaultSchemaFile      = "migrations/schema.sql"
 	DefaultWebDir          = "web"
 	DefaultRedisPort       = "16379"
 	DefaultHTTPPort        = "8080"
+
+	// New v2 per-API call budgets (see docs/TASK_BOARD.md §Budget).
+	DefaultGlobalMaxCalls   = 4000
+	DefaultHotListMaxCalls  = 80
+	DefaultQuestionMaxCalls = 80
+	DefaultUserDataMaxCalls = 5000
+
+	// Free users get two charged decisions, guarded by a global daily cap.
+	DefaultFreeDecisionQuota  = 2
+	DefaultDailyFreeGlobalCap = 200
+
+	// SessionCookieTTL is the lifetime of the opaque OAuth session in Redis.
+	DefaultSessionCookieTTL = 30 * 24 * time.Hour
+
+	// OAuth defaults. The button stays disabled until both the app id and
+	// app key are present in the environment.
+	DefaultOAuthRedirectURI = "http://127.0.0.1:8080/api/v1/auth/zhihu/callback"
+
+	// Cookie names used by the HTTP layer.
+	UIDCookieName        = "fzs_uid"
+	SessionCookieName    = "fzs_session"
+	OAuthStateCookieName = "fzs_oauth_state"
+	DefaultCORSOrigins   = "http://127.0.0.1:8080,http://localhost:8080,http://127.0.0.1:3000,http://localhost:3000"
+	DefaultUIDCookieTTL  = 365 * 24 * time.Hour
+	DefaultOAuthStateTTL = 10 * time.Minute
 )
 
-// MaxZhihuCalls is the hard nightly budget across the whole project. Values above it
-// are capped; there is no way to raise it through configuration.
-const MaxZhihuCalls = 4000
+// Hard ceilings. Environment values may only lower them; there is no way to raise
+// them through configuration.
+const (
+	MaxZhihuCalls         = 4000
+	MaxGlobalMaxCalls     = 4000
+	MaxHotListMaxCalls    = 80
+	MaxQuestionMaxCalls   = 80
+	MaxUserDataMaxCalls   = 5000
+	MaxFreeDecisionQuota  = 100
+	MaxDailyFreeGlobalCap = 10000
+)
 
 // Config is the fully validated runtime configuration. All fields are safe to use as-is.
 type Config struct {
@@ -78,8 +111,36 @@ type Config struct {
 	DeepSeekModel string
 	// ZhihuAccessSecret is optional. Never log it.
 	ZhihuAccessSecret string
-	// ZhihuMaxCalls is the local hard budget, 1..MaxZhihuCalls (default 500).
+	// ZhihuMaxCalls is the local hard budget for zhihu_search, 1..MaxZhihuCalls.
 	ZhihuMaxCalls int
+	// GlobalMaxCalls is the local hard budget for global_search (default 4000).
+	GlobalMaxCalls int
+	// HotListMaxCalls is the local hard budget for hot_list (default 80).
+	HotListMaxCalls int
+	// QuestionMaxCalls is the local hard budget for question answers (default 80).
+	QuestionMaxCalls int
+	// UserDataMaxCalls is the local hard budget for favlists/collections (default 5000).
+	UserDataMaxCalls int
+	// OAuthAppID is the Zhihu open-platform app id; empty disables OAuth.
+	OAuthAppID string
+	// OAuthAppKey is the Zhihu open-platform app key. Never log it.
+	OAuthAppKey string
+	// OAuthRedirectURI is the registered callback, e.g. http://127.0.0.1:8080/...
+	OAuthRedirectURI string
+	// FreeDecisionQuota is how many decisions an anonymous free user may charge (2).
+	FreeDecisionQuota int
+	// DailyFreeGlobalCap caps charged free decisions across all users per day (200).
+	DailyFreeGlobalCap int
+	// SessionCookieTTL is the OAuth session lifetime in Redis (default 30 days).
+	SessionCookieTTL time.Duration
+	// UIDCookieTTL is the anonymous identity cookie lifetime (default 1 year).
+	UIDCookieTTL time.Duration
+	// OAuthStateTTL is the CSRF state cookie lifetime (default 10 minutes).
+	OAuthStateTTL time.Duration
+	// CookieSecure marks cookies Secure (set when serving over HTTPS).
+	CookieSecure bool
+	// CORSOrigins is the local-only allowlist for browser origins.
+	CORSOrigins []string
 	// AllowDemoFallback enables the deterministic offline engine when no key is set.
 	AllowDemoFallback bool
 	// LogLevel is one of debug|info|warn|error.
@@ -138,7 +199,58 @@ func Load(root string) (Config, error) {
 		return Config{}, err
 	}
 
-	cfg.ZhihuMaxCalls, err = normalizeQuota(envOr("ZHIHU_MAX_CALLS", strconv.Itoa(DefaultZhihuMaxCalls)))
+	cfg.ZhihuMaxCalls, err = normalizeQuota("ZHIHU_MAX_CALLS", envOr("ZHIHU_MAX_CALLS", strconv.Itoa(DefaultZhihuMaxCalls)), DefaultZhihuMaxCalls, MaxZhihuCalls)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.GlobalMaxCalls, err = normalizeQuota("GLOBAL_MAX_CALLS", envOr("GLOBAL_MAX_CALLS", strconv.Itoa(DefaultGlobalMaxCalls)), DefaultGlobalMaxCalls, MaxGlobalMaxCalls)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.HotListMaxCalls, err = normalizeQuota("HOT_LIST_MAX_CALLS", envOr("HOT_LIST_MAX_CALLS", strconv.Itoa(DefaultHotListMaxCalls)), DefaultHotListMaxCalls, MaxHotListMaxCalls)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.QuestionMaxCalls, err = normalizeQuota("QUESTION_MAX_CALLS", envOr("QUESTION_MAX_CALLS", strconv.Itoa(DefaultQuestionMaxCalls)), DefaultQuestionMaxCalls, MaxQuestionMaxCalls)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.UserDataMaxCalls, err = normalizeQuota("USER_DATA_MAX_CALLS", envOr("USER_DATA_MAX_CALLS", strconv.Itoa(DefaultUserDataMaxCalls)), DefaultUserDataMaxCalls, MaxUserDataMaxCalls)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.FreeDecisionQuota, err = normalizeQuota("FREE_DECISION_QUOTA", envOr("FREE_DECISION_QUOTA", strconv.Itoa(DefaultFreeDecisionQuota)), DefaultFreeDecisionQuota, MaxFreeDecisionQuota)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.DailyFreeGlobalCap, err = normalizeQuota("DAILY_FREE_GLOBAL_CAP", envOr("DAILY_FREE_GLOBAL_CAP", strconv.Itoa(DefaultDailyFreeGlobalCap)), DefaultDailyFreeGlobalCap, MaxDailyFreeGlobalCap)
+	if err != nil {
+		return Config{}, err
+	}
+
+	cfg.OAuthAppID = strings.TrimSpace(os.Getenv("ZHIHU_OAUTH_APP_ID"))
+	cfg.OAuthAppKey = strings.TrimSpace(os.Getenv("ZHIHU_OAUTH_APP_KEY"))
+	cfg.OAuthRedirectURI, err = normalizeRedirectURI(envOr("ZHIHU_OAUTH_REDIRECT_URI", DefaultOAuthRedirectURI))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.OAuthStateTTL, err = normalizeDuration("OAUTH_STATE_TTL", DefaultOAuthStateTTL, 1*time.Minute, 1*time.Hour)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.SessionCookieTTL, err = normalizeDuration("SESSION_COOKIE_TTL", DefaultSessionCookieTTL, 1*time.Hour, 90*24*time.Hour)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.UIDCookieTTL, err = normalizeDuration("UID_COOKIE_TTL", DefaultUIDCookieTTL, 1*time.Hour, 730*24*time.Hour)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CookieSecure, err = envBool("COOKIE_SECURE", false)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.CORSOrigins, err = normalizeCORSOrigins(envOr("CORS_ORIGINS", DefaultCORSOrigins))
 	if err != nil {
 		return Config{}, err
 	}
@@ -220,6 +332,18 @@ func (c Config) orderedFields() []field {
 		{"deepseek_api_key", RedactSecret(c.DeepSeekAPIKey)},
 		{"zhihu_access_secret", RedactSecret(c.ZhihuAccessSecret)},
 		{"zhihu_max_calls", strconv.Itoa(c.ZhihuMaxCalls)},
+		{"global_max_calls", strconv.Itoa(c.GlobalMaxCalls)},
+		{"hot_list_max_calls", strconv.Itoa(c.HotListMaxCalls)},
+		{"question_max_calls", strconv.Itoa(c.QuestionMaxCalls)},
+		{"user_data_max_calls", strconv.Itoa(c.UserDataMaxCalls)},
+		{"oauth_app_id", RedactSecret(c.OAuthAppID)},
+		{"oauth_app_key", RedactSecret(c.OAuthAppKey)},
+		{"oauth_redirect_uri", c.OAuthRedirectURI},
+		{"free_decision_quota", strconv.Itoa(c.FreeDecisionQuota)},
+		{"daily_free_global_cap", strconv.Itoa(c.DailyFreeGlobalCap)},
+		{"session_cookie_ttl", c.SessionCookieTTL.String()},
+		{"cookie_secure", strconv.FormatBool(c.CookieSecure)},
+		{"cors_origins", strings.Join(c.CORSOrigins, ",")},
 		{"allow_demo_fallback", strconv.FormatBool(c.AllowDemoFallback)},
 		{"log_level", c.LogLevel},
 		{"schema_path", c.SchemaPath},
@@ -382,23 +506,101 @@ func isAllDigits(s string) bool {
 	return true
 }
 
-// normalizeQuota parses ZHIHU_MAX_CALLS and enforces the demo-wide hard ceiling.
-func normalizeQuota(raw string) (int, error) {
+// OAuthEnabled reports whether Zhihu OAuth can be offered. The app key itself is
+// never exposed, only its presence.
+func (c Config) OAuthEnabled() bool {
+	return strings.TrimSpace(c.OAuthAppID) != "" &&
+		strings.TrimSpace(c.OAuthAppKey) != "" &&
+		strings.TrimSpace(c.OAuthRedirectURI) != ""
+}
+
+// normalizeQuota parses one call-budget environment variable and enforces the
+// per-API hard ceiling. Values <=0 fall back to the default.
+func normalizeQuota(envName, raw string, def, max int) (int, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return DefaultZhihuMaxCalls, nil
+		return def, nil
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
-		return 0, fmt.Errorf("config: ZHIHU_MAX_CALLS must be an integer, got %q", raw)
+		return 0, fmt.Errorf("config: %s must be an integer, got %q", envName, raw)
 	}
 	if n <= 0 {
-		return DefaultZhihuMaxCalls, nil
+		return def, nil
 	}
-	if n > MaxZhihuCalls {
-		return MaxZhihuCalls, nil
+	if n > max {
+		return max, nil
 	}
 	return n, nil
+}
+
+// normalizeDuration parses a positive duration with bounds.
+func normalizeDuration(envName string, def, min, max time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(envName))
+	if raw == "" {
+		return def, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("config: %s must be a duration (e.g. 720h), got %q", envName, raw)
+	}
+	if d < min || d > max {
+		return 0, fmt.Errorf("config: %s must be between %s and %s", envName, min, max)
+	}
+	return d, nil
+}
+
+// normalizeRedirectURI validates the OAuth callback URL. It must be http(s), have
+// a host and carry no credentials.
+func normalizeRedirectURI(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		raw = DefaultOAuthRedirectURI
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("config: ZHIHU_OAUTH_REDIRECT_URI is invalid: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "", fmt.Errorf("config: ZHIHU_OAUTH_REDIRECT_URI must use http or https, got %q", u.Scheme)
+	}
+	if u.Hostname() == "" {
+		return "", errors.New("config: ZHIHU_OAUTH_REDIRECT_URI must include a host")
+	}
+	if u.User != nil {
+		return "", errors.New("config: ZHIHU_OAUTH_REDIRECT_URI must not embed credentials")
+	}
+	return u.String(), nil
+}
+
+// normalizeCORSOrigins validates and dedupes the local browser origin allowlist.
+// Wildcards are rejected: only concrete http(s) origins are supported.
+func normalizeCORSOrigins(raw string) ([]string, error) {
+	seen := make(map[string]struct{})
+	out := make([]string, 0, 8)
+	for _, part := range strings.Split(raw, ",") {
+		origin := strings.TrimSpace(part)
+		if origin == "" {
+			continue
+		}
+		u, err := url.Parse(origin)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return nil, fmt.Errorf("config: CORS_ORIGINS entry %q is not a valid http(s) origin", origin)
+		}
+		if u.Path != "" && u.Path != "/" {
+			return nil, fmt.Errorf("config: CORS_ORIGINS entry %q must not carry a path", origin)
+		}
+		normalized := u.Scheme + "://" + u.Host
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("config: CORS_ORIGINS must contain at least one origin")
+	}
+	return out, nil
 }
 
 // normalizeMySQLDSN validates the DSN with the real driver parser and enforces the

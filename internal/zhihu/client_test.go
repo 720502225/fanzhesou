@@ -477,7 +477,9 @@ func TestBudget_TwoClientsSharingCacheRespectCap(t *testing.T) {
 	}
 }
 
-func TestBudget_GlobalTotalSpansBothAPIs(t *testing.T) {
+// TestBudget_PerAPICapsAreIndependent verifies the v2 contract: each Zhihu API has
+// its own daily budget, so exhausting zhihu_search must not block global_search.
+func TestBudget_PerAPICapsAreIndependent(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(searchHandler(t, http.StatusOK, successBody(successItemJSON), &hits))
 	defer srv.Close()
@@ -485,16 +487,100 @@ func TestBudget_GlobalTotalSpansBothAPIs(t *testing.T) {
 	cache.quota[quotaKey(fixedNow().Format(dayLayout), APIIDZhihuSearch)] = DefaultLocalLimit
 	c := New(Options{AccessSecret: "s", BaseURL: srv.URL, Cache: cache, LocalLimit: DefaultLocalLimit, Now: fixedNow})
 
-	_, err := c.GlobalSearch(context.Background(), "全网", 5, "static", "")
-	var budget *BudgetError
-	if !errors.As(err, &budget) {
-		t.Fatalf("error = %v, want *BudgetError", err)
+	if _, err := c.GlobalSearch(context.Background(), "全网", 5, "static", ""); err != nil {
+		t.Fatalf("global_search must be independent of zhihu_search: %v", err)
 	}
-	if hits.Load() != 0 {
-		t.Fatalf("hits = %d, want 0", hits.Load())
+	if hits.Load() != 1 {
+		t.Fatalf("hits = %d, want 1", hits.Load())
 	}
-	if budget.Total <= DefaultLocalLimit {
-		t.Fatalf("budget.Total = %d, want > limit", budget.Total)
+
+	// Hot list has a much smaller independent cap.
+	hot := New(Options{AccessSecret: "s", BaseURL: srv.URL, Cache: cache, Now: fixedNow,
+		Limits: map[string]int{APIIDHotList: 1}})
+	if err := hot.reserve(context.Background(), APIIDHotList); err != nil {
+		t.Fatalf("first hot_list reservation: %v", err)
+	}
+	if err := hot.reserve(context.Background(), APIIDHotList); !IsBudgetExceeded(err) {
+		t.Fatalf("second hot_list reservation error = %v, want budget exceeded", err)
+	}
+}
+
+func TestHotListAndQuestionAnswers(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case pathHotList:
+			_, _ = io.WriteString(w, `{"Code":0,"Message":"success","Data":{"Total":1,"Items":[{"Title":"热榜标题","Url":"https://www.zhihu.com/question/1?utm_medium=openapi_platform","ThumbnailUrl":"https://pic1.zhimg.com/x.jpg","Summary":"热榜摘要"}]}}`)
+		case pathQuestionAnswers:
+			_, _ = io.WriteString(w, `{"Code":0,"Message":"success","Data":{"Items":[{"ContentType":"answer","ContentToken":"456","Url":"https://www.zhihu.com/question/1/answer/456","Summary":"回答摘要"}],"Paging":{"IsEnd":true,"Totals":1}}}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := New(Options{AccessSecret: "s", BaseURL: srv.URL, Cache: newFakeCache(), Now: fixedNow})
+
+	hot, err := c.HotList(context.Background(), 30)
+	if err != nil {
+		t.Fatalf("HotList: %v", err)
+	}
+	if gotPath != pathHotList || !strings.Contains(gotQuery, "Limit=30") {
+		t.Fatalf("hot path/query = %s?%s", gotPath, gotQuery)
+	}
+	if len(hot.Items) != 1 || hot.Items[0].CleanURL == "" || strings.Contains(hot.Items[0].CleanURL, "utm_") {
+		t.Fatalf("hot item not normalized: %+v", hot.Items)
+	}
+
+	answers, err := c.QuestionAnswers(context.Background(), "https://www.zhihu.com/question/1", 5)
+	if err != nil {
+		t.Fatalf("QuestionAnswers: %v", err)
+	}
+	if gotPath != pathQuestionAnswers || !strings.Contains(gotQuery, "QuestionUrl=") {
+		t.Fatalf("answers path/query = %s?%s", gotPath, gotQuery)
+	}
+	if len(answers.Items) != 1 || answers.Items[0].ContentToken != "456" || !answers.IsEnd {
+		t.Fatalf("answers not normalized: %+v", answers)
+	}
+	if _, err := c.QuestionAnswers(context.Background(), "https://evil.example.com/question/1", 5); err == nil {
+		t.Fatal("non-zhihu question URL must be rejected")
+	}
+}
+
+func TestUserDataSendsOAuthToken(t *testing.T) {
+	var gotAuth, gotOAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotOAuth = r.Header.Get("X-OAuth-Token")
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == pathUserFavlists {
+			_, _ = io.WriteString(w, `{"Code":0,"Message":"success","Data":{"Items":[{"UrlToken":1234567890123456789,"Url":"https://www.zhihu.com/collection/1","Title":"装修避坑","Description":"","IsPublic":true}]}}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"Code":0,"Message":"success","Data":{"Items":[{"ContentType":"answer","Url":"https://www.zhihu.com/question/1/answer/2","Title":"收藏内容","Summary":"摘要","LikeCount":3,"CommentCount":1,"FavoriteCount":2}]}}`)
+	}))
+	defer srv.Close()
+	c := New(Options{AccessSecret: "access-secret", BaseURL: srv.URL, Cache: newFakeCache(), Now: fixedNow})
+	favs, err := c.UserFavlists(context.Background(), "oauth-token-value", 20)
+	if err != nil {
+		t.Fatalf("UserFavlists: %v", err)
+	}
+	if gotAuth != "Bearer access-secret" || gotOAuth != "oauth-token-value" {
+		t.Fatalf("headers = %q / %q", gotAuth, gotOAuth)
+	}
+	if len(favs) != 1 || favs[0].URLToken != "1234567890123456789" {
+		t.Fatalf("favlists = %+v", favs)
+	}
+	cols, err := c.UserCollections(context.Background(), "oauth-token-value", 20)
+	if err != nil {
+		t.Fatalf("UserCollections: %v", err)
+	}
+	if len(cols) != 1 || cols[0].Title != "收藏内容" || cols[0].LikeCount != 3 {
+		t.Fatalf("collections = %+v", cols)
+	}
+	if _, err := c.UserFavlists(context.Background(), "", 20); err == nil {
+		t.Fatal("empty oauth token must be rejected")
 	}
 }
 

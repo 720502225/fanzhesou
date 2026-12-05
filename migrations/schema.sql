@@ -1,91 +1,68 @@
--- ZhiParry storage schema (MySQL 8.0, utf8mb4).
+-- FanZheSou storage schema (MySQL 8.0, utf8mb4).
 --
--- Applied by the Go backend at startup (see internal/store.ApplySchema) and not
--- by a docker-entrypoint bind mount: Docker Desktop on Windows cannot bind-mount
+-- Applied idempotently by the Go backend at startup (internal/repo.ApplySchema) and
+-- not by a docker-entrypoint bind mount: Docker Desktop on Windows cannot bind-mount
 -- /mnt/d paths into the Linux VM.
 --
 -- Rules:
---   * exactly four tables: debate_session, debate_run, argument_unit, llm_trace_log
---   * every statement is idempotent (CREATE TABLE IF NOT EXISTS)
+--   * product tables only: decisions, decision_feedback, decision_messages
+--   * every statement is idempotent (CREATE TABLE IF NOT EXISTS / CREATE INDEX is
+--     avoided on purpose; MySQL 8.0 has no CREATE INDEX IF NOT EXISTS)
 --   * no triggers, no stored procedures, no DELIMITER statements
---   * llm_trace_log intentionally stores only token/latency metadata: prompt text,
---     API keys and request bodies must never be persisted here.
---
--- The statement splitter in internal/store handles this file as-is; keep one
--- statement per semicolon-terminated block and do not use DELIMITER.
+--   * no API key, token, prompt or Authorization header may ever be stored here
+--   * decision_feedback uses the ngram FULLTEXT parser so Chinese topic search works
+--     without a Chinese word segmenter; same-topic feedback is visible immediately.
 
-CREATE TABLE IF NOT EXISTS debate_session (
-  id                CHAR(36)      NOT NULL,
-  question_title    VARCHAR(512)  NOT NULL DEFAULT '',
-  target_quote      TEXT          NOT NULL,
-  source_url        VARCHAR(1024) NOT NULL DEFAULT '',
-  context_json      MEDIUMTEXT    NOT NULL,
-  style             VARCHAR(16)   NOT NULL DEFAULT 'auto',
-  extra_requirement VARCHAR(1024) NOT NULL DEFAULT '',
-  page_kind         VARCHAR(16)   NOT NULL DEFAULT 'unknown',
-  created_at        DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+CREATE TABLE IF NOT EXISTS decisions (
+  id             CHAR(36)      NOT NULL,
+  user_key       VARCHAR(128)  NOT NULL,
+  decision_text  TEXT          NOT NULL,
+  source_url     VARCHAR(1024) NOT NULL DEFAULT '',
+  clarify_json   MEDIUMTEXT    NOT NULL,
+  answers_json   MEDIUMTEXT    NOT NULL,
+  status         VARCHAR(24)   NOT NULL DEFAULT 'clarifying',
+  result_json    MEDIUMTEXT    NOT NULL,
+  sim_json       MEDIUMTEXT    NOT NULL,
+  outcome        VARCHAR(24)   NOT NULL DEFAULT '',
+  saved_cost_cny DECIMAL(12,2) NOT NULL DEFAULT 0,
+  free_charged   TINYINT(1)    NOT NULL DEFAULT 0,
+  created_at     DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at     DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  KEY idx_session_created (created_at)
+  KEY idx_decisions_user_created (user_key, created_at),
+  KEY idx_decisions_status_created (status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
 
-CREATE TABLE IF NOT EXISTS debate_run (
-  id            CHAR(36)     NOT NULL,
-  session_id    CHAR(36)     NOT NULL,
-  status        VARCHAR(24)  NOT NULL DEFAULT 'queued',
-  stage         VARCHAR(32)  NOT NULL DEFAULT '',
-  route         VARCHAR(32)  NOT NULL DEFAULT '',
-  xray_json     MEDIUMTEXT   NOT NULL,
-  result_json   MEDIUMTEXT   NOT NULL,
-  error_code    VARCHAR(64)  NOT NULL DEFAULT '',
-  error_message VARCHAR(1024) NOT NULL DEFAULT '',
-  zhihu_calls   INT UNSIGNED NOT NULL DEFAULT 0,
-  llm_calls     INT UNSIGNED NOT NULL DEFAULT 0,
-  cache_hit     TINYINT(1)   NOT NULL DEFAULT 0,
-  created_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  updated_at    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
-  completed_at  DATETIME(3)  NULL DEFAULT NULL,
+CREATE TABLE IF NOT EXISTS decision_feedback (
+  id                    CHAR(36)      NOT NULL,
+  decision_id           CHAR(36)      NULL DEFAULT NULL,
+  user_key              VARCHAR(128)  NOT NULL DEFAULT '',
+  topic                 VARCHAR(255)  NOT NULL DEFAULT '',
+  decision_summary      VARCHAR(1024) NOT NULL DEFAULT '',
+  verdict               VARCHAR(24)   NOT NULL DEFAULT 'worth_it',
+  usage_duration        VARCHAR(64)   NOT NULL DEFAULT '',
+  actual_exit_cost_cny  DECIMAL(12,2) NULL DEFAULT NULL,
+  exit_cost_detail      VARCHAR(1024) NOT NULL DEFAULT '',
+  hit_regret_points_json MEDIUMTEXT   NOT NULL,
+  complaint_text        TEXT          NOT NULL,
+  source                VARCHAR(16)   NOT NULL DEFAULT 'public',
+  created_at            DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  KEY idx_run_session (session_id),
-  KEY idx_run_status_created (status, created_at),
-  CONSTRAINT fk_run_session FOREIGN KEY (session_id)
-    REFERENCES debate_session (id) ON DELETE CASCADE ON UPDATE RESTRICT
+  KEY idx_feedback_decision (decision_id),
+  KEY idx_feedback_created (created_at),
+  KEY idx_feedback_verdict_created (verdict, created_at),
+  KEY idx_feedback_topic (topic),
+  FULLTEXT KEY ft_feedback_topic (topic, decision_summary, complaint_text) WITH PARSER ngram
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
 
-CREATE TABLE IF NOT EXISTS argument_unit (
-  id               CHAR(36)      NOT NULL,
-  source_url       VARCHAR(1024) NOT NULL DEFAULT '',
-  source_url_hash  CHAR(64)      NOT NULL,
-  source_title     VARCHAR(512)  NOT NULL DEFAULT '',
-  quote            TEXT          NOT NULL,
-  approach         TEXT          NOT NULL,
-  analogy          TEXT          NOT NULL,
-  tags             TEXT          NOT NULL,
-  quality_score    DECIMAL(4,3)  NOT NULL DEFAULT 0.500,
-  fact_verified    TINYINT(1)    NOT NULL DEFAULT 0,
-  evidence_type    VARCHAR(32)   NOT NULL DEFAULT '',
-  authority_level  VARCHAR(32)   NOT NULL DEFAULT '',
-  vote_up_count    INT UNSIGNED  NOT NULL DEFAULT 0,
-  source_published DATETIME(3)   NULL DEFAULT NULL,
-  created_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  updated_at       DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+CREATE TABLE IF NOT EXISTS decision_messages (
+  id             CHAR(36)     NOT NULL,
+  decision_id    CHAR(36)     NOT NULL DEFAULT '',
+  role           VARCHAR(16)  NOT NULL DEFAULT 'future_self',
+  content        TEXT         NOT NULL,
+  citations_json TEXT         NOT NULL,
+  round          TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  UNIQUE KEY uq_unit_url_hash (source_url_hash),
-  KEY idx_unit_quality_updated (quality_score, updated_at),
-  KEY idx_unit_evidence_type (evidence_type),
-  FULLTEXT KEY ft_argument (quote, approach, analogy, tags) WITH PARSER ngram
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;
-
-CREATE TABLE IF NOT EXISTS llm_trace_log (
-  id                CHAR(36)     NOT NULL,
-  run_id            CHAR(36)     NOT NULL,
-  stage             VARCHAR(32)  NOT NULL DEFAULT '',
-  model             VARCHAR(64)  NOT NULL DEFAULT '',
-  prompt_tokens     INT UNSIGNED NOT NULL DEFAULT 0,
-  completion_tokens INT UNSIGNED NOT NULL DEFAULT 0,
-  cached_tokens     INT UNSIGNED NOT NULL DEFAULT 0,
-  cache_hit         TINYINT(1)   NOT NULL DEFAULT 0,
-  ttft_ms           BIGINT       NOT NULL DEFAULT 0,
-  created_at        DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  PRIMARY KEY (id),
-  KEY idx_trace_run (run_id, created_at)
+  KEY idx_messages_decision_round (decision_id, round, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;

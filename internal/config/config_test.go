@@ -26,6 +26,20 @@ var configEnvKeys = []string{
 	"DEEPSEEK_MODEL",
 	"ZHIHU_ACCESS_SECRET",
 	"ZHIHU_MAX_CALLS",
+	"GLOBAL_MAX_CALLS",
+	"HOT_LIST_MAX_CALLS",
+	"QUESTION_MAX_CALLS",
+	"USER_DATA_MAX_CALLS",
+	"FREE_DECISION_QUOTA",
+	"DAILY_FREE_GLOBAL_CAP",
+	"ZHIHU_OAUTH_APP_ID",
+	"ZHIHU_OAUTH_APP_KEY",
+	"ZHIHU_OAUTH_REDIRECT_URI",
+	"OAUTH_STATE_TTL",
+	"SESSION_COOKIE_TTL",
+	"UID_COOKIE_TTL",
+	"COOKIE_SECURE",
+	"CORS_ORIGINS",
 	"ALLOW_DEMO_FALLBACK",
 	"LOG_LEVEL",
 	"SCHEMA_PATH",
@@ -87,6 +101,39 @@ func TestLoadDefaultsWithoutDotEnv(t *testing.T) {
 	}
 	if cfg.ZhihuMaxCalls != DefaultZhihuMaxCalls {
 		t.Errorf("ZhihuMaxCalls = %d, want %d", cfg.ZhihuMaxCalls, DefaultZhihuMaxCalls)
+	}
+	if cfg.GlobalMaxCalls != DefaultGlobalMaxCalls {
+		t.Errorf("GlobalMaxCalls = %d, want %d", cfg.GlobalMaxCalls, DefaultGlobalMaxCalls)
+	}
+	if cfg.HotListMaxCalls != DefaultHotListMaxCalls {
+		t.Errorf("HotListMaxCalls = %d, want %d", cfg.HotListMaxCalls, DefaultHotListMaxCalls)
+	}
+	if cfg.QuestionMaxCalls != DefaultQuestionMaxCalls {
+		t.Errorf("QuestionMaxCalls = %d, want %d", cfg.QuestionMaxCalls, DefaultQuestionMaxCalls)
+	}
+	if cfg.UserDataMaxCalls != DefaultUserDataMaxCalls {
+		t.Errorf("UserDataMaxCalls = %d, want %d", cfg.UserDataMaxCalls, DefaultUserDataMaxCalls)
+	}
+	if cfg.FreeDecisionQuota != DefaultFreeDecisionQuota {
+		t.Errorf("FreeDecisionQuota = %d", cfg.FreeDecisionQuota)
+	}
+	if cfg.DailyFreeGlobalCap != DefaultDailyFreeGlobalCap {
+		t.Errorf("DailyFreeGlobalCap = %d", cfg.DailyFreeGlobalCap)
+	}
+	if cfg.OAuthEnabled() {
+		t.Error("OAuthEnabled must be false without an app id/key")
+	}
+	if cfg.OAuthRedirectURI != DefaultOAuthRedirectURI {
+		t.Errorf("OAuthRedirectURI = %q", cfg.OAuthRedirectURI)
+	}
+	if cfg.CookieSecure {
+		t.Error("CookieSecure must default to false for localhost HTTP")
+	}
+	if len(cfg.CORSOrigins) == 0 {
+		t.Error("CORSOrigins must default to the local origins")
+	}
+	if cfg.SessionCookieTTL != DefaultSessionCookieTTL {
+		t.Errorf("SessionCookieTTL = %v", cfg.SessionCookieTTL)
 	}
 	if !cfg.AllowDemoFallback {
 		t.Error("AllowDemoFallback should default to true")
@@ -282,6 +329,162 @@ func TestQuotaNormalization(t *testing.T) {
 	}
 }
 
+// TestPerAPICallCaps verifies the four new budgets default correctly and can only be
+// lowered: values above the hard ceiling are clamped, never rejected.
+func TestPerAPICallCaps(t *testing.T) {
+	cases := []struct {
+		env string
+		raw string
+		def int
+		max int
+		get func(Config) int
+	}{
+		{"GLOBAL_MAX_CALLS", "99999", DefaultGlobalMaxCalls, MaxGlobalMaxCalls, func(c Config) int { return c.GlobalMaxCalls }},
+		{"HOT_LIST_MAX_CALLS", "99999", DefaultHotListMaxCalls, MaxHotListMaxCalls, func(c Config) int { return c.HotListMaxCalls }},
+		{"QUESTION_MAX_CALLS", "99999", DefaultQuestionMaxCalls, MaxQuestionMaxCalls, func(c Config) int { return c.QuestionMaxCalls }},
+		{"USER_DATA_MAX_CALLS", "99999", DefaultUserDataMaxCalls, MaxUserDataMaxCalls, func(c Config) int { return c.UserDataMaxCalls }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env+"_default", func(t *testing.T) {
+			clearConfigEnv(t)
+			cfg, err := Load(t.TempDir())
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := tc.get(cfg); got != tc.def {
+				t.Errorf("default = %d, want %d", got, tc.def)
+			}
+		})
+		t.Run(tc.env+"_capped", func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv(tc.env, tc.raw)
+			cfg, err := Load(t.TempDir())
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := tc.get(cfg); got != tc.max {
+				t.Errorf("capped = %d, want %d", got, tc.max)
+			}
+		})
+		t.Run(tc.env+"_lowered", func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv(tc.env, "3")
+			cfg, err := Load(t.TempDir())
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := tc.get(cfg); got != 3 {
+				t.Errorf("lowered = %d, want 3", got)
+			}
+		})
+	}
+}
+
+func TestFreeQuotaCaps(t *testing.T) {
+	clearConfigEnv(t)
+	t.Setenv("FREE_DECISION_QUOTA", "1000")
+	t.Setenv("DAILY_FREE_GLOBAL_CAP", "999999")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.FreeDecisionQuota != MaxFreeDecisionQuota {
+		t.Errorf("FreeDecisionQuota = %d, want cap %d", cfg.FreeDecisionQuota, MaxFreeDecisionQuota)
+	}
+	if cfg.DailyFreeGlobalCap != MaxDailyFreeGlobalCap {
+		t.Errorf("DailyFreeGlobalCap = %d, want cap %d", cfg.DailyFreeGlobalCap, MaxDailyFreeGlobalCap)
+	}
+}
+
+// TestOAuthEnabled covers the optional-OAuth matrix: only a complete app id + key
+// enables the button.
+func TestOAuthEnabled(t *testing.T) {
+	cases := []struct {
+		name string
+		id   string
+		key  string
+		want bool
+	}{
+		{"absent", "", "", false},
+		{"id_only", "app-id", "", false},
+		{"key_only", "", "app-key", false},
+		{"enabled", "app-id", "app-key", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearConfigEnv(t)
+			if tc.id != "" {
+				t.Setenv("ZHIHU_OAUTH_APP_ID", tc.id)
+			}
+			if tc.key != "" {
+				t.Setenv("ZHIHU_OAUTH_APP_KEY", tc.key)
+			}
+			cfg, err := Load(t.TempDir())
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.OAuthEnabled() != tc.want {
+				t.Errorf("OAuthEnabled = %v, want %v", cfg.OAuthEnabled(), tc.want)
+			}
+		})
+	}
+}
+
+func TestOAuthConfigFromDotEnv(t *testing.T) {
+	clearConfigEnv(t)
+	root := t.TempDir()
+	writeDotEnv(t, root,
+		"ZHIHU_OAUTH_APP_ID=dotenv-app-id",
+		"ZHIHU_OAUTH_APP_KEY=dotenv-app-key-secret",
+		"ZHIHU_OAUTH_REDIRECT_URI=https://fzs.example.com/api/v1/auth/zhihu/callback",
+		"COOKIE_SECURE=true",
+	)
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.OAuthEnabled() {
+		t.Fatal("OAuthEnabled = false with a complete app id/key")
+	}
+	if cfg.OAuthAppKey != "dotenv-app-key-secret" {
+		t.Errorf("OAuthAppKey = %q", cfg.OAuthAppKey)
+	}
+	if cfg.OAuthRedirectURI != "https://fzs.example.com/api/v1/auth/zhihu/callback" {
+		t.Errorf("OAuthRedirectURI = %q", cfg.OAuthRedirectURI)
+	}
+	if !cfg.CookieSecure {
+		t.Error("CookieSecure should be true from .env")
+	}
+	rendered := cfg.String()
+	if strings.Contains(rendered, "dotenv-app-key-secret") || strings.Contains(rendered, "dotenv-app") {
+		t.Errorf("String leaks the OAuth app key: %s", rendered)
+	}
+}
+
+func TestInvalidOAuthConfigFails(t *testing.T) {
+	cases := []struct {
+		key   string
+		value string
+	}{
+		{"ZHIHU_OAUTH_REDIRECT_URI", "ftp://127.0.0.1/callback"},
+		{"ZHIHU_OAUTH_REDIRECT_URI", "http://user:pw@127.0.0.1/callback"},
+		{"ZHIHU_OAUTH_REDIRECT_URI", "not a url"},
+		{"CORS_ORIGINS", "*"},
+		{"CORS_ORIGINS", "http://127.0.0.1:8080/app"},
+		{"SESSION_COOKIE_TTL", "not-a-duration"},
+		{"OAUTH_STATE_TTL", "1s"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.key+"="+tc.value, func(t *testing.T) {
+			clearConfigEnv(t)
+			t.Setenv(tc.key, tc.value)
+			if _, err := Load(t.TempDir()); err == nil {
+				t.Fatalf("Load with %s=%q must fail", tc.key, tc.value)
+			}
+		})
+	}
+}
+
 func TestAddrNormalization(t *testing.T) {
 	cases := []struct {
 		raw     string
@@ -405,21 +608,27 @@ func TestInvalidValuesFail(t *testing.T) {
 func TestSecretRedaction(t *testing.T) {
 	clearConfigEnv(t)
 	cfg := Config{
-		Root:              "/tmp/fanzhesou",
-		Env:               "local",
-		Addr:              "127.0.0.1:8080",
-		MySQLDSN:          "fanzhesou:mysql-super-secret@tcp(127.0.0.1:3306)/fanzhesou?parseTime=true",
-		RedisAddr:         "127.0.0.1:6379",
-		RedisPassword:     "redis-super-secret",
-		DeepSeekAPIKey:    "sk-super-secret-key-value",
-		DeepSeekBaseURL:   "https://api.deepseek.com",
-		DeepSeekModel:     "deepseek-chat",
-		ZhihuAccessSecret: "zhihu-super-secret",
-		ZhihuMaxCalls:     35,
-		AllowDemoFallback: true,
-		LogLevel:          "info",
-		SchemaPath:        "/tmp/fanzhesou/migrations/schema.sql",
-		WebDir:            "/tmp/fanzhesou/web",
+		Root:               "/tmp/fanzhesou",
+		Env:                "local",
+		Addr:               "127.0.0.1:8080",
+		MySQLDSN:           "fanzhesou:mysql-super-secret@tcp(127.0.0.1:3306)/fanzhesou?parseTime=true",
+		RedisAddr:          "127.0.0.1:6379",
+		RedisPassword:      "redis-super-secret",
+		DeepSeekAPIKey:     "sk-super-secret-key-value",
+		DeepSeekBaseURL:    "https://api.deepseek.com",
+		DeepSeekModel:      "deepseek-chat",
+		ZhihuAccessSecret:  "zhihu-super-secret",
+		ZhihuMaxCalls:      35,
+		OAuthAppID:         "oauth-app-id-value",
+		OAuthAppKey:        "oauth-app-key-super-secret",
+		OAuthRedirectURI:   "http://127.0.0.1:8080/api/v1/auth/zhihu/callback",
+		FreeDecisionQuota:  2,
+		DailyFreeGlobalCap: 200,
+		SessionCookieTTL:   DefaultSessionCookieTTL,
+		AllowDemoFallback:  true,
+		LogLevel:           "info",
+		SchemaPath:         "/tmp/fanzhesou/migrations/schema.sql",
+		WebDir:             "/tmp/fanzhesou/web",
 	}
 
 	secrets := []string{
@@ -427,8 +636,9 @@ func TestSecretRedaction(t *testing.T) {
 		"zhihu-super-secret",
 		"redis-super-secret",
 		"mysql-super-secret",
+		"oauth-app-key-super-secret",
 	}
-	fragments := []string{"sk-super", "zhihu-sup", "redis-sup", "mysql-sup"}
+	fragments := []string{"sk-super", "zhihu-sup", "redis-sup", "mysql-sup", "oauth-app-key"}
 
 	renderings := map[string]string{
 		"String":    cfg.String(),
@@ -461,6 +671,9 @@ func TestSecretRedaction(t *testing.T) {
 	}
 	if cfg.LogFields()["zhihu_access_secret"] != "***redacted***" {
 		t.Error("zhihu_access_secret must be redacted in LogFields")
+	}
+	if cfg.LogFields()["oauth_app_key"] != "***redacted***" {
+		t.Error("oauth_app_key must be redacted in LogFields")
 	}
 }
 

@@ -79,3 +79,64 @@ type QuotaItem struct {
 	TotalUsed      int64
 	RemainingQuota int64
 }
+
+// HotItem is one normalized hot_list row.
+type HotItem struct {
+	Title        string
+	URL          string // original tracking URL
+	CleanURL     string // display URL with tracking params stripped
+	ThumbnailURL string // empty when Zhihu returned none
+	Summary      string // raw summary
+	CleanSummary string // normalized summary safe for quotes
+}
+
+// HotListResponse is the normalized hot_list payload.
+type HotListResponse struct {
+	Total int
+	Items []HotItem
+}
+
+// QuestionAnswer is one normalized question_answers row.
+type QuestionAnswer struct {
+	ContentType  string // always "answer" from the official API
+	ContentToken string
+	URL          string
+	CleanURL     string
+	Summary      string
+	CleanSummary string
+}
+
+// QuestionAnswersResponse is the normalized question_answers payload.
+type QuestionAnswersResponse struct {
+	Items      []QuestionAnswer
+	IsEnd      bool
+	NextOffset int64
+	Total      int64 // Paging.Totals; may be absent (0)
+}
+
+// Favlist is one user_favlists row. URLToken is kept as a string to preserve the
+// int64 precision the official API returns.
+type Favlist struct {
+	URLToken    string
+	URL         string
+	CleanURL    string
+	Title       string
+	Description string
+	IsPublic    bool
+}
+
+// CollectionItem is one user_collections row.
+type CollectionItem struct {
+	ContentType   string
+	URL           string
+	CleanURL      string
+	Title         string
+	Summary       string
+	CleanSummary  string
+	Author        string
+	LikeCount     int
+	CommentCount  int
+	FavoriteCount int
+	CreatedAt     time.Time
+	FavTime       time.Time
+}

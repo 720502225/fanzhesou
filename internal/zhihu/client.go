@@ -19,11 +19,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -37,23 +35,36 @@ import (
 const (
 	// DefaultBaseURL is the official developer platform origin.
 	DefaultBaseURL = "https://developer.zhihu.com"
-	// DefaultLocalLimit is the product-wide hard call budget (ZHIHU_MAX_CALLS).
-	DefaultLocalLimit = 35
+	// DefaultLocalLimit is the product-wide fallback call budget per API.
+	DefaultLocalLimit = 4000
 	// DefaultTimeout is the per-request deadline.
 	DefaultTimeout = 5 * time.Second
 
-	// APIIDZhihuSearch / APIIDGlobalSearch match the quota API identifiers.
-	APIIDZhihuSearch  = "zhihu_search"
-	APIIDGlobalSearch = "global_search"
+	// Local quota counter ids (independent daily caps enforced with Redis atomics).
+	APIIDZhihuSearch       = "zhihu_search"
+	APIIDGlobalSearch      = "global_search"
+	APIIDHotList           = "hot_list"
+	APIIDQuestionDiscovery = "question_discovery"
+	APIIDUserData          = "user_data"
 
-	pathZhihuSearch  = "/api/v1/content/zhihu_search"
-	pathGlobalSearch = "/api/v1/content/global_search"
-	pathQuota        = "/api/v1/quota"
+	// Official quota ids used only for reconciliation via GET /api/v1/quota.
+	quotaIDQuestionAnswers = "question_answers"
+
+	pathZhihuSearch     = "/api/v1/content/zhihu_search"
+	pathGlobalSearch    = "/api/v1/content/global_search"
+	pathHotList         = "/api/v1/content/hot_list"
+	pathQuestionAnswers = "/api/v1/content/question_answers"
+	pathUserFavlists    = "/api/v1/user/favlists"
+	pathUserCollections = "/api/v1/user/collections"
+	pathQuota           = "/api/v1/quota"
 
 	dayLayout            = "2006-01-02"
 	defaultCount         = 10
 	maxZhihuSearchCount  = 10
 	maxGlobalSearchCount = 20
+	maxHotListCount      = 30
+	maxQuestionLimit     = 50
+	maxUserDataLimit     = 50
 	maxResponseBytes     = 4 << 20
 	maxAPIMessageRunes   = 200
 	maxQueryRunes        = 512
@@ -64,7 +75,7 @@ var retryDelay = 120 * time.Millisecond
 
 // dataAPIs are the billed endpoints. The quota endpoint is free and is not
 // counted against the business budget or Calls().
-var dataAPIs = []string{APIIDZhihuSearch, APIIDGlobalSearch}
+var dataAPIs = []string{APIIDZhihuSearch, APIIDGlobalSearch, APIIDHotList, APIIDQuestionDiscovery, APIIDUserData}
 
 // quotaLocks serializes the budget check-then-increment per shared cache, not
 // per Client. Two Client values (or more) backed by the same model.Cache share
@@ -110,8 +121,12 @@ type Options struct {
 	// Cache is the Redis/in-memory quota ledger. When nil an internal atomic
 	// counter is used.
 	Cache model.Cache
-	// LocalLimit is the hard local budget; values <= 0 default to 35.
+	// LocalLimit is the fallback hard budget per API; values <= 0 default to 4000.
 	LocalLimit int
+	// Limits overrides the per-API budgets, e.g. {"hot_list":80}. Missing or <=0
+	// entries fall back to LocalLimit. This is how ZHIHU/GLOBAL/HOT/QUESTION/
+	// USER_DATA caps become independent and non-raising.
+	Limits map[string]int
 	// Logger receives best-effort diagnostics. Never receives secrets.
 	Logger Logger
 	// Now is injectable for deterministic date buckets in tests.
@@ -126,6 +141,7 @@ type Client struct {
 	hc       *http.Client
 	cache    model.Cache
 	limit    int
+	limits   map[string]int
 	logger   Logger
 	now      func() time.Time
 	calls    atomic.Int64
@@ -139,12 +155,18 @@ func New(opts Options) *Client {
 		secret:   strings.TrimSpace(opts.AccessSecret),
 		cache:    opts.Cache,
 		limit:    opts.LocalLimit,
+		limits:   make(map[string]int, len(opts.Limits)),
 		logger:   opts.Logger,
 		now:      opts.Now,
 		budgetMu: quotaLockFor(opts.Cache),
 	}
 	if c.limit <= 0 {
 		c.limit = DefaultLocalLimit
+	}
+	for api, limit := range opts.Limits {
+		if limit > 0 {
+			c.limits[api] = limit
+		}
 	}
 	if c.now == nil {
 		c.now = time.Now
@@ -232,9 +254,6 @@ func (c *Client) Search(ctx context.Context, query string, count int) (*SearchRe
 	if err := validateQuery(query); err != nil {
 		return nil, err
 	}
-	if os.Getenv("ZP_LOG_ZHIPU_QUERIES") == "1" {
-		log.Printf("zhihu_search query=%q", query)
-	}
 	data, err := c.doData(ctx, APIIDZhihuSearch, func() (*http.Request, error) {
 		q := url.Values{}
 		q.Set("Query", query)
@@ -255,9 +274,6 @@ func (c *Client) GlobalSearch(ctx context.Context, query string, count int, sear
 	query = strings.TrimSpace(query)
 	if err := validateQuery(query); err != nil {
 		return nil, err
-	}
-	if os.Getenv("ZP_LOG_ZHIPU_QUERIES") == "1" {
-		log.Printf("global_search query=%q searchdb=%q", query, searchDB)
 	}
 	searchDB = strings.ToLower(strings.TrimSpace(searchDB))
 	switch searchDB {
@@ -282,6 +298,134 @@ func (c *Client) GlobalSearch(ctx context.Context, query string, count int, sear
 		return nil, err
 	}
 	return parseSearchResponse(data, true)
+}
+
+// HotList calls GET /api/v1/content/hot_list. It is billed against the hot_list
+// daily budget (default 80) and never paginates.
+func (c *Client) HotList(ctx context.Context, limit int) (*HotListResponse, error) {
+	data, err := c.doData(ctx, APIIDHotList, func() (*http.Request, error) {
+		q := url.Values{}
+		q.Set("Limit", strconv.Itoa(clampCount(limit, maxHotListCount, maxHotListCount)))
+		return c.newRequest(pathHotList, q)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseHotListResponse(data)
+}
+
+// QuestionAnswers calls GET /api/v1/content/question_answers with a full Zhihu
+// question URL, billed against the question_discovery daily budget (default 80).
+func (c *Client) QuestionAnswers(ctx context.Context, questionURL string, limit int) (*QuestionAnswersResponse, error) {
+	questionURL = strings.TrimSpace(questionURL)
+	if !isZhihuQuestionURL(questionURL) {
+		return nil, fmt.Errorf("%w: questionURL must be an https://www.zhihu.com/question/... URL", ErrInvalidArgument)
+	}
+	data, err := c.doData(ctx, APIIDQuestionDiscovery, func() (*http.Request, error) {
+		q := url.Values{}
+		q.Set("QuestionUrl", questionURL)
+		q.Set("Offset", "0")
+		q.Set("Limit", strconv.Itoa(clampCount(limit, 5, maxQuestionLimit)))
+		return c.newRequest(pathQuestionAnswers, q)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseQuestionAnswersResponse(data)
+}
+
+// UserFavlists calls GET /api/v1/user/favlists for the OAuth-authorized user. The
+// Access Secret stays in the Authorization header; the user's OAuth token travels
+// separately in X-OAuth-Token, as the official docs require. Billed against the
+// user_data daily budget (default 5000).
+func (c *Client) UserFavlists(ctx context.Context, oauthToken string, limit int) ([]Favlist, error) {
+	token, err := requireOAuthToken(oauthToken)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.doDataWithHeaders(ctx, APIIDUserData, map[string]string{"X-OAuth-Token": token}, func() (*http.Request, error) {
+		q := url.Values{}
+		q.Set("Limit", strconv.Itoa(clampCount(limit, 20, maxUserDataLimit)))
+		return c.newRequest(pathUserFavlists, q)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseFavlists(data)
+}
+
+// UserCollections calls GET /api/v1/user/collections with the same dual credential
+// rule as UserFavlists.
+func (c *Client) UserCollections(ctx context.Context, oauthToken string, limit int) ([]CollectionItem, error) {
+	token, err := requireOAuthToken(oauthToken)
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.doDataWithHeaders(ctx, APIIDUserData, map[string]string{"X-OAuth-Token": token}, func() (*http.Request, error) {
+		q := url.Values{}
+		q.Set("Limit", strconv.Itoa(clampCount(limit, 20, maxUserDataLimit)))
+		return c.newRequest(pathUserCollections, q)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return parseCollections(data)
+}
+
+func requireOAuthToken(token string) (string, error) {
+	token = strings.TrimSpace(token)
+	if token == "" || strings.ContainsAny(token, "\r\n\x00 \t") {
+		return "", fmt.Errorf("%w: oauth token is required", ErrInvalidArgument)
+	}
+	return token, nil
+}
+
+// isZhihuQuestionURL validates https://www.zhihu.com/question/<digits>.
+func isZhihuQuestionURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.User != nil {
+		return false
+	}
+	if u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "zhihu.com" && host != "www.zhihu.com" {
+		return false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 2 || parts[0] != "question" {
+		return false
+	}
+	if parts[1] == "" {
+		return false
+	}
+	for _, r := range parts[1] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// limitFor returns the independent daily cap of one API.
+func (c *Client) limitFor(api string) int {
+	if c == nil {
+		return 0
+	}
+	if n, ok := c.limits[api]; ok && n > 0 {
+		return n
+	}
+	return c.limit
+}
+
+// Limits returns a copy of the per-API caps, for /healthz style diagnostics.
+func (c *Client) Limits() map[string]int {
+	out := make(map[string]int, len(dataAPIs))
+	for _, api := range dataAPIs {
+		out[api] = c.limitFor(api)
+	}
+	return out
 }
 
 // Quota calls GET /api/v1/quota for every API id.
@@ -317,7 +461,7 @@ func (c *Client) QuotaFor(ctx context.Context, apiIDs ...string) ([]QuotaItem, e
 		if err != nil {
 			return nil, err
 		}
-		data, err := c.execute(ctx, req) // free call: no reservation, no Calls() bump
+		data, err := c.execute(ctx, req, nil) // free call: no reservation, no Calls() bump
 		if err == nil {
 			return parseQuotaResponse(data)
 		}
@@ -362,6 +506,12 @@ func (c *Client) LocalUsedTotal(ctx context.Context) int {
 
 // doData runs one quota-guarded data call with at most one transient retry.
 func (c *Client) doData(ctx context.Context, api string, build func() (*http.Request, error)) (json.RawMessage, error) {
+	return c.doDataWithHeaders(ctx, api, nil, build)
+}
+
+// doDataWithHeaders is doData plus extra credential headers (X-OAuth-Token). The
+// token is never logged and never appears in an error message.
+func (c *Client) doDataWithHeaders(ctx context.Context, api string, headers map[string]string, build func() (*http.Request, error)) (json.RawMessage, error) {
 	if !c.HasSecret() {
 		return nil, ErrNoSecret
 	}
@@ -380,7 +530,7 @@ func (c *Client) doData(ctx context.Context, api string, build func() (*http.Req
 			return nil, err
 		}
 		c.calls.Add(1)
-		data, err := c.execute(ctx, req)
+		data, err := c.execute(ctx, req, headers)
 		if err == nil {
 			return data, nil
 		}
@@ -392,7 +542,7 @@ func (c *Client) doData(ctx context.Context, api string, build func() (*http.Req
 			return nil, err
 		}
 		if c.logger != nil {
-			c.logger.Printf("zhihu: %s transient failure, retrying once: %v", api, err)
+			c.logger.Printf("zhihu: %s transient failure, retrying once", api)
 		}
 		select {
 		case <-ctx.Done():
@@ -403,57 +553,44 @@ func (c *Client) doData(ctx context.Context, api string, build func() (*http.Req
 	return nil, lastErr
 }
 
-// reserve enforces the hard local budget and counts one dispatch.
+// reserve enforces the independent per-API hard budget and counts one dispatch.
 //
 // The check-then-increment sequence is serialized per shared cache inside this
-// process (see quotaLockFor), so sibling queries and separate Client values
-// backed by the same model.Cache can never race through the admission check.
-// The counter is incremented right before dispatch and is never refunded: a
-// crash or timeout can only under-spend, never exceed the cap.
+// process (see quotaLockFor), so concurrent callers cannot race through the
+// admission check. The counter is incremented right before dispatch and is never
+// refunded: a crash or timeout can only under-spend, never exceed the cap.
 //
 // Counter contract: store.MemoryCache/RedisCache refuse to increment at the cap
-// and return the *current* count (equal to the pre-check value), so "no
-// increment happened" is detected with counted <= used as well as with
-// counted > limit (the literal spec semantics). The product-wide total across
-// both billed APIs is enforced too, because the night budget (35) is global.
+// and return the *current* count (equal to the pre-check value), so "no increment
+// happened" is detected with counted <= used as well as with counted > limit.
 func (c *Client) reserve(ctx context.Context, api string) error {
 	c.budgetMu.Lock()
 	defer c.budgetMu.Unlock()
 
+	limit := c.limitFor(api)
 	day := c.now().Format(dayLayout)
 	used, err := c.usedOf(ctx, day, api)
 	if err != nil {
 		return err
 	}
-	other := 0
-	for _, sibling := range dataAPIs {
-		if sibling == api {
-			continue
-		}
-		n, err := c.usedOf(ctx, day, sibling)
-		if err != nil {
-			return err
-		}
-		other += n
+	if limit <= 0 || used >= limit {
+		return &BudgetError{API: api, Day: day, Used: used + 1, Total: used + 1, Limit: limit}
 	}
-	if used >= c.limit || used+other >= c.limit {
-		return &BudgetError{API: api, Day: day, Used: used + 1, Total: used + other + 1, Limit: c.limit}
-	}
-	counted, err := c.incr(ctx, day, api)
+	counted, err := c.incr(ctx, day, api, limit)
 	if err != nil {
 		return err
 	}
-	if counted <= used || counted > c.limit || counted+other > c.limit {
-		return &BudgetError{API: api, Day: day, Used: counted, Total: counted + other, Limit: c.limit}
+	if counted <= used || counted > limit {
+		return &BudgetError{API: api, Day: day, Used: counted, Total: counted, Limit: limit}
 	}
 	return nil
 }
 
-func (c *Client) incr(ctx context.Context, day, api string) (int, error) {
+func (c *Client) incr(ctx context.Context, day, api string, limit int) (int, error) {
 	if c.cache == nil {
 		return c.counter.incr(day, api), nil
 	}
-	n, err := c.cache.IncrQuota(ctx, day, api, c.limit)
+	n, err := c.cache.IncrQuota(ctx, day, api, limit)
 	if err != nil {
 		// Fail closed: without a trustworthy counter we must not spend the
 		// hard budget. Retrieval degrades to local evidence instead.
@@ -474,8 +611,9 @@ func (c *Client) usedOf(ctx context.Context, day, api string) (int, error) {
 }
 
 // execute performs exactly one HTTP attempt and maps the response onto typed
-// errors. Headers are attached here so every retry gets a fresh timestamp.
-func (c *Client) execute(ctx context.Context, req *http.Request) (json.RawMessage, error) {
+// errors. Headers are attached here so every retry gets a fresh timestamp. Extra
+// credential headers (X-OAuth-Token) are applied last and never logged.
+func (c *Client) execute(ctx context.Context, req *http.Request, extra map[string]string) (json.RawMessage, error) {
 	op := req.URL.Path
 	reqCtx, cancel := context.WithTimeout(ctx, DefaultTimeout)
 	defer cancel()
@@ -485,6 +623,9 @@ func (c *Client) execute(ctx context.Context, req *http.Request) (json.RawMessag
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "fanzhesou/1.0 (official developer api)")
+	for k, v := range extra {
+		req.Header.Set(k, v)
+	}
 
 	resp, err := c.hc.Do(req)
 	if err != nil {

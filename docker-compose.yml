@@ -1,15 +1,13 @@
-# ZhiParry local demo infrastructure — MySQL 8.0 + Redis 7 only.
+# FanZheSou local demo infrastructure — MySQL 8.0 + Redis 7 only.
 #
-# Deliberate demo constraints (see docs/api_contract.md §6):
-#   * every service is restart: "no" (no background respawn after the demo night)
+# Deliberate demo constraints (see docs/api_contract.md):
+#   * every service is restart: "no" (no background respawn after the demo)
 #   * hard memory ceilings with memswap_limit == mem_limit (no swap growth)
 #   * 127.0.0.1-only port publishing (never exposed on the LAN)
 #   * host ports are remapped to 13306/16379 because this Windows host already has
-#     unrelated services on 3306 (PID 8172) and 6379 (PID 33820). Container-internal
-#     ports stay 3306/6379, so the SQL schema, DSNs inside containers and docs are
-#     unaffected; `.env.example` / internal/config defaults point at the host ports.
+#     unrelated services on 3306/6379. Container-internal ports stay 3306/6379.
 #   * NO schema bind mount: Docker Desktop's Linux VM cannot see /mnt/d, so the Go
-#     backend applies migrations/schema.sql itself at startup (internal/store.ApplySchema).
+#     backend applies migrations/schema.sql itself at startup (internal/repo).
 #   * credentials below are LOCAL, NON-PRODUCTION demo values required by the contract.
 #     They are not secrets; real API keys live in .env and never enter compose/images.
 #
@@ -19,30 +17,30 @@
 #     transport); do not expect the containers to be on a separate WSL-only daemon.
 #   * The Go backend MUST run as a WINDOWS executable (cross-compiled from WSL): Windows
 #     has no localhost forwarding to ports bound inside WSL, so a WSL-hosted backend is
-#     unreachable from the browser/extension. The Windows backend connects to the
-#     loopback ports published below.
+#     unreachable from the browser. The Windows backend connects to the loopback ports
+#     published below.
 #   * Host endpoints for the backend: MySQL 127.0.0.1:13306, Redis 127.0.0.1:16379.
 #
 #   docker compose up -d
 #   docker compose down          # keeps volumes
 #   docker compose down -v       # drops data
 
-name: zhiparry
+name: fanzhesou
 
 services:
   mysql:
     image: mysql:8.0.36
-    container_name: zhiparry-mysql
+    container_name: fanzhesou-mysql
     restart: "no"
     mem_limit: 384m
     memswap_limit: 384m
     ports:
       - "127.0.0.1:13306:3306"
     environment:
-      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-zhiparry_root_local_pw}"
-      MYSQL_DATABASE: "${MYSQL_DATABASE:-zhiparry}"
-      MYSQL_USER: "${MYSQL_USER:-zhiparry}"
-      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-zhiparry_local_pw}"
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-fanzhesou_root_local_pw}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-fanzhesou}"
+      MYSQL_USER: "${MYSQL_USER:-fanzhesou}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-fanzhesou_local_pw}"
       TZ: UTC
     command:
       - "--performance-schema=OFF"
@@ -75,7 +73,7 @@ services:
     volumes:
       - mysql_data:/var/lib/mysql
     networks:
-      - zhiparry
+      - fanzhesou
     logging:
       driver: json-file
       options:
@@ -85,7 +83,7 @@ services:
 
   redis:
     image: redis:7-alpine
-    container_name: zhiparry-redis
+    container_name: fanzhesou-redis
     restart: "no"
     mem_limit: 128m
     memswap_limit: 128m
@@ -114,7 +112,7 @@ services:
     volumes:
       - redis_data:/data
     networks:
-      - zhiparry
+      - fanzhesou
     logging:
       driver: json-file
       options:
@@ -123,7 +121,7 @@ services:
     stop_grace_period: 10s
 
 networks:
-  zhiparry:
+  fanzhesou:
     driver: bridge
 
 volumes:
