@@ -62,6 +62,9 @@ type Decision struct {
 
 type EvidenceCard struct {
 	N           int      `json:"n"`
+	EvidenceID  string   `json:"evidence_id,omitempty"` // P1_S2 / P1_C1 atomic sentence id
+	SourceID    string   `json:"source_id,omitempty"`   // P1 shared article id
+	Option      string   `json:"option,omitempty"`      // compare option label, empty for buy_or_not
 	ContentID   string   `json:"content_id,omitempty"`
 	Title       string   `json:"title"`
 	URL         string   `json:"url"`
@@ -78,10 +81,23 @@ type EvidenceCard struct {
 	Comments    []string `json:"comments,omitempty"`
 }
 
+type CostEvidence struct {
+	EvidenceIDs   []string `json:"evidence_ids"`
+	SupportReason string   `json:"support_reason,omitempty"`
+	UserMatch     string   `json:"user_match,omitempty"` // hit | avoided | uncertain
+	MatchReason   string   `json:"match_reason,omitempty"`
+}
+
 type RegretPoint struct {
-	Title     string `json:"title"`
-	Detail    string `json:"detail"`
-	Citations []int  `json:"citations"`
+	ID            string   `json:"id,omitempty"`
+	Option        string   `json:"option,omitempty"`
+	Title         string   `json:"title"`
+	Detail        string   `json:"detail"`
+	Citations     []int    `json:"citations"`
+	EvidenceIDs   []string `json:"evidence_ids,omitempty"`
+	SupportReason string   `json:"support_reason,omitempty"`
+	UserMatch     string   `json:"user_match,omitempty"` // hit | avoided | uncertain
+	MatchReason   string   `json:"match_reason,omitempty"`
 }
 
 type ExitCost struct {
@@ -89,6 +105,38 @@ type ExitCost struct {
 	Time   string `json:"time"`
 	Effort string `json:"effort"`
 	Notes  string `json:"notes,omitempty"`
+
+	MoneyEvidence  *CostEvidence `json:"money_evidence,omitempty"`
+	TimeEvidence   *CostEvidence `json:"time_evidence,omitempty"`
+	EffortEvidence *CostEvidence `json:"effort_evidence,omitempty"`
+}
+
+type DecisionOption struct {
+	Label    string `json:"label"`
+	Expanded string `json:"expanded,omitempty"`
+}
+
+// OptionRegret is the compare-mode display unit: one option's validated regret
+// points, cost panel and the 1-based card numbers it references.
+type OptionRegret struct {
+	Option       DecisionOption `json:"option"`
+	RegretPoints []RegretPoint  `json:"regret_points"`
+	RegretCost   ExitCost       `json:"regret_cost"`
+	CardNs       []int          `json:"card_ns,omitempty"`
+}
+
+// VerificationStats records what the v0.4 two-level verifier actually did, so
+// reports can distinguish "no gap", "one incremental round", and "honest drop".
+type VerificationStats struct {
+	Level1Rejected int      `json:"level1_rejected"`
+	Supported      int      `json:"supported"`
+	Partial        int      `json:"partial"`
+	Unsupported    int      `json:"unsupported"`
+	GapSearchUsed  bool     `json:"gap_search_used"`
+	GapQueries     []string `json:"gap_queries,omitempty"`
+	GapCalls       int      `json:"gap_calls"`
+	DroppedPoints  int      `json:"dropped_points"`
+	DroppedCosts   int      `json:"dropped_costs"`
 }
 
 type DatasetStats struct {
@@ -100,24 +148,31 @@ type DatasetStats struct {
 }
 
 type SearchResult struct {
-	DecisionID   string         `json:"decision_id"`
-	Evidence     []EvidenceCard `json:"evidence"`
-	RegretPoints []RegretPoint  `json:"regret_points"`
-	ExitCost     ExitCost       `json:"exit_cost"`
-	Dataset      DatasetStats   `json:"dataset"`
-	GeneratedAt  string         `json:"generated_at"`
-	CacheHit     bool           `json:"cache_hit"`
-	LLMCalls     int            `json:"llm_calls"`
-	ZhihuCalls   int            `json:"zhihu_calls"`
-	Degraded     bool           `json:"degraded,omitempty"`
+	DecisionID    string            `json:"decision_id"`
+	Mode          string            `json:"decision_mode,omitempty"` // buy_or_not | compare
+	CoreEntity    string            `json:"core_entity,omitempty"`
+	Options       []DecisionOption  `json:"options,omitempty"`
+	OptionRegrets []OptionRegret    `json:"option_regrets,omitempty"`
+	Summary       string            `json:"summary,omitempty"`
+	Evidence      []EvidenceCard    `json:"evidence"`
+	RegretPoints  []RegretPoint     `json:"regret_points"`
+	ExitCost      ExitCost          `json:"exit_cost"`
+	Dataset       DatasetStats      `json:"dataset"`
+	Verification  VerificationStats `json:"verification"`
+	GeneratedAt   string            `json:"generated_at"`
+	CacheHit      bool              `json:"cache_hit"`
+	LLMCalls      int               `json:"llm_calls"`
+	ZhihuCalls    int               `json:"zhihu_calls"`
+	Degraded      bool              `json:"degraded,omitempty"`
 }
 
 type SimMessage struct {
-	Role      string    `json:"role"` // user | future_self
-	Content   string    `json:"content"`
-	Citations []int     `json:"citations,omitempty"`
-	Round     int       `json:"round"`
-	CreatedAt time.Time `json:"created_at"`
+	Role        string    `json:"role"` // user | future_self
+	Content     string    `json:"content"`
+	Citations   []int     `json:"citations,omitempty"`
+	Suggestions []string  `json:"suggestions,omitempty"`
+	Round       int       `json:"round"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 type Feedback struct {

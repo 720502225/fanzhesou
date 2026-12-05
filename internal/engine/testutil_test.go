@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -400,8 +401,14 @@ const selectionJSON = `{"candidates":[
 {"title":"预算容易被低估","detail":"配件和维修是额外支出，实际总成本高于标价 [3]。","citations":[3]}
 ],"exit_cost":{"money":"二手折价和维修费用需自行核实","time":"处理周期需自行核实","effort":"清洁、打包、挂二手都要自己来","notes":"来自公开讨论和个体经验，差异很大"}}`
 
-func defaultLLMReply(system, _ string) string {
+func defaultLLMReply(system, user string) string {
 	switch {
+	case strings.Contains(system, "检索规划器"):
+		return plannerJSON(user)
+	case strings.Contains(system, "证据生成器"):
+		return generatorJSON(user)
+	case strings.Contains(system, "语义核验器"):
+		return verifierJSON(user)
 	case strings.Contains(system, "决策澄清助手"):
 		return clarifyJSON
 	case strings.Contains(system, "证据整理器"):
@@ -411,6 +418,159 @@ func defaultLLMReply(system, _ string) string {
 	default:
 		return "{}"
 	}
+}
+
+func plannerJSON(user string) string {
+	decision := between(user, "<decision>", "</decision>")
+	if strings.Contains(decision, "A卡") && strings.Contains(decision, "N卡") {
+		return `{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 后悔 踩坑","AMD Radeon 显卡 缺点 真实体验"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 后悔 踩坑","英伟达 NVIDIA RTX 显卡 缺点 真实体验"]}],"global_query":"显卡 后悔 代价 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["主要玩什么","更怕哪种后悔"]}`
+	}
+	core := "扫地机器人"
+	if strings.Contains(decision, "显卡") || strings.Contains(decision, "GTA") {
+		core = "显卡"
+	}
+	data, _ := json.Marshal(map[string]any{
+		"decision_mode": "buy_or_not",
+		"core_entity":   core,
+		"queries":       []string{core + " 后悔 劝退", core + " 踩坑 吐槽 崩溃", core + " 闲置 避雷 真实体验"},
+		"global_query":  core + " 后悔 吐槽 避雷 真实体验",
+		"exclude_noise": []string{"测评", "广告"},
+		"clarify_focus": []string{"具体使用场景", "最担心哪种代价"},
+	})
+	return string(data)
+}
+
+func generatorJSON(user string) string {
+	rawIDs := uniquePattern(user, `P[0-9]+_[SC][0-9]+`, 12)
+	ids := make([]string, 0, 4)
+	seenSource := map[string]bool{}
+	for _, id := range rawIDs {
+		source := id
+		if idx := strings.Index(id, "_"); idx > 0 {
+			source = id[:idx]
+		}
+		if seenSource[source] {
+			continue
+		}
+		seenSource[source] = true
+		ids = append(ids, id)
+		if len(ids) == 4 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		return `{}`
+	}
+	labels := optionLabels(user)
+	limit := 3
+	if len(labels) > 0 {
+		limit = 4
+	}
+	points := make([]map[string]any, 0, 4)
+	for index, id := range ids {
+		if index >= limit {
+			break
+		}
+		option := ""
+		if len(labels) > 0 {
+			option = labels[index%len(labels)]
+		}
+		points = append(points, map[string]any{
+			"id":             fmt.Sprintf("p%d", index+1),
+			"option":         option,
+			"title":          []string{"使用代价", "维护成本", "转手折价", "体验落差"}[index%4],
+			"detail":         "原句提到一个具体代价：" + id,
+			"evidence_ids":   []string{id},
+			"support_reason": "原句直接描述了这一代价。",
+			"user_match":     "uncertain",
+			"match_reason":   "用户尚未确认这一条件。",
+		})
+	}
+	costs := make([]map[string]any, 0, 3)
+	for _, kind := range []string{"money", "time", "effort"} {
+		option := ""
+		if len(labels) > 0 {
+			option = labels[0]
+		}
+		costs = append(costs, map[string]any{
+			"id":             "c-" + kind,
+			"option":         option,
+			"kind":           kind,
+			"value":          "这笔代价需自行核实",
+			"evidence_ids":   []string{ids[0]},
+			"support_reason": "原句描述了持续成本。",
+			"user_match":     "uncertain",
+			"match_reason":   "用户尚未确认这一条件。",
+		})
+	}
+	data, _ := json.Marshal(map[string]any{"points": points, "costs": costs, "summary": "真实原句指向的代价。"})
+	return string(data)
+}
+
+func verifierJSON(user string) string {
+	ids := uniquePattern(user, `id="([^"]+)"`, 20)
+	checks := make([]map[string]any, 0, len(ids))
+	for _, id := range ids {
+		checks = append(checks, map[string]any{"id": id, "status": "SUPPORTED", "reason": "原句支撑结论。", "narrowed": ""})
+	}
+	data, _ := json.Marshal(map[string]any{"checks": checks, "gap_queries": []string{}})
+	return string(data)
+}
+
+func between(s, left, right string) string {
+	start := strings.Index(s, left)
+	if start < 0 {
+		return ""
+	}
+	start += len(left)
+	end := strings.Index(s[start:], right)
+	if end < 0 {
+		return s[start:]
+	}
+	return s[start : start+end]
+}
+
+func uniquePattern(s, pattern string, limit int) []string {
+	re, err := regexp.Compile(pattern)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, limit)
+	seen := map[string]bool{}
+	for _, match := range re.FindAllStringSubmatch(s, -1) {
+		value := match[0]
+		if len(match) > 1 {
+			value = match[1]
+		}
+		if seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+		if len(out) == limit {
+			break
+		}
+	}
+	return out
+}
+
+func optionLabels(user string) []string {
+	out := make([]string, 0, 3)
+	for _, line := range strings.Split(user, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "选项：") {
+			continue
+		}
+		rest := strings.TrimPrefix(line, "选项：")
+		if idx := strings.Index(rest, "（"); idx > 0 {
+			rest = rest[:idx]
+		}
+		rest = strings.TrimSpace(rest)
+		if rest != "" {
+			out = append(out, rest)
+		}
+	}
+	return out
 }
 
 func simJSON(round int) string {

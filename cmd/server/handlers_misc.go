@@ -12,9 +12,14 @@ import (
 // include the DSN, Redis password, API keys or the OAuth app key.
 func (s *Server) handleHealth(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
-		"ok":                  true,
-		"version":             s.version,
-		"time":                s.now().UTC().Format(time.RFC3339),
+		"ok":      true,
+		"version": s.version,
+		"time":    s.now().UTC().Format(time.RFC3339),
+		// quota_date is the server's local day bucket used by the Redis quota
+		// counters. It is deliberately explicit: deriving it from the UTC
+		// timestamp in a +08:00 demo breaks the ledger right after local
+		// midnight, when the UTC date is still yesterday.
+		"quota_date":          s.now().Format("2006-01-02"),
 		"go":                  runtime.Version(),
 		"storage":             s.storageMode,
 		"cache":               s.cacheMode,

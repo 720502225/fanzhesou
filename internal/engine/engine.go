@@ -36,18 +36,23 @@ const (
 	minEvidenceCards = 3
 	maxEvidenceCards = 3
 
-	// maxZhihuCallsPerDecision is the product hard budget for one search: at most
-	// three zhihu_search dispatches plus at most two global_search dispatches.
-	maxZhihuCallsPerDecision = 5
+	// maxZhihuCallsPerDecision is the product hard budget for one search: up to
+	// six planned zhihu_search dispatches (three compare options x two angles)
+	// plus at most two global_search dispatches.
+	maxZhihuCallsPerDecision = 8
 )
 
 var (
 	// ErrInvalidDecision is returned when the decision or its text is empty.
 	ErrInvalidDecision = errors.New("engine: decision is required")
-	// ErrInvalidRound is returned for a simulator round outside 1..3.
-	ErrInvalidRound = errors.New("engine: round must be between 1 and 3")
+	// ErrInvalidRound is returned for a simulator round outside 1..10.
+	ErrInvalidRound = errors.New("engine: round must be between 1 and 10")
 	// ErrInvalidMessage is returned when the user's simulator message is empty.
 	ErrInvalidMessage = errors.New("engine: message is required")
+	// ErrSimulationBlocked is returned when the model's reply still fails the
+	// anti-slop/citation checks after one silent retry. The server reports an
+	// honest unavailable message rather than a template reply.
+	ErrSimulationBlocked = errors.New("engine: simulation reply blocked")
 	// ErrNoEvidence is returned when simulation is requested without any real
 	// evidence card to cite.
 	ErrNoEvidence = errors.New("engine: no evidence cards available")

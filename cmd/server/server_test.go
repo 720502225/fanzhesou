@@ -15,6 +15,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -28,16 +29,17 @@ import (
 )
 
 type fakeEngine struct {
-	mu         sync.Mutex
-	clarify    []model.ClarifyQuestion
-	clarifyErr error
-	result     model.SearchResult
-	searchErr  error
-	reply      string
-	citations  []int
-	simErr     error
-	lastByok   string
-	simCalls   int
+	mu          sync.Mutex
+	clarify     []model.ClarifyQuestion
+	clarifyErr  error
+	result      model.SearchResult
+	searchErr   error
+	reply       string
+	citations   []int
+	simErr      error
+	lastByok    string
+	lastAnswers []model.ClarifyAnswer
+	simCalls    int
 }
 
 func (f *fakeEngine) Clarify(context.Context, *model.Decision, string) ([]model.ClarifyQuestion, error) {
@@ -50,9 +52,10 @@ func (f *fakeEngine) Clarify(context.Context, *model.Decision, string) ([]model.
 	return f.clarify, nil
 }
 
-func (f *fakeEngine) Search(_ context.Context, d *model.Decision, _ []model.ClarifyAnswer, byok string, emit func(string, any)) (model.SearchResult, error) {
+func (f *fakeEngine) Search(_ context.Context, d *model.Decision, answers []model.ClarifyAnswer, byok string, emit func(string, any)) (model.SearchResult, error) {
 	f.mu.Lock()
 	f.lastByok = byok
+	f.lastAnswers = append([]model.ClarifyAnswer(nil), answers...)
 	f.mu.Unlock()
 	if f.searchErr != nil {
 		return model.SearchResult{}, f.searchErr
@@ -62,15 +65,15 @@ func (f *fakeEngine) Search(_ context.Context, d *model.Decision, _ []model.Clar
 	return f.result, nil
 }
 
-func (f *fakeEngine) Simulate(_ context.Context, _ *model.Decision, _ model.SearchResult, _ string, _ int, byok string) (string, []int, error) {
+func (f *fakeEngine) Simulate(_ context.Context, _ *model.Decision, _ model.SearchResult, _ string, _ int, byok string) (string, []int, []string, error) {
 	f.mu.Lock()
 	f.simCalls++
 	f.lastByok = byok
 	f.mu.Unlock()
 	if f.simErr != nil {
-		return "", nil, f.simErr
+		return "", nil, nil, f.simErr
 	}
-	return f.reply, f.citations, nil
+	return f.reply, f.citations, []string{"这个坑我能避开吗？", "展开说说"}, nil
 }
 
 type testEnv struct {
@@ -182,6 +185,51 @@ func findCookie(w *httptest.ResponseRecorder, name string) *http.Cookie {
 		}
 	}
 	return nil
+}
+
+func countSetCookies(w *httptest.ResponseRecorder, name string) int {
+	count := 0
+	for _, c := range w.Result().Cookies() {
+		if c.Name == name {
+			count++
+		}
+	}
+	return count
+}
+
+// decodeSSEEvent finds one named event in a recorded SSE body and unmarshals its
+// data payload. It lets server tests assert the real done contract instead of
+// substring-matching the whole stream.
+func decodeSSEEvent(t *testing.T, body, event string, dst any) {
+	t.Helper()
+	prefix := "event: " + event
+	for _, frame := range strings.Split(body, "\n\n") {
+		lines := strings.Split(frame, "\n")
+		eventAt := -1
+		for index, line := range lines {
+			if line == prefix {
+				eventAt = index
+				break
+			}
+		}
+		if eventAt < 0 {
+			continue
+		}
+		var data strings.Builder
+		for _, line := range lines[eventAt+1:] {
+			if strings.HasPrefix(line, "data:") {
+				data.WriteString(strings.TrimSpace(strings.TrimPrefix(line, "data:")))
+			}
+		}
+		if data.Len() == 0 {
+			continue
+		}
+		if err := json.Unmarshal([]byte(data.String()), dst); err != nil {
+			t.Fatalf("decode SSE %s: %v (frame=%q)", event, err, frame)
+		}
+		return
+	}
+	t.Fatalf("missing SSE event %q in body:\n%s", event, body)
 }
 
 func (e *testEnv) createDecision() (string, []*http.Cookie) {
@@ -402,13 +450,13 @@ func TestByokBypassesQuotaAndNeverLeaks(t *testing.T) {
 	}
 }
 
-func TestSimulateThreeRoundCap(t *testing.T) {
+func TestSimulateTenRoundCapPersistsHistoryAndSuggestions(t *testing.T) {
 	env := newTestEnv(t, nil, nil)
 	d, cookies := env.createDecision()
 	if w := env.search(d, cookies, nil); w.Code != http.StatusOK {
 		t.Fatalf("search status = %d", w.Code)
 	}
-	for round := 1; round <= 3; round++ {
+	for round := 1; round <= 10; round++ {
 		w := env.do(httpRequest{
 			method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
 			body:    fmt.Sprintf(`{"message":"我该退吗","round":%d}`, round),
@@ -421,16 +469,135 @@ func TestSimulateThreeRoundCap(t *testing.T) {
 		if !strings.Contains(body, "event: token") || !strings.Contains(body, "event: done") {
 			t.Fatalf("round %d missing token/done: %s", round, body)
 		}
-		if !strings.Contains(body, "citations_done") {
-			t.Fatalf("round %d missing citations_done: %s", round, body)
+		var done simulateDone
+		decodeSSEEvent(t, body, "done", &done)
+		if done.Round != round {
+			t.Fatalf("round %d done.round = %d", round, done.Round)
+		}
+		if done.Reply != env.engine.reply {
+			t.Fatalf("round %d done.reply = %q, want %q", round, done.Reply, env.engine.reply)
+		}
+		if len(done.Suggestions) != 2 || done.Suggestions[0] == "" || done.Suggestions[1] == "" {
+			t.Fatalf("round %d done.suggestions = %v, want 2 non-empty chips", round, done.Suggestions)
+		}
+		if len(done.Citations) != 1 || done.Citations[0] != 1 || !done.CitationsDone {
+			t.Fatalf("round %d citations = %v citations_done=%v", round, done.Citations, done.CitationsDone)
+		}
+
+		messages, err := env.store.ListMessages(context.Background(), d)
+		if err != nil {
+			t.Fatalf("round %d ListMessages: %v", round, err)
+		}
+		if len(messages) != round*2 {
+			t.Fatalf("round %d persisted %d messages, want %d", round, len(messages), round*2)
+		}
+	}
+	// The server must persist both the user turn and the future-self turn,
+	// including citations/suggestions, and mirror them into Decision.SimJSON.
+	messages, err := env.store.ListMessages(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ListMessages after ten rounds: %v", err)
+	}
+	if len(messages) != 20 {
+		t.Fatalf("persisted %d messages after ten rounds, want 20", len(messages))
+	}
+	for index, message := range messages {
+		wantRound := index/2 + 1
+		wantRole := "user"
+		if index%2 == 1 {
+			wantRole = "future_self"
+		}
+		if message.Role != wantRole || message.Round != wantRound {
+			t.Fatalf("message %d = role:%q round:%d, want role:%q round:%d", index, message.Role, message.Round, wantRole, wantRound)
+		}
+		if message.Content == "" {
+			t.Fatalf("message %d has empty content", index)
+		}
+		if message.Role == "future_self" {
+			if len(message.Suggestions) != 2 || len(message.Citations) != 1 || message.Citations[0] != 1 {
+				t.Fatalf("future_self round %d not persisted with citations/suggestions: %+v", message.Round, message)
+			}
+		}
+	}
+	decision, err := env.store.GetDecision(context.Background(), d, "")
+	if err != nil {
+		t.Fatalf("GetDecision: %v", err)
+	}
+	if decision.Status != model.DecisionSimulated {
+		t.Fatalf("decision status = %q, want %q", decision.Status, model.DecisionSimulated)
+	}
+	var mirrored []model.SimMessage
+	if err := json.Unmarshal([]byte(decision.SimJSON), &mirrored); err != nil {
+		t.Fatalf("Decision.SimJSON: %v", err)
+	}
+	if len(mirrored) != len(messages) {
+		t.Fatalf("Decision.SimJSON has %d messages, store has %d", len(mirrored), len(messages))
+	}
+
+	w := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+		body: `{"message":"第十一轮","round":11}`, cookies: cookies,
+	})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("11th round status = %d, want 409", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "round_limit") {
+		t.Fatalf("11th round body = %s, want round_limit", w.Body.String())
+	}
+	afterCap, err := env.store.ListMessages(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ListMessages after cap: %v", err)
+	}
+	if len(afterCap) != 20 {
+		t.Fatalf("11th round persisted %d messages, want 20", len(afterCap))
+	}
+}
+
+func TestSimulateDerivesRoundFromPersistedHistory(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	d, cookies := env.createDecision()
+	if w := env.search(d, cookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("search status = %d", w.Code)
+	}
+	for wantRound := 1; wantRound <= 2; wantRound++ {
+		w := env.do(httpRequest{
+			method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+			body:    `{"message":"我该退吗"}`,
+			cookies: cookies,
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("round %d status = %d body=%s", wantRound, w.Code, w.Body.String())
+		}
+		var done simulateDone
+		decodeSSEEvent(t, w.Body.String(), "done", &done)
+		if done.Round != wantRound {
+			t.Fatalf("omitted round derived %d, want %d", done.Round, wantRound)
+		}
+		messages, err := env.store.ListMessages(context.Background(), d)
+		if err != nil {
+			t.Fatalf("round %d ListMessages: %v", wantRound, err)
+		}
+		if len(messages) != wantRound*2 {
+			t.Fatalf("round %d persisted %d messages, want %d", wantRound, len(messages), wantRound*2)
 		}
 	}
 	w := env.do(httpRequest{
 		method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
-		body: `{"message":"第四轮","round":4}`, cookies: cookies,
+		body:    `{"message":"跳一轮","round":4}`,
+		cookies: cookies,
 	})
-	if w.Code != http.StatusConflict {
-		t.Fatalf("4th round status = %d, want 409", w.Code)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("non-contiguous round status = %d, want 400", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "bad_round") {
+		t.Fatalf("non-contiguous round body = %s, want bad_round", w.Body.String())
+	}
+	messages, err := env.store.ListMessages(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ListMessages after bad round: %v", err)
+	}
+	if len(messages) != 4 {
+		t.Fatalf("bad round persisted %d messages, want 4", len(messages))
 	}
 }
 
@@ -655,5 +822,130 @@ func TestSearchBeforeEngineIsNotReady(t *testing.T) {
 	server.Router().ServeHTTP(search, r)
 	if search.Code != http.StatusServiceUnavailable {
 		t.Fatalf("search without engine = %d", search.Code)
+	}
+}
+
+// TestNoCookieSearchResolvesIdentityOnce is the Q-1 regression: a no-cookie
+// request used to resolve identity twice (once in the handler, once in
+// getDecision), emit two fzs_uid cookies and split ownership/quota. Search and
+// simulate must mint exactly one anonymous owner, fail closed on another
+// owner's decision, and never charge the fresh identity.
+func TestNoCookieSearchResolvesIdentityOnce(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	decisionID, _ := env.createDecision() // owned by a different anon cookie
+
+	w := env.search(decisionID, nil, nil)
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("no-cookie search on another owner's decision = %d, want 404 body=%s", w.Code, w.Body.String())
+	}
+	if got := countSetCookies(w, config.UIDCookieName); got != 1 {
+		t.Fatalf("no-cookie search set %d fzs_uid cookies, want exactly 1", got)
+	}
+	uid := findCookie(w, config.UIDCookieName)
+	if uid == nil || uid.Value == "" {
+		t.Fatal("no-cookie search must mint one fzs_uid cookie")
+	}
+
+	// The ownership failure happened before Charge, so the fresh anonymous owner
+	// still has the full free quota (no split/double charge).
+	q := env.do(httpRequest{method: http.MethodGet, path: "/api/v1/quota/me", cookies: []*http.Cookie{uid}})
+	var state model.QuotaState
+	if err := json.Unmarshal(q.Body.Bytes(), &state); err != nil {
+		t.Fatalf("quota json: %v body=%s", err, q.Body.String())
+	}
+	if state.Remaining != env.cfg.FreeDecisionQuota {
+		t.Fatalf("fresh identity quota = %+v, want remaining %d", state, env.cfg.FreeDecisionQuota)
+	}
+
+	sim := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + decisionID + "/simulate",
+		body: `{"message":"我该退吗","round":1}`,
+	})
+	if sim.Code != http.StatusNotFound {
+		t.Fatalf("no-cookie simulate on another owner's decision = %d, want 404 body=%s", sim.Code, sim.Body.String())
+	}
+	if got := countSetCookies(sim, config.UIDCookieName); got != 1 {
+		t.Fatalf("no-cookie simulate set %d fzs_uid cookies, want exactly 1", got)
+	}
+}
+
+// TestBYOKHeaderStrippedOnEveryEndpoint proves the router-level middleware hands
+// handlers only the validated context value and never the raw header, so
+// clarify/archive/feedback/hot/auth cannot forward X-DeepSeek-Key.
+func TestBYOKHeaderStrippedOnEveryEndpoint(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	const key = "sk-test-secret-key-123456"
+	var headerAfter, contextKey string
+	var hadContext bool
+	env.router.POST("/api/v1/__byok_probe", func(c *gin.Context) {
+		headerAfter = c.Request.Header.Get("X-DeepSeek-Key")
+		if value, ok := c.Get(byokContextKey); ok {
+			contextKey, _ = value.(string)
+			hadContext = true
+		}
+		c.Status(http.StatusNoContent)
+	})
+
+	w := env.do(httpRequest{method: http.MethodPost, path: "/api/v1/__byok_probe",
+		headers: map[string]string{"X-DeepSeek-Key": key}})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("probe status = %d", w.Code)
+	}
+	if headerAfter != "" {
+		t.Fatalf("raw X-DeepSeek-Key reached the handler: %q", headerAfter)
+	}
+	if !hadContext || contextKey != key {
+		t.Fatalf("validated BYOK context = %q/%v, want the key", contextKey, hadContext)
+	}
+
+	// An invalid key is stripped as well and must not be promoted to context.
+	headerAfter, contextKey, hadContext = "", "", false
+	w = env.do(httpRequest{method: http.MethodPost, path: "/api/v1/__byok_probe",
+		headers: map[string]string{"X-DeepSeek-Key": "short"}})
+	if w.Code != http.StatusNoContent {
+		t.Fatalf("invalid-key probe status = %d", w.Code)
+	}
+	if headerAfter != "" {
+		t.Fatalf("invalid raw key reached the handler: %q", headerAfter)
+	}
+	if hadContext || contextKey != "" {
+		t.Fatalf("invalid key was promoted to context: %q/%v", contextKey, hadContext)
+	}
+}
+
+// TestOversizedQuestionIDIsCapped covers a client-supplied question_id that is
+// far longer than any server-generated q1..q3 id. It must be truncated to a
+// UTF-8-safe bound before prompts/persistence, without panicking.
+func TestOversizedQuestionIDIsCapped(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	decisionID, cookies := env.createDecision()
+	longID := strings.Repeat("问", 400)
+	body, err := json.Marshal(map[string]any{
+		"answers": []map[string]string{{"question_id": longID, "chip": "全亏"}},
+	})
+	if err != nil {
+		t.Fatalf("marshal request: %v", err)
+	}
+	w := env.do(httpRequest{method: http.MethodPost,
+		path: "/api/v1/decisions/" + decisionID + "/search",
+		body: string(body), cookies: cookies})
+	if w.Code != http.StatusOK {
+		t.Fatalf("oversized question_id search = %d body=%s", w.Code, w.Body.String())
+	}
+	env.engine.mu.Lock()
+	answers := append([]model.ClarifyAnswer(nil), env.engine.lastAnswers...)
+	env.engine.mu.Unlock()
+	if len(answers) != 1 {
+		t.Fatalf("engine answers = %+v, want 1", answers)
+	}
+	got := answers[0].QuestionID
+	if !utf8.ValidString(got) {
+		t.Fatalf("capped question_id is not valid UTF-8: %q", got)
+	}
+	if runeLen(got) > maxQuestionIDRunes {
+		t.Fatalf("capped question_id has %d runes, want <= %d", runeLen(got), maxQuestionIDRunes)
+	}
+	if runeLen(got) <= 100 {
+		t.Fatalf("question_id was rejected instead of capped: %q", got)
 	}
 }

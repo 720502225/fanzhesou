@@ -112,8 +112,8 @@ func TestClarifyPreprobeCachesZhihuAndReusesIt(t *testing.T) {
 	if got := zhihuFake.callCount(); got != 1 {
 		t.Errorf("second clarify spent extra zhihu quota: calls=%d", got)
 	}
-	if got := llm.callCount(); got != 1 {
-		t.Errorf("second clarify missed clarify cache: llm calls=%d", got)
+	if got := llm.callCount(); got != 2 {
+		t.Errorf("second clarify missed clarify cache: llm calls=%d, want 2 (planner+clarify from first call)", got)
 	}
 	if !meta2.PreprobeCacheHit {
 		t.Error("second clarify should report preprobe cache hit")

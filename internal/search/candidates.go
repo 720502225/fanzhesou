@@ -95,6 +95,7 @@ func candidateFromSource(item SourceItem) (Candidate, bool) {
 	comments := clampComments(item.Comments)
 	base := Candidate{
 		ContentID:    strings.TrimSpace(item.ContentID),
+		Option:       strings.TrimSpace(item.Option),
 		Title:        title,
 		URL:          strings.TrimSpace(item.URL),
 		Comments:     comments,

@@ -30,7 +30,7 @@ import (
 type Engine interface {
 	Clarify(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, error)
 	Search(ctx context.Context, decision *model.Decision, answers []model.ClarifyAnswer, byokKey string, emit func(string, any)) (model.SearchResult, error)
-	Simulate(ctx context.Context, decision *model.Decision, result model.SearchResult, message string, round int, byokKey string) (reply string, citations []int, err error)
+	Simulate(ctx context.Context, decision *model.Decision, result model.SearchResult, message string, round int, byokKey string) (reply string, citations []int, suggestions []string, err error)
 }
 
 // ErrEngineUnavailable is returned by the placeholder when F2 is not linked yet.
@@ -46,8 +46,8 @@ func (notReadyEngine) Clarify(context.Context, *model.Decision, string) ([]model
 func (notReadyEngine) Search(context.Context, *model.Decision, []model.ClarifyAnswer, string, func(string, any)) (model.SearchResult, error) {
 	return model.SearchResult{}, ErrEngineUnavailable
 }
-func (notReadyEngine) Simulate(context.Context, *model.Decision, model.SearchResult, string, int, string) (string, []int, error) {
-	return "", nil, ErrEngineUnavailable
+func (notReadyEngine) Simulate(context.Context, *model.Decision, model.SearchResult, string, int, string) (string, []int, []string, error) {
+	return "", nil, nil, ErrEngineUnavailable
 }
 
 // Deps is everything the HTTP layer needs. All fields except Config are fakeable.
@@ -135,7 +135,7 @@ func (s *Server) buildRouter() *gin.Engine {
 	r := gin.New()
 	r.RedirectTrailingSlash = false
 	r.HandleMethodNotAllowed = false
-	r.Use(s.recovery(), s.securityHeaders(), s.cors(), s.bodyLimit(), s.ipRateLimit())
+	r.Use(s.recovery(), s.byokMiddleware(), s.securityHeaders(), s.cors(), s.bodyLimit(), s.ipRateLimit())
 
 	r.GET("/healthz", s.handleHealth)
 	r.GET("/api/v1/healthz", s.handleHealth)
@@ -284,6 +284,8 @@ func (s *Server) ipRateLimit() gin.HandlerFunc {
 
 // ---- identity / cookies ----
 
+const identityContextKey = "fzs.identity"
+
 type identity struct {
 	UserKey  string
 	UID      string
@@ -292,13 +294,24 @@ type identity struct {
 }
 
 // currentIdentity resolves the Zhihu session first, then the anonymous cookie,
-// creating fzs_uid on first contact.
+// creating fzs_uid on first contact. The result is cached on the Gin context so
+// every request resolves identity exactly once: a later call can neither emit a
+// second fzs_uid cookie nor split ownership/quota between two anonymous users.
 func (s *Server) currentIdentity(c *gin.Context) identity {
-	if sess, ok, err := s.sessions.Load(c.Request.Context(), cookieValue(c, config.SessionCookieName)); err == nil && ok {
-		return identity{UserKey: "zhihu:" + sess.UID, UID: sess.UID, Session: sess, LoggedIn: true}
+	if cached, ok := c.Get(identityContextKey); ok {
+		if ident, ok := cached.(identity); ok {
+			return ident
+		}
 	}
-	uid := s.ensureUID(c)
-	return identity{UserKey: "anon:" + uid, UID: uid}
+	var ident identity
+	if sess, ok, err := s.sessions.Load(c.Request.Context(), cookieValue(c, config.SessionCookieName)); err == nil && ok {
+		ident = identity{UserKey: "zhihu:" + sess.UID, UID: sess.UID, Session: sess, LoggedIn: true}
+	} else {
+		uid := s.ensureUID(c)
+		ident = identity{UserKey: "anon:" + uid, UID: uid}
+	}
+	c.Set(identityContextKey, ident)
+	return ident
 }
 
 func (s *Server) ensureUID(c *gin.Context) string {
@@ -374,43 +387,78 @@ func (s *Server) clearStateCookie(c *gin.Context) {
 
 // ---- helpers ----
 
-// byokKey reads and immediately deletes X-DeepSeek-Key. The value is never logged,
-// echoed, persisted or attached to an error.
-func byokKey(c *gin.Context) (string, bool) {
-	key := strings.TrimSpace(c.GetHeader("X-DeepSeek-Key"))
-	c.Request.Header.Del("X-DeepSeek-Key")
-	if key == "" {
-		return "", false
+const byokContextKey = "fzs.byok"
+
+// byokMiddleware extracts X-DeepSeek-Key exactly once, keeps only the validated
+// value on the request context, and always removes the raw header. Endpoints
+// that never use BYOK (clarify/archive/feedback/hot/auth) therefore cannot
+// forward it to an LLM, a log or a proxy.
+func (s *Server) byokMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		raw := strings.TrimSpace(c.GetHeader("X-DeepSeek-Key"))
+		c.Request.Header.Del("X-DeepSeek-Key")
+		if key := validBYOKKey(raw); key != "" {
+			c.Set(byokContextKey, key)
+		}
+		c.Next()
 	}
+}
+
+// validBYOKKey is the single validation contract for a user-supplied DeepSeek
+// key: 8..512 printable ASCII bytes. Invalid keys are treated as absent.
+func validBYOKKey(key string) string {
 	if len(key) < 8 || len(key) > 512 {
-		return "", false
+		return ""
 	}
 	for _, r := range key {
 		if r < 0x21 || r > 0x7e {
-			return "", false
+			return ""
 		}
 	}
-	return key, true
+	return key
 }
 
+// byokKey reads the validated key from the request context. The header is also
+// deleted here as defense in depth for a handler mounted without the middleware.
+// The value is never logged, echoed, persisted or attached to an error.
+func byokKey(c *gin.Context) (string, bool) {
+	if value, ok := c.Get(byokContextKey); ok {
+		if key, ok := value.(string); ok && key != "" {
+			return key, true
+		}
+	}
+	raw := strings.TrimSpace(c.GetHeader("X-DeepSeek-Key"))
+	c.Request.Header.Del("X-DeepSeek-Key")
+	key := validBYOKKey(raw)
+	return key, key != ""
+}
+
+// getDecision resolves identity once for handlers that only need the decision.
 func (s *Server) getDecision(c *gin.Context) (*model.Decision, identity, bool) {
+	ident := s.currentIdentity(c)
+	d, ok := s.getDecisionFor(c, ident)
+	return d, ident, ok
+}
+
+// getDecisionFor loads a decision for an already-resolved identity. Callers that
+// resolved identity themselves use this to avoid the Q-1 double resolution.
+func (s *Server) getDecisionFor(c *gin.Context, ident identity) (*model.Decision, bool) {
 	id := c.Param("id")
 	if strings.TrimSpace(id) == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_request", "message": "缺少决策 id"})
-		return nil, identity{}, false
+		return nil, false
 	}
-	ident := s.currentIdentity(c)
 	d, err := s.store.GetDecision(c.Request.Context(), id, ident.UserKey)
 	if err != nil {
 		if errors.Is(err, repo.ErrNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"code": "not_found", "message": "决策不存在或不属于当前用户"})
-			return nil, ident, false
+			return nil, false
 		}
 		s.logger.Error("get decision failed", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"code": "storage_error", "message": "读取决策失败"})
-		return nil, ident, false
+		return nil, false
 	}
-	return d, ident, true
+	return d, true
 }
 
 func fileExists(p string) bool {

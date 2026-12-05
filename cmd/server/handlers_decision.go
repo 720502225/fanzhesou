@@ -151,9 +151,9 @@ func sanitizeClarifyQuestions(in []model.ClarifyQuestion) []model.ClarifyQuestio
 
 func fallbackClarifyQuestions() []model.ClarifyQuestion {
 	return []model.ClarifyQuestion{
-		{ID: "q1", Text: "如果三个月后想退出，你能收回多少成本？", Chips: []string{"基本全亏", "能回一半", "几乎无损"}, AllowExtra: true},
+		{ID: "q1", Text: "如果之后反悔，你大概会亏多少？", Chips: []string{"基本全亏", "能回一半", "几乎无损"}, AllowExtra: true},
 		{ID: "q2", Text: "这笔支出最坏会影响你哪个部分？", Chips: []string{"现金流", "时间和精力", "居住空间"}, AllowExtra: true},
-		{ID: "q3", Text: "你现在更在意哪种成本？", Chips: []string{"钱", "时间", "心情"}, AllowExtra: true},
+		{ID: "q3", Text: "你现在更在意哪种反悔代价？", Chips: []string{"钱", "时间", "折腾"}, AllowExtra: true},
 	}
 }
 

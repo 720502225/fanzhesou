@@ -61,6 +61,7 @@ CREATE TABLE IF NOT EXISTS decision_messages (
   role           VARCHAR(16)  NOT NULL DEFAULT 'future_self',
   content        TEXT         NOT NULL,
   citations_json TEXT         NOT NULL,
+  suggestions_json TEXT       NULL,
   round          TINYINT UNSIGNED NOT NULL DEFAULT 0,
   created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),

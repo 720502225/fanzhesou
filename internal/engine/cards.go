@@ -15,7 +15,7 @@ import (
 // numbered candidate sentences, decides which candidates are real regret, names
 // the exact sentence id to quote, and composes the 3-4 regret points plus the
 // exit cost. The model never rewrites a quote; Go extracts the named id verbatim.
-var selectionSystemPrompt = `你是“反着搜”的证据整理器。你只根据给定的候选来源和编号句子，挑出真实后悔经历，并整理后悔点与退出成本。
+var selectionSystemPrompt = `你是“反着搜”的证据整理器。你只根据给定的候选来源和编号句子，挑出真实后悔经历，并整理后悔点与反悔代价。
 
 硬性规则：
 1. 只输出JSON对象，不要Markdown、不要解释。
@@ -260,7 +260,7 @@ func buildSelectionUserPrompt(
 	}
 	b.WriteString("\n")
 	b.WriteString(selectionExample)
-	b.WriteString("\n请输出候选判定、3-4条后悔点和退出成本。")
+	b.WriteString("\n请输出候选判定、3-4条后悔点和反悔代价。")
 	return b.String()
 }
 

@@ -30,6 +30,7 @@ type SplitSentence struct {
 // SourceKind is then zhihu_comment.
 type Candidate struct {
 	Key          string // stable AI-facing id: k1..kn
+	Option       string // compare option label, empty for buy_or_not
 	ContentID    string
 	Title        string
 	URL          string
@@ -55,6 +56,7 @@ type Candidate struct {
 // this package importing a network client.
 type SourceItem struct {
 	ContentID string
+	Option    string
 	Title     string
 	URL       string
 	Body      string
@@ -93,6 +95,37 @@ var reviewWords = []string{
 	"优惠券", "国补", "领券", "618", "双11", "双十一", "购物节", "红黑榜",
 }
 
+// reviewTitlePhrases are conservative guide/report markers that are decisive in
+// a title but too ambiguous in a body ("深度体验后我后悔了" is a genuine regret
+// post, "深度体验报告" is a commercial roundup). They catch the Zhihu shopping
+// guides that otherwise leak in as evidence: "2026年10月显卡选购推荐",
+// "26年3月,什么显卡值得买?(含天梯图)", "…深度体验报告|…为什么首选滚筒洗地?".
+var reviewTitlePhrases = []string{
+	"选购推荐", "显卡选购", "装机推荐", "天梯图",
+	"深度体验报告", "体验报告", "首选",
+	// Personal-sounding roundups still sell products: "…买什么好?十年铲屎经验
+	// 自用推荐…" is a multi-product buying guide, not a regret post.
+	"自用推荐", "买什么好", "必入推荐", "什么值得买",
+	// "…照着功能适配选不踩坑(附…实测推荐)" is a roundup even though it uses
+	// a friendly, first-person voice.
+	"实测推荐",
+}
+
+// reviewBodyWords are too common in a title ("后悔清单") to reject on their own,
+// but three together in the body are a buying-guide signature. The QA contract
+// counts the same vocabulary, so backend and gate agree.
+var reviewBodyWords = []string{"选购", "指南", "清单"}
+
+// reviewTitlePairs catch "...什么…值得买" / "...哪款…值得买" buying-guide
+// questions without excluding a neutral "这件东西值得买吗" personal thread.
+var reviewTitlePairs = [][2]string{
+	{"值得买", "什么"},
+	{"值得买", "哪款"},
+	{"值得买", "哪个"},
+	{"值得买", "怎么选"},
+	{"值得买", "推荐"},
+}
+
 // adPhrases are unambiguous commercial disclosures. Any single occurrence makes
 // the item an ad, regardless of how many review words it also carries.
 var adPhrases = []string{
@@ -126,7 +159,30 @@ func IsReviewOrAd(title, body string) bool {
 			bodyHits++
 		}
 	}
+	for _, word := range reviewBodyWords {
+		if strings.Contains(body, word) {
+			bodyHits++
+		}
+	}
+	if reviewTitleHit(title) {
+		titleHits++
+	}
 	return titleHits >= 1 || bodyHits >= 2
+}
+
+// reviewTitleHit applies the conservative title-only guide markers.
+func reviewTitleHit(title string) bool {
+	for _, phrase := range reviewTitlePhrases {
+		if strings.Contains(title, phrase) {
+			return true
+		}
+	}
+	for _, pair := range reviewTitlePairs {
+		if strings.Contains(title, pair[0]) && strings.Contains(title, pair[1]) {
+			return true
+		}
+	}
+	return false
 }
 
 var (

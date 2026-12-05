@@ -164,6 +164,48 @@ var technicalDefineNouns = []string{
 	"结构体", "枚举", "泛型", "宏", "表", "索引", "状态机", "回调",
 }
 
+// AISlopMatch returns the first blocked phrase/rule found in s, or "" when the
+// text is clean. It is diagnostic only: ContainsAISlop remains authoritative and
+// callers must not treat the human-readable label as a parser.
+func AISlopMatch(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return ""
+	}
+	for _, phrase := range typeAExact {
+		if phrase == "我们先把事实对齐" {
+			if typeARegex[3].re.MatchString(s) {
+				return phrase
+			}
+			continue
+		}
+		if strings.Contains(s, phrase) {
+			return phrase
+		}
+	}
+	if containsPleaseDefineSlop(s) {
+		return "请先定义"
+	}
+	for _, rule := range typeARegex {
+		if rule.re.MatchString(s) {
+			return "regex:" + rule.re.String()
+		}
+	}
+	for _, rule := range typeBPhrases {
+		if phrasePresent(s, rule.phrase, rule.notBefore, rule.notAfter) {
+			return rule.phrase
+		}
+	}
+	for _, rule := range typeBRegex {
+		if rule.re.MatchString(s) {
+			return "regex:" + rule.re.String()
+		}
+	}
+	if containsStandaloneStable(s) {
+		return "稳"
+	}
+	return ""
+}
+
 // ContainsAISlop reports whether s contains one of the blocked phrases.
 func ContainsAISlop(s string) bool {
 	if strings.TrimSpace(s) == "" {

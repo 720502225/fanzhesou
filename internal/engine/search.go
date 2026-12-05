@@ -78,45 +78,40 @@ func (s *Service) Search(ctx context.Context, decision *model.Decision, answers 
 		return model.SearchResult{}, err
 	}
 	now := s.now()
-	topic := deriveTopic(decision.DecisionText)
-	facets := answerFacets(answers)
-
+	plan, plannerCalls, _ := s.planDecision(ctx, decision, answers, byokKey, "search")
+	topic := plan.CoreEntity
 	dataset := s.dataset(ctx, topic, emit)
 	if err := ctx.Err(); err != nil {
 		return model.SearchResult{}, err
 	}
+	emitEvent(emit, "plan", planEventFor(plan))
 
-	key := searchCacheKey(decision.DecisionText, answers)
+	key := searchCacheKeyV04(decision.DecisionText, answers, plan)
 	if cached, ok := s.loadCachedSearch(ctx, key, dataset); ok {
 		cached.DecisionID = decision.ID
+		cached.LLMCalls = 0
+		cached.ZhihuCalls = 0
 		emitCachedSearchEvents(emit, cached)
 		return cached, nil
 	}
 
-	// Report progress immediately for every caller; a follower then blocks on the
-	// shared flight while its own SSE heartbeats keep the connection alive.
-	emitStage(emit, "zhihu", "running", "知乎反向搜索", "真实后悔角度")
+	emitStage(emit, "zhihu", "running", "知乎反向搜索", planSearchDetail(plan))
 	emitStage(emit, "global", "running", "全网实时信息", "用户吐槽与踩坑")
 
 	var leader bool
-	flightKey := retrievalFlightKey(topic, answers)
-	// singleflight.Group collapses concurrent identical cold retrievals: the
-	// leader performs one Zhihu/global/LLM fan-out and followers reuse its result
-	// with cache_hit=true and zero upstream calls.
+	flightKey := retrievalFlightKeyV04(plan, answers)
 	value, err, _ := s.flight.Do(flightKey, func() (any, error) {
 		leader = true
 		flightExecutions.Add(1)
-		// Double-check the cache inside the flight: a caller may have joined just
-		// after another leader finished and wrote its result.
 		if cached, ok := s.loadCachedSearch(ctx, key, dataset); ok {
-			return &funnelResult{result: cached, fromCache: true}, nil
+			return &funnelResultV04{result: cached, first: cached}, nil
 		}
-		return s.runFunnel(ctx, decision, answers, topic, facets, dataset, now, byokKey, emit)
+		return s.runFunnelV04(ctx, decision, answers, plan, dataset, now, byokKey, emit)
 	})
 	if err != nil {
 		return model.SearchResult{}, err
 	}
-	flight, ok := value.(*funnelResult)
+	flight, ok := value.(*funnelResultV04)
 	if !ok || flight == nil {
 		return model.SearchResult{}, errors.New("engine: empty search result")
 	}
@@ -124,40 +119,112 @@ func (s *Service) Search(ctx context.Context, decision *model.Decision, answers 
 	out := cloneSearchResult(flight.result)
 	out.DecisionID = decision.ID
 	out.Dataset = cloneDataset(dataset)
+	out.LLMCalls += plannerCalls
 	switch {
-	case flight.fromCache:
+	case flight.first.GeneratedAt == out.GeneratedAt && !leader:
 		out.CacheHit = true
 		out.LLMCalls = 0
 		out.ZhihuCalls = 0
 	case !leader:
-		// A follower spent no upstream call and no LLM dispatch of its own. From
-		// the user's perspective this is a cache hit: the same result was reused.
 		out.CacheHit = true
 		out.LLMCalls = 0
 		out.ZhihuCalls = 0
 		flightFollowers.Add(1)
-		flightCallsAvoided.Add(int64(flight.zhihuSearchCalls + flight.globalCalls + flight.llmCalls))
-	}
-
-	verifyDetail := "引用、URL、年份与数字均通过确定性校验"
-	if flight.fallbackUsed {
-		verifyDetail = "未通过校验的文本已用卡片摘要保守替代"
-	}
-	switch {
-	case flight.fromCache:
-		emitCachedSearchEvents(emit, out)
-	case !leader:
-		emitFollowerSearchEvents(emit, out)
+		flightCallsAvoided.Add(int64(flight.result.ZhihuCalls + flight.result.LLMCalls))
+	case flight.gapUsed:
+		// The first pass already emitted accepted evidence; append only the gap.
+		emitStage(emit, "compose", "done", "整理后悔点与反悔代价", "第一轮已通过校验，增量补搜仅追加新结论")
+		emitStage(emit, "verify", "running", "语义核验", "补搜后复核新结论")
+		emitFirstPass(emit, flight.first)
+		emitGapAppend(emit, flight.first, out)
+		emitStage(emit, "verify", "done", "语义核验", verifyV04Detail(out.Verification))
 	default:
-		// runFunnel already emitted the fetch stages and compose running.
-		emitStage(emit, "compose", "done", "整理后悔点与退出成本", composeDetail(flight.llmCalls, len(out.Evidence)))
-		emitStage(emit, "verify", "running", "引用与数字核验", "")
-		emitStage(emit, "verify", "done", "引用与数字核验", verifyDetail)
-		emitEvent(emit, "evidence", evidenceEvent{Cards: out.Evidence})
-		emitEvent(emit, "regret", regretEvent{Points: out.RegretPoints})
-		emitEvent(emit, "exit_cost", out.ExitCost)
+		emitStage(emit, "compose", "done", "整理后悔点与反悔代价", composeV04Detail(out.LLMCalls, len(out.Evidence)))
+		emitStage(emit, "verify", "running", "语义核验", "")
+		emitFirstPass(emit, out)
+		emitStage(emit, "verify", "done", "语义核验", verifyV04Detail(out.Verification))
+	}
+	if !leader {
+		emitCachedSearchEvents(emit, out)
+	}
+	if len(out.Evidence) > 0 {
+		if data, err := json.Marshal(out); err == nil {
+			s.cacheSet(ctx, key, data, searchCacheTTL)
+		}
 	}
 	return out, nil
+}
+
+func emitFirstPass(emit func(event string, data any), result model.SearchResult) {
+	if len(result.Evidence) == 0 {
+		return
+	}
+	emitEvent(emit, "evidence", evidenceEvent{Cards: result.Evidence})
+	emitEvent(emit, "regret", regretEvent{Points: result.RegretPoints})
+	emitEvent(emit, "exit_cost", result.ExitCost)
+	if strings.TrimSpace(result.Summary) != "" {
+		emitEvent(emit, "summary", summaryEvent{Summary: result.Summary, Mode: result.Mode})
+	}
+}
+
+func emitGapAppend(emit func(event string, data any), first, final model.SearchResult) {
+	// The incremental round re-runs the minimum-cover build. Card numbers are
+	// not stable across that rebuild: a new gap sentence can take N6 while an
+	// old cost card moves to N7. Appending only cards whose N is new therefore
+	// leaves stale cards at N6/N7 and makes the new points cite the wrong cells.
+	// Refresh the complete lists instead; the web client merges by N/ID.
+	if len(final.Evidence) > 0 {
+		emitEvent(emit, "evidence_append", evidenceAppendEvent{Cards: final.Evidence, Replace: true})
+	}
+	if len(final.RegretPoints) > 0 {
+		emitEvent(emit, "regret_append", regretAppendEvent{Points: final.RegretPoints, Replace: true})
+	}
+	emitEvent(emit, "exit_cost", final.ExitCost)
+	if strings.TrimSpace(final.Summary) != "" {
+		emitEvent(emit, "summary", summaryEvent{Summary: final.Summary, Mode: final.Mode})
+	}
+}
+
+func composeV04Detail(llmCalls, evidenceCount int) string {
+	if evidenceCount == 0 {
+		return "没有可用真实来源，不生成后悔点"
+	}
+	if llmCalls > 0 {
+		return fmt.Sprintf("DeepSeek %d 次，含规划/生成/语义核验", llmCalls)
+	}
+	return "未调用 AI，按候选句确定性选取"
+}
+
+func verifyV04Detail(stats model.VerificationStats) string {
+	if stats.GapSearchUsed {
+		return fmt.Sprintf("已核验：支持 %d / 收窄 %d / 丢弃 %d；补搜 %d 次，仅追加增量", stats.Supported, stats.Partial, stats.Unsupported, stats.GapCalls)
+	}
+	return fmt.Sprintf("已核验：支持 %d / 收窄 %d / 丢弃 %d", stats.Supported, stats.Partial, stats.Unsupported)
+}
+
+func planSearchDetail(plan QueryPlan) string {
+	if plan.isCompare() {
+		return "对比检索 · " + strings.Join(plan.optionLabels(), " vs ")
+	}
+	return "单方案反搜 · " + plan.CoreEntity
+}
+
+func emitPlan(emit func(event string, data any), plan QueryPlan) {
+	emitEvent(emit, "plan", planEventFor(plan))
+}
+
+func planEventFor(plan QueryPlan) planEvent {
+	options, _ := plan.summaryModel()
+	queries := make([]string, 0)
+	seen := map[string]bool{}
+	for _, query := range plan.queries() {
+		if query.Query == "" || seen[query.Query] {
+			continue
+		}
+		seen[query.Query] = true
+		queries = append(queries, query.Query)
+	}
+	return planEvent{Mode: plan.Mode, CoreEntity: plan.CoreEntity, Options: options, Queries: queries, ExcludeNoise: plan.ExcludeNoise}
 }
 
 func composeDetail(llmCalls, evidenceCount int) string {
@@ -173,18 +240,21 @@ func composeDetail(llmCalls, evidenceCount int) string {
 func emitCachedSearchEvents(emit func(event string, data any), result model.SearchResult) {
 	emitStage(emit, "zhihu", "skipped", "知乎反向搜索", "6小时缓存命中")
 	emitStage(emit, "global", "skipped", "全网实时信息", "6小时缓存命中")
-	emitStage(emit, "compose", "done", "整理后悔点与退出成本", "使用缓存结果")
-	emitStage(emit, "verify", "done", "引用与数字核验", "缓存结果已通过校验")
+	emitStage(emit, "compose", "done", "整理后悔点与反悔代价", "使用缓存结果")
+	emitStage(emit, "verify", "done", "语义核验", "缓存结果已通过两级校验")
 	emitEvent(emit, "evidence", evidenceEvent{Cards: result.Evidence})
 	emitEvent(emit, "regret", regretEvent{Points: result.RegretPoints})
 	emitEvent(emit, "exit_cost", result.ExitCost)
+	if strings.TrimSpace(result.Summary) != "" {
+		emitEvent(emit, "summary", summaryEvent{Summary: result.Summary, Mode: result.Mode})
+	}
 }
 
 func emitFollowerSearchEvents(emit func(event string, data any), result model.SearchResult) {
 	detail := "并发合并：复用同主题正在进行的上游检索，本次未新增调用"
 	emitStage(emit, "zhihu", "skipped", "知乎反向搜索", detail)
 	emitStage(emit, "global", "skipped", "全网实时信息", detail)
-	emitStage(emit, "compose", "done", "整理后悔点与退出成本", "并发合并：复用同主题结果")
+	emitStage(emit, "compose", "done", "整理后悔点与反悔代价", "并发合并：复用同主题结果")
 	emitStage(emit, "verify", "done", "引用与数字核验", "复用结果已通过校验")
 	emitEvent(emit, "evidence", evidenceEvent{Cards: result.Evidence})
 	emitEvent(emit, "regret", regretEvent{Points: result.RegretPoints})
@@ -216,14 +286,50 @@ func cloneSearchResult(in model.SearchResult) model.SearchResult {
 		}
 		out.Evidence[index] = card
 	}
-	out.RegretPoints = make([]model.RegretPoint, len(in.RegretPoints))
-	for index, point := range in.RegretPoints {
+	out.RegretPoints = cloneRegretPoints(in.RegretPoints)
+	out.Options = append([]model.DecisionOption(nil), in.Options...)
+	out.OptionRegrets = make([]model.OptionRegret, len(in.OptionRegrets))
+	for index, option := range in.OptionRegrets {
+		option.RegretPoints = cloneRegretPoints(option.RegretPoints)
+		option.RegretCost = cloneExitCost(option.RegretCost)
+		option.CardNs = append([]int(nil), option.CardNs...)
+		out.OptionRegrets[index] = option
+	}
+	out.ExitCost = cloneExitCost(in.ExitCost)
+	out.Dataset = cloneDataset(in.Dataset)
+	out.Verification.GapQueries = append([]string(nil), in.Verification.GapQueries...)
+	return out
+}
+
+func cloneRegretPoints(in []model.RegretPoint) []model.RegretPoint {
+	out := make([]model.RegretPoint, len(in))
+	for index, point := range in {
 		if point.Citations != nil {
 			point.Citations = append([]int(nil), point.Citations...)
 		}
-		out.RegretPoints[index] = point
+		point.EvidenceIDs = append([]string(nil), point.EvidenceIDs...)
+		out[index] = point
 	}
-	out.Dataset = cloneDataset(in.Dataset)
+	return out
+}
+
+func cloneExitCost(in model.ExitCost) model.ExitCost {
+	out := in
+	if in.MoneyEvidence != nil {
+		copy := *in.MoneyEvidence
+		copy.EvidenceIDs = append([]string(nil), in.MoneyEvidence.EvidenceIDs...)
+		out.MoneyEvidence = &copy
+	}
+	if in.TimeEvidence != nil {
+		copy := *in.TimeEvidence
+		copy.EvidenceIDs = append([]string(nil), in.TimeEvidence.EvidenceIDs...)
+		out.TimeEvidence = &copy
+	}
+	if in.EffortEvidence != nil {
+		copy := *in.EffortEvidence
+		copy.EvidenceIDs = append([]string(nil), in.EffortEvidence.EvidenceIDs...)
+		out.EffortEvidence = &copy
+	}
 	return out
 }
 
@@ -233,6 +339,39 @@ func cloneDataset(in model.DatasetStats) model.DatasetStats {
 		out.Quotes = append([]string(nil), in.Quotes...)
 	}
 	return out
+}
+
+func retrievalFlightKeyV04(plan QueryPlan, answers []model.ClarifyAnswer) string {
+	normalized := make([]string, 0, len(answers))
+	for _, answer := range answers {
+		normalized = append(normalized, answer.QuestionID+"\x1f"+answer.Chip+"\x1f"+answer.Extra)
+	}
+	sort.Strings(normalized)
+	parts := append([]string{"flight-v4", plan.Mode, plan.CoreEntity, strings.Join(plan.optionLabels(), "|")}, normalized...)
+	return cacheKey("engine:flight:v4:", parts...)
+}
+
+func searchCacheKeyV04(decisionText string, answers []model.ClarifyAnswer, plan QueryPlan) string {
+	parts := make([]string, 0, len(answers)+8)
+	queries := make([]string, 0, 6)
+	for _, query := range plan.queries() {
+		queries = append(queries, query.Option+"\x1f"+query.Query)
+	}
+	// The plan's actual queries are part of the key: the planner can return the
+	// same labels but different angles, and an old cached card set must not mask
+	// a retrieval/classifier fix. Version bumped for the v0.4 evidence fixes.
+	parts = append(parts, "search-v9", decisionText, plan.Mode, plan.CoreEntity,
+		strings.Join(plan.optionLabels(), "|"),
+		strings.Join(queries, "|"),
+		plan.GlobalQuery,
+		strings.Join(plan.ExcludeNoise, "|"))
+	normalized := make([]string, 0, len(answers))
+	for _, answer := range answers {
+		normalized = append(normalized, answer.QuestionID+"\x1f"+answer.Chip+"\x1f"+answer.Extra)
+	}
+	sort.Strings(normalized)
+	parts = append(parts, normalized...)
+	return cacheKey("engine:search:v9:", parts...)
 }
 
 // retrievalFlightKey dedupes concurrent cold retrievals by the shared decision
@@ -289,7 +428,7 @@ func (s *Service) runFunnel(
 		return funnel, nil
 	}
 
-	emitStage(emit, "compose", "running", "整理后悔点与退出成本", fmt.Sprintf("%d 个候选来源", len(candidates)))
+	emitStage(emit, "compose", "running", "整理后悔点与反悔代价", fmt.Sprintf("%d 个候选来源", len(candidates)))
 	composed := s.selectEvidence(ctx, decision, answers, candidates, dataset, byokKey, now)
 	if err := ctx.Err(); err != nil {
 		return nil, err

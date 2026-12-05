@@ -328,9 +328,10 @@ func (s *MySQLStore) SaveMessageFor(ctx context.Context, decisionID string, m *m
 	execCtx, cancel := opCtx(ctx)
 	defer cancel()
 	_, err := s.db.ExecContext(execCtx, `INSERT INTO decision_messages
-		(id, decision_id, role, content, citations_json, round, created_at)
-		VALUES (?,?,?,?,?,?,?)`,
-		uuid.NewString(), decisionID, m.Role, m.Content, jsonInts(m.Citations), m.Round, nowUTC())
+		(id, decision_id, role, content, citations_json, suggestions_json, round, created_at)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		uuid.NewString(), decisionID, m.Role, m.Content, jsonInts(m.Citations),
+		jsonStrings(m.Suggestions), m.Round, nowUTC())
 	if err != nil {
 		return fmt.Errorf("repo: save message: %w", err)
 	}
@@ -343,7 +344,7 @@ func (s *MySQLStore) ListMessages(ctx context.Context, decisionID string) ([]mod
 	}
 	execCtx, cancel := opCtx(ctx)
 	defer cancel()
-	rows, err := s.db.QueryContext(execCtx, `SELECT role, content, citations_json, round, created_at
+	rows, err := s.db.QueryContext(execCtx, `SELECT role, content, citations_json, suggestions_json, round, created_at
 		FROM decision_messages WHERE decision_id = ? ORDER BY round ASC, created_at ASC, id ASC`,
 		strings.TrimSpace(decisionID))
 	if err != nil {
@@ -354,15 +355,17 @@ func (s *MySQLStore) ListMessages(ctx context.Context, decisionID string) ([]mod
 	for rows.Next() {
 		var (
 			role, content, citationsRaw string
+			suggestionsRaw              sql.NullString
 			round                       int
 			createdAt                   = nowUTC()
 		)
-		if err := rows.Scan(&role, &content, &citationsRaw, &round, &createdAt); err != nil {
+		if err := rows.Scan(&role, &content, &citationsRaw, &suggestionsRaw, &round, &createdAt); err != nil {
 			return nil, fmt.Errorf("repo: scan message: %w", err)
 		}
 		out = append(out, model.SimMessage{
 			Role: role, Content: content, Citations: parseJSONInts(citationsRaw),
-			Round: round, CreatedAt: createdAt,
+			Suggestions: parseJSONStrings(suggestionsRaw.String),
+			Round:       round, CreatedAt: createdAt,
 		})
 	}
 	if err := rows.Err(); err != nil {

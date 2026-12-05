@@ -55,8 +55,8 @@ func TestClarifyShapeSelfHealAndCache(t *testing.T) {
 	if _, err := svc.Clarify(context.Background(), testDecision("想买一台扫地机器人，预算三千，租房"), ""); err != nil {
 		t.Fatalf("cached Clarify: %v", err)
 	}
-	if got := llm.callCount(); got != 1 {
-		t.Fatalf("LLM calls = %d, want 1 (second Clarify should hit cache)", got)
+	if got := llm.callCount(); got != 2 {
+		t.Fatalf("LLM calls = %d, want 2 (planner + clarify; second call cache-hit)", got)
 	}
 }
 
@@ -79,8 +79,8 @@ func TestClarifyFallsBackToScenarioBank(t *testing.T) {
 			t.Errorf("fallback question is low quality: %q", question.Text)
 		}
 	}
-	if got := llm.callCount(); got != 1 {
-		t.Fatalf("LLM calls = %d, want 1", got)
+	if got := llm.callCount(); got != 2 {
+		t.Fatalf("LLM calls = %d, want 2 (planner + clarify fallback)", got)
 	}
 }
 

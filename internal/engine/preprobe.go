@@ -97,8 +97,11 @@ var preprobeClauseSuffixes = []string{
 // clarifyPreprobe runs the bounded pre-probe. On a cache hit it avoids the
 // zhihu call entirely and still refreshes the live feedback complaints so the
 // prompt reflects same-topic feedback submitted since the cached search.
-func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string) preprobeOutcome {
-	topic := preprobeCoreTopic(decisionText)
+func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan QueryPlan) preprobeOutcome {
+	topic := plan.CoreEntity
+	if topic == "" {
+		topic = preprobeCoreTopic(decisionText)
+	}
 	out := preprobeOutcome{Topic: topic}
 
 	if items, ok := s.loadPreprobeItems(ctx, decisionText); ok {
@@ -129,7 +132,7 @@ func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string) prep
 	if s.deps.Zhihu != nil && s.deps.Zhihu.HasSecret() {
 		searchCh = make(chan preprobeSearchResult, 1)
 		go func() {
-			resp, err := s.deps.Zhihu.Search(probeCtx, preprobeQuery(topic), preprobeSearchCount)
+			resp, err := s.deps.Zhihu.Search(probeCtx, plan.preprobeQuery(), preprobeSearchCount)
 			result := preprobeSearchResult{ok: err == nil && resp != nil, err: err}
 			if result.ok {
 				result.items = resp.Items
@@ -366,7 +369,7 @@ func buildRegretSignals(items []zhihu.Item, feedback []model.Feedback) string {
 		}
 		entry := "- [同主题反馈] " + text
 		if note := clampText(preprobePlainText(item.ExitCostDetail), 60); note != "" && !strings.Contains(text, note) {
-			entry += "（退出成本：" + note + "）"
+			entry += "（反悔代价：" + note + "）"
 		}
 		feedbackEntries = append(feedbackEntries, entry)
 	}

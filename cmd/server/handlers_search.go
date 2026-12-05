@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"fanzhesou/internal/engine"
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/quota"
 )
@@ -21,6 +22,11 @@ type searchRequest struct {
 	Regenerate         bool                  `json:"regenerate"`
 }
 
+// maxQuestionIDRunes bounds a client-supplied clarification question id before
+// it is echoed into prompts or persisted. The server's own ids are q1..q3, so
+// 128 runes is already generous; the cap is UTF-8 safe.
+const maxQuestionIDRunes = 128
+
 type searchMeta struct {
 	DecisionID     string `json:"decision_id"`
 	Mode           string `json:"mode"`
@@ -29,13 +35,18 @@ type searchMeta struct {
 }
 
 type searchDone struct {
-	DecisionID     string `json:"decision_id"`
-	EvidenceCount  int    `json:"evidence_count"`
-	CacheHit       bool   `json:"cache_hit"`
-	ElapsedMS      int64  `json:"elapsed_ms"`
-	LLMCalls       int    `json:"llm_calls"`
-	ZhihuCalls     int    `json:"zhihu_calls"`
-	QuotaRemaining int    `json:"quota_remaining"`
+	DecisionID     string                  `json:"decision_id"`
+	EvidenceCount  int                     `json:"evidence_count"`
+	CacheHit       bool                    `json:"cache_hit"`
+	ElapsedMS      int64                   `json:"elapsed_ms"`
+	LLMCalls       int                     `json:"llm_calls"`
+	ZhihuCalls     int                     `json:"zhihu_calls"`
+	QuotaRemaining int                     `json:"quota_remaining"`
+	Mode           string                  `json:"decision_mode,omitempty"`
+	Options        []model.DecisionOption  `json:"options,omitempty"`
+	OptionRegrets  []model.OptionRegret    `json:"option_regrets,omitempty"`
+	Summary        string                  `json:"summary,omitempty"`
+	Verification   model.VerificationStats `json:"verification"`
 }
 
 func engineUnavailable(e Engine) bool {
@@ -62,7 +73,7 @@ func (s *Server) handleSearch(c *gin.Context) {
 		return
 	}
 	for i := range req.Answers {
-		req.Answers[i].QuestionID = strings.TrimSpace(req.Answers[i].QuestionID)
+		req.Answers[i].QuestionID = truncateRunes(strings.TrimSpace(req.Answers[i].QuestionID), maxQuestionIDRunes)
 		req.Answers[i].Chip = truncateRunes(strings.TrimSpace(req.Answers[i].Chip), 80)
 		req.Answers[i].Extra = truncateRunes(strings.TrimSpace(req.Answers[i].Extra), 300)
 	}
@@ -76,9 +87,11 @@ func (s *Server) handleSearch(c *gin.Context) {
 		return
 	}
 
-	// All 402/quota/auth checks happen before the first SSE byte.
+	// All 402/quota/auth checks happen before the first SSE byte. Identity is
+	// resolved once and reused for the decision lookup so a no-cookie request
+	// cannot mint two fzs_uid cookies or charge a different owner.
 	ident := s.currentIdentity(c)
-	d, _, ok := s.getDecision(c)
+	d, ok := s.getDecisionFor(c, ident)
 	if !ok {
 		return
 	}
@@ -164,6 +177,11 @@ func (s *Server) handleSearch(c *gin.Context) {
 			LLMCalls:       result.LLMCalls,
 			ZhihuCalls:     result.ZhihuCalls,
 			QuotaRemaining: remaining,
+			Mode:           result.Mode,
+			Options:        result.Options,
+			OptionRegrets:  result.OptionRegrets,
+			Summary:        result.Summary,
+			Verification:   result.Verification,
 		})
 	}
 }
@@ -181,17 +199,18 @@ type simulateMeta struct {
 }
 
 type simulateDone struct {
-	Round          int    `json:"round"`
-	Reply          string `json:"reply"`
-	Citations      []int  `json:"citations"`
-	CitationsDone  bool   `json:"citations_done"`
-	QuotaRemaining int    `json:"quota_remaining"`
+	Round          int      `json:"round"`
+	Reply          string   `json:"reply"`
+	Citations      []int    `json:"citations"`
+	Suggestions    []string `json:"suggestions"`
+	CitationsDone  bool     `json:"citations_done"`
+	QuotaRemaining int      `json:"quota_remaining"`
 }
 
-const maxSimulationRounds = 3
+const maxSimulationRounds = 10
 
-// handleSimulate streams one round of the 3-round future-self simulation. It never
-// charges quota: the round cap is the limit.
+// handleSimulate streams one free-form future-self Agent turn. It never charges
+// quota: the 10-round cap is the limit.
 func (s *Server) handleSimulate(c *gin.Context) {
 	ctx := c.Request.Context()
 	if engineUnavailable(s.engine) {
@@ -211,7 +230,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 
 	key, byok := byokKey(c)
 	ident := s.currentIdentity(c)
-	d, _, ok := s.getDecision(c)
+	d, ok := s.getDecisionFor(c, ident)
 	if !ok {
 		return
 	}
@@ -227,7 +246,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 		}
 	}
 	if futureSelf >= maxSimulationRounds {
-		c.JSON(http.StatusConflict, gin.H{"code": "round_limit", "message": "这个决策已经聊满 3 轮了，可以先看看归档"})
+		c.JSON(http.StatusConflict, gin.H{"code": "round_limit", "message": "这个决策已经聊满 10 轮了，可以先看看归档"})
 		return
 	}
 	round := req.Round
@@ -270,11 +289,15 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	defer stream.close()
 	_ = stream.send("meta", simulateMeta{DecisionID: d.ID, Round: round, Mode: mode})
 
-	reply, citations, simErr := s.engine.Simulate(ctx, d, result, message, round, key)
+	reply, citations, suggestions, simErr := s.engine.Simulate(ctx, d, result, message, round, key)
 	if simErr != nil {
 		s.logger.Warn("simulate failed", "decision_id", d.ID, "error", simErr)
+		msg := "对话服务暂时不可用，请重试"
+		if !errors.Is(simErr, engine.ErrLLMUnavailable) && !errors.Is(simErr, engine.ErrSimulationBlocked) {
+			msg = "这一轮没有回复成功，请重试"
+		}
 		_ = stream.send("error", errorEvent{
-			Code: "simulate_failed", Message: "未来的自己暂时没接上话，可以再试一次", Retryable: true,
+			Code: "simulate_failed", Message: msg, Retryable: true,
 			QuotaRemaining: intPtr(remaining),
 		})
 		return
@@ -287,7 +310,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 
 	if ms, ok := s.store.(messageStore); ok {
 		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{
-			Role: "future_self", Content: reply, Citations: citations, Round: round,
+			Role: "future_self", Content: reply, Citations: citations, Suggestions: suggestions, Round: round,
 		}); err != nil {
 			s.logger.Warn("save reply failed", "decision_id", d.ID, "error", err)
 		}
@@ -311,7 +334,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	}
 
 	_ = stream.send("done", simulateDone{
-		Round: round, Reply: reply, Citations: citations, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,
+		Round: round, Reply: reply, Citations: citations, Suggestions: suggestions, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,
 	})
 }
 

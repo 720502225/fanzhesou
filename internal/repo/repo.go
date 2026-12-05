@@ -102,6 +102,10 @@ func New(ctx context.Context, dsn, schemaPath string) (model.ProductStore, strin
 			return NewMemoryStore(), ModeMemory
 		}
 	}
+	if err := ensureSuggestionsColumn(ctx, db); err != nil {
+		_ = db.Close()
+		return NewMemoryStore(), ModeMemory
+	}
 	return &MySQLStore{db: db}, ModeMySQL
 }
 
@@ -126,6 +130,10 @@ func NewMySQL(ctx context.Context, dsn, schemaPath string) (*MySQLStore, error) 
 			_ = db.Close()
 			return nil, err
 		}
+	}
+	if err := ensureSuggestionsColumn(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
 	}
 	return &MySQLStore{db: db}, nil
 }

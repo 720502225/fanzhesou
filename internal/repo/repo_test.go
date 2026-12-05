@@ -190,11 +190,11 @@ func TestMemoryMessages(t *testing.T) {
 	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Content: "你好", Round: 1}); err != nil {
 		t.Fatalf("SaveMessageFor: %v", err)
 	}
-	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Content: "后悔了", Citations: []int{1}, Round: 1}); err != nil {
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Content: "后悔了", Citations: []int{1}, Suggestions: []string{"这个坑我能避开吗？", "展开说说"}, Round: 1}); err != nil {
 		t.Fatalf("SaveMessageFor: %v", err)
 	}
 	msgs, err := s.ListMessages(ctx, d.ID)
-	if err != nil || len(msgs) != 2 || len(msgs[1].Citations) != 1 {
+	if err != nil || len(msgs) != 2 || len(msgs[1].Citations) != 1 || len(msgs[1].Suggestions) != 2 {
 		t.Fatalf("ListMessages = %+v, %v", msgs, err)
 	}
 	// The interface method without a decision id must not crash.

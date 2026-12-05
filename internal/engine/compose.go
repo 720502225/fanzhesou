@@ -69,7 +69,7 @@ func formatDatasetForPrompt(dataset model.DatasetStats) string {
 		return "暂无同主题反馈。不要编造任何统计数字。"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "共 %d 条同主题反馈；后悔比例 %.2f；平均退出成本 %.0f 元。\n", dataset.Total, dataset.RegretRatio, dataset.AvgExitCostCNY)
+	fmt.Fprintf(&b, "共 %d 条同主题反馈；后悔比例 %.2f；平均反悔代价 %.0f 元。\n", dataset.Total, dataset.RegretRatio, dataset.AvgExitCostCNY)
 	for _, quote := range dataset.Quotes {
 		b.WriteString("原话：")
 		b.WriteString(truncateRunes(quote, 100))
@@ -340,7 +340,7 @@ func fallbackExitCost(dataset model.DatasetStats, cards []model.EvidenceCard) mo
 		Notes:  "金额与周期来自公开讨论或同主题反馈，个体差异大；缺少证据的项已标需自行核实。",
 	}
 	if dataset.Total > 0 && dataset.AvgExitCostCNY > 0 {
-		cost.Money = fmt.Sprintf("同主题反馈平均退出成本约%.0f元（%d条样本）", dataset.AvgExitCostCNY, dataset.Total)
+		cost.Money = fmt.Sprintf("同主题反馈平均反悔代价约%.0f元（%d条样本）", dataset.AvgExitCostCNY, dataset.Total)
 	}
 	haystack := ""
 	for _, card := range cards {
@@ -402,7 +402,7 @@ func buildEvidenceCorpus(decisionText string, answers []model.ClarifyAnswer, car
 		}
 	}
 	if dataset.Total > 0 {
-		fmt.Fprintf(&b, "同主题反馈 %d 条 后悔比例 %.2f 平均退出成本 %.0f元 %.2f %.0f\n",
+		fmt.Fprintf(&b, "同主题反馈 %d 条 后悔比例 %.2f 平均反悔代价 %.0f元 %.2f %.0f\n",
 			dataset.Total, dataset.RegretRatio, dataset.AvgExitCostCNY, dataset.AvgExitCostCNY, dataset.AvgExitCostCNY)
 		for _, quote := range dataset.Quotes {
 			b.WriteString(quote)

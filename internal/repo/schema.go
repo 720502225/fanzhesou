@@ -34,6 +34,27 @@ func ApplySchema(ctx context.Context, db *sql.DB, schemaPath string) error {
 	return nil
 }
 
+// ensureSuggestionsColumn upgrades an existing demo database in place. New
+// databases get the column from schema.sql; the information_schema check keeps
+// startup idempotent without relying on MySQL-version-specific ADD IF NOT EXISTS.
+func ensureSuggestionsColumn(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages' AND column_name = 'suggestions_json'`).Scan(&count); err != nil {
+		return fmt.Errorf("repo: inspect message columns: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE decision_messages ADD COLUMN suggestions_json TEXT NULL`); err != nil {
+		return fmt.Errorf("repo: add suggestions_json: %w", err)
+	}
+	return nil
+}
+
 // SplitStatements splits a MySQL script on top-level semicolons while respecting
 // single/double-quoted strings, backticks and MySQL comments. DELIMITER is not
 // supported on purpose: the schema must stay statement-per-semicolon.

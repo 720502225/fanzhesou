@@ -17,6 +17,13 @@ func TestIsReviewOrAdClassifiesCommercialContent(t *testing.T) {
 		{"被种草了这台洗地机", "闭眼入不亏。"},
 		{"真实体验", "这篇是导购视角，也提到了推荐榜和选购指南。"},
 		{"真实体验", "本文为广告，商务合作请联系。"},
+		{"2026年10月显卡选购推荐 - 知乎", "本期从参数和价格聊聊几张卡。"},
+		{"26年3月,什么显卡值得买?(含天梯图) - 知乎", "先看天梯图再决定。"},
+		{"科沃斯T90S Pro扫地机器人深度体验报告|扫拖机器人为什么首选滚筒洗地?", "品牌方提供了样机。"},
+		{"2026 扫地机器人哪款值得买", "看完就知道怎么选。"},
+		{"铲屎官除毛大作战!扫地机器人、空气净化器、除螨仪买什么好?十年铲屎经验自用推荐,2024年末必入推荐!", "真实体验分享。"},
+		{"2024 年末家电必入推荐", "都是自用好物。"},
+		{"第一次买扫地机,别被“高参数”忽悠了!教你分清有用和噱头,照着功能适配选不踩坑(附科沃斯、石头、云鲸扫地机器人实测推荐)", "选购时先看指南，再对照清单。"},
 	}
 	for _, item := range review {
 		if !IsReviewOrAd(item.title, item.body) {
@@ -32,6 +39,9 @@ func TestIsReviewOrAdClassifiesCommercialContent(t *testing.T) {
 		{"宿舍神器？用了一个月就吃灰", "当初看测评觉得不错，结果清理一次要半小时。"},
 		{"别再信商家的宣传", "导购只会说参数，我买回来才发现噪音大、耗材贵。"},
 		{"4000 元预算的教训", "预算超支，配件和维修都是额外支出。"},
+		{"扫地机器人值得买吗？我自己踩过的坑", "买了半年，清理和耗材比想象中麻烦。"},
+		{"深度体验三个月，我后悔买早了", "基站清洗和滚刷缠毛都要自己动手，时间成本不低。"},
+		{"自用三个月后，我说说真实后悔点", "自用推荐谈不上，只是记录清理和耗材的麻烦。"},
 	}
 	for _, item := range genuine {
 		if IsReviewOrAd(item.title, item.body) {
@@ -286,6 +296,52 @@ func TestBuildCandidatesIsStableAndCapped(t *testing.T) {
 	}
 	if candidates[0].Votes != 110 {
 		t.Errorf("first candidate votes = %d, want the highest 110", candidates[0].Votes)
+	}
+}
+
+func TestBuildCandidatesRescuesGuideCommentsFromExpandedTitles(t *testing.T) {
+	items := []SourceItem{
+		{
+			ContentID: "guide-gpu",
+			Title:     "2026年10月显卡选购推荐 - 知乎",
+			URL:       "https://www.zhihu.com/question/700/answer/1",
+			Body:      "本期推荐几张卡，参数对比和天梯图见文末。",
+			Comments: []string{
+				"这代N卡同价位只有8G显存，新游戏一开材质就爆显存。",
+				"12VHPWR接口没插紧烧了，售后扯皮很久。",
+			},
+			Votes: 51,
+			Year:  2025,
+		},
+		{
+			ContentID: "guide-vacuum",
+			Title:     "科沃斯T90S Pro扫地机器人深度体验报告|扫拖机器人为什么首选滚筒洗地?",
+			URL:       "https://zhuanlan.zhihu.com/p/2067949793079472141",
+			Body:      "品牌方提供了样机，滚筒洗地是首选方案。",
+			Comments:  []string{"基站底部冲洗拖布会残留泥垢，这个需要人定期清洁。"},
+			Votes:     814,
+			Year:      2026,
+		},
+	}
+	candidates := BuildCandidates(items)
+	if len(candidates) != 2 {
+		t.Fatalf("candidates = %d, want 2 rescued comment candidates: %+v", len(candidates), candidates)
+	}
+	for _, candidate := range candidates {
+		if candidate.SourceKind != "zhihu_comment" || !candidate.IsReviewOrAd {
+			t.Errorf("guide candidate not classified as review comment: %+v", candidate)
+		}
+		if candidate.Body != "" {
+			t.Errorf("guide body must never become evidence: %q", candidate.Body)
+		}
+		if len(candidate.Sentences) == 0 {
+			t.Errorf("guide comments were not rescued: %+v", candidate)
+		}
+		for _, sentence := range candidate.Sentences {
+			if strings.Contains(sentence.Text, "推荐几张卡") || strings.Contains(sentence.Text, "品牌方提供") {
+				t.Errorf("guide body leaked into rescued comments: %q", sentence.Text)
+			}
+		}
 	}
 }
 
