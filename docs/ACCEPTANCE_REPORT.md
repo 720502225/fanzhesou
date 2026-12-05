@@ -1,7 +1,7 @@
 # FanZheSou 验收报告（v0.2.0-rc1）
 
 - 验收时间：2026-12-05 18:01–18:12（+08:00）
-- 验收对象：`D:\projects\fanzhesou`，分支 `master`；5 个 commit，HEAD `9d211be`；归档修复在 `web/app.js`（由编排提交）
+- 验收对象：`D:\projects\fanzhesou`，分支 `master`；8 个 commit，HEAD `83fa3f0`；归档修复在 `web/app.js`，tag `v0.2.0-rc1` 指向 HEAD
 - 运行方式：Windows 11 运行 `bin\fanzhesou.exe`（PID 17576），Docker Desktop 提供 MySQL 8.0 / Redis 7；WSL Ubuntu 交叉编译与 Go 测试
 - 真实 Chrome：Chromium 159.0.8154.6（Playwright `chromium-1255`）
 - QA 签收：`qa/FINAL_QA.md`，**Verdict: PASS for the v0.2.0-rc1 QA gate. No P0/P1 findings open.**
@@ -13,7 +13,7 @@
 
 真实浏览器完整闭环（澄清 → 双轨反搜 → 证据/后悔点/退出成本 → 3 轮未来自我 → 归档 → 反馈）在后端冻结版本上跑通；E2E 182/182，归档修复复测 19/19，final evidence 14/14，secret scan 14/14，热点 5+3，引用脚注已修复。F4 QA 与 F6 独立安全审计均已签 PASS，无 P0/P1；OAuth 线上未启用、仅 mock 覆盖，属已披露的非阻塞限制。
 
-发布版本：`v0.2.0-rc1`。`v0.1.0-alpha` git tag 已存在；`v0.2.0-rc1` 在最终提交上创建。交付构建 `/healthz` 的 `version` 已升为 `0.2.0-rc1`。
+发布版本：`v0.2.0-rc1`，git tag 已创建并指向 `83fa3f0`；`v0.1.0-alpha` 指向 `bb19083`。交付构建 `/healthz` 的 `version` 为 `0.2.0-rc1`。
 
 ---
 
@@ -180,12 +180,14 @@ decision_feedback: 3 行（扫地机器人 ×2、训练营 ×1）
 | 2026-12-05 18:00:49 | `5620c0d` | `feat(zhihu): add official API/OAuth clients, infra, quota and product storage` |
 | 2026-12-05 18:00:50 | `868619a` | `feat(web): build Claude-style responsive decision workbench and split reader` |
 | 2026-12-05 18:00:51 | `bb19083` | `feat(server): wire API, SSE, BYOK quota, static UI and Windows build` |
-| 2026-12-05 18:01:00 | `9d211be` | `chore: finalize shared product model and module dependencies`（当前 HEAD） |
+| 2026-12-05 18:01:00 | `9d211be` | `chore: finalize shared product model and module dependencies` |
+| 2026-12-05 18:11:55 | `7310e45` | `fix(web): rehydrate archived evidence/chat/costs and citation footer`（归档修复） |
+| 2026-12-05 18:11:56 | `240f664` | `test: add real API/browser E2E, security audit and acceptance evidence` |
+| 2026-12-05 18:11:56 | `83fa3f0` | `chore(release): bump backend version to v0.2.0-rc1`（当前 HEAD） |
 
-- 分支：`master`。
-- 归档修复：`web/app.js`（嵌套 `result.evidence` / `result.regret_points` / `result.exit_cost`、`sim_messages`，`future_self` → assistant），由编排提交。
-- 已存在 tag：`v0.1.0-alpha`（早期 alpha）。
-- 发布 tag：`v0.2.0-rc1` 在最终提交上创建（QA gate 已 PASS；F4/F6 已签）。
+- 分支：`master`；本报告与 README 的 tag 措辞为最终 docs 修改，提交由编排完成（tag 已指向 `83fa3f0`）。
+- 归档修复：`web/app.js`（嵌套 `result.evidence` / `result.regret_points` / `result.exit_cost`、`sim_messages`，`future_self` → assistant），已由 `7310e45` 提交。
+- tag：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`（annotated，创建于 18:11:56）。F4 QA gate 与 F6 安全审计均已签。
 - `README.md`、`docs/ACCEPTANCE_REPORT.md`、`scripts/` 为交付文档/脚本；`qa/` 为 QA 证据。
 - F5 未修改应用代码；应用代码由 F1/F2/F3 负责，归档修复由编排落盘。
 

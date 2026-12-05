@@ -6,7 +6,7 @@ FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市�
 
 - 当前代码版本：`v0.2.0-rc1`（后端 `/healthz` 返回值）
 - 验收版本：`v0.2.0-rc1` QA gate，**F4 已签 PASS**（`qa/FINAL_QA.md`）；F6 独立安全审计 PASS（`qa/security/FINAL_SECURITY_AUDIT.md`）
-- 历史 tag：`v0.1.0-alpha`；`v0.2.0-rc1` 在最终提交上创建
+- tag：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`（已创建）
 - 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`
 
 ## 产品命题：反向搜索证据 + 未来自我
@@ -407,7 +407,7 @@ node qa\tests\final-evidence.mjs # final frozen build 14/14
 6. **性能不保证**：本机实测首次搜索约 2.5–3.8s（2534ms / 2916ms / 3826ms），缓存 40–66ms；随知乎/DeepSeek 网络波动；没有 SLA。
 7. **本地 demo 限制**：免费额度按 cookie 计，清 cookie 可重置；MySQL/Redis 是本地演示容器；Windows 后端 + WSL 仅用于交叉编译；静态前端从 `web/` 磁盘读取，移动 exe 必须带 `web/`、`migrations/`。
 8. **浏览器范围**：目标为现代 Chrome/Edge；旧版浏览器/无 JS 环境不可用。前端无构建、无 CDN、无 webfont。
-9. **发布状态**：`v0.1.0-alpha` tag 已存在；QA gate 为 `v0.2.0-rc1`，F4 QA 与 F6 安全审计均已签 PASS；`v0.2.0-rc1` 在最终提交上创建。
+9. **发布状态**：`v0.1.0-alpha` tag（`bb19083`）与 `v0.2.0-rc1` tag（`83fa3f0`）均已创建；F4 QA 与 F6 安全审计均已签 PASS。
 10. **F6 已披露的 P2 残余（非阻塞）**：search/simulate 重复解析身份，无 cookie 的 404 探针会出现重复 `fzs_uid` Set-Cookie（正常浏览器流程不受影响）；持久化 `result_json` 有 5/10 张卡 `content_text` 超过 1600（SSE 本身恰好 1600）；citation footer 在 final mock/frozen 中验证，最终构建后未再跑真实 simulate。详见 `qa/security/FINAL_SECURITY_AUDIT.md` 与验收报告第 5A 节。
 
 ## 快速索引
