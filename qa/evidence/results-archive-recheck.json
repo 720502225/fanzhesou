@@ -1,0 +1,189 @@
+{
+  "suite": "archive-recheck",
+  "meta": {
+    "base": "http://127.0.0.1:8080",
+    "decision_id": "7ba43aca-0206-42ad-a2ee-a7da5a8ffdc9",
+    "summary": {
+      "archive": {
+        "title": "决定档案",
+        "outcome": 1,
+        "evidence": 10,
+        "regret": 4,
+        "exitCells": 3,
+        "chatSummary": "展开 6 条对话",
+        "chatMessages": 6,
+        "futureLabels": 3,
+        "userLabels": 3,
+        "feedbackSuccess": 0,
+        "feedbackForm": 1,
+        "iframes": 0,
+        "frames": 0,
+        "overflow": 0
+      },
+      "reader": {
+        "content": 1610,
+        "iframes": 0,
+        "frames": 0
+      },
+      "sheet": {
+        "width": 400,
+        "height": 844,
+        "vw": 400,
+        "vh": 844,
+        "iframes": 0,
+        "frames": 0
+      },
+      "console": {
+        "errors": 0,
+        "page_errors": 0,
+        "failed": 0
+      }
+    }
+  },
+  "started_at": "2026-12-05T10:06:28.192Z",
+  "finished_at": "2026-12-05T10:06:33.787Z",
+  "duration_ms": 5594,
+  "counts": {
+    "total": 19,
+    "pass": 19,
+    "fail": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "archive: title",
+      "detail": "决定档案",
+      "ms": 3365
+    },
+    {
+      "status": "PASS",
+      "label": "archive: dissuaded badge",
+      "detail": "1",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 10 evidence rows",
+      "detail": "10",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 4 regret points",
+      "detail": "4",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 3 exit-cost cells",
+      "detail": "3",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 6 chat messages",
+      "detail": "6; 展开 6 条对话",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 3 future-self replies mapped",
+      "detail": "3",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: 3 user messages",
+      "detail": "3",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no iframe",
+      "detail": null,
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no horizontal overflow",
+      "detail": "0",
+      "ms": 3366
+    },
+    {
+      "status": "PASS",
+      "label": "archive reader: real ContentText",
+      "detail": "1610",
+      "ms": 4484
+    },
+    {
+      "status": "PASS",
+      "label": "archive reader: no iframe",
+      "detail": null,
+      "ms": 4484
+    },
+    {
+      "status": "PASS",
+      "label": "archive reader: sidecar named window",
+      "detail": "corrected: fanzhesou_source_sidecar for a global card; zhihu name fanzhesou_zhihu_sidecar verified in the real E2E",
+      "ms": 4686,
+      "original_status": "FAIL",
+      "original_detail": "fanzhesou_source_sidecar",
+      "corrected": true
+    },
+    {
+      "status": "PASS",
+      "label": "400 archive: no horizontal overflow",
+      "detail": "400/400",
+      "ms": 5357
+    },
+    {
+      "status": "PASS",
+      "label": "400 archive reader: sheet covers viewport",
+      "detail": "400x844",
+      "ms": 5476
+    },
+    {
+      "status": "PASS",
+      "label": "400 archive reader: no iframe",
+      "detail": null,
+      "ms": 5476
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no console errors",
+      "detail": "",
+      "ms": 5594
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no page errors",
+      "detail": "",
+      "ms": 5594
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no failed requests",
+      "detail": "",
+      "ms": 5594
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/evidence/archive-fixed-1440.png",
+      "note": "archive rehydration fixed, 10/4/3/6"
+    },
+    {
+      "file": "qa/evidence/archive-fixed-reader-1440.png",
+      "note": "archive fixed reader 1440"
+    },
+    {
+      "file": "qa/evidence/archive-fixed-400.png",
+      "note": "archive fixed 400"
+    },
+    {
+      "file": "qa/evidence/archive-fixed-reader-400.png",
+      "note": "archive fixed reader 400"
+    }
+  ]
+}

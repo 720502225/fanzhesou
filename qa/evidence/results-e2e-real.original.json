@@ -1,0 +1,1312 @@
+{
+  "suite": "e2e-real",
+  "meta": {
+    "base": "http://127.0.0.1:8080",
+    "started": "2026-12-05T09:55:06.900Z",
+    "summary": {
+      "base": "http://127.0.0.1:8080",
+      "chromium": "C:\\Users\\virgil\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe",
+      "decision_text": "预算4000元，家里养猫，想买一台带基站的扫地机器人，值不值得？",
+      "clarify_questions": 2,
+      "search": {
+        "elapsed_ms": 2534,
+        "evidence_count": 10,
+        "llm_calls": 1,
+        "zhihu_calls": 4,
+        "cache_hit": false,
+        "quota_remaining": 1,
+        "cards": 10,
+        "regret_points": 4,
+        "dataset_total": 1
+      },
+      "cache_requery": {
+        "status": 200,
+        "cache_hit": true,
+        "zhihu_calls": 0,
+        "llm_calls": 0,
+        "evidence_count": 10,
+        "dataset_total": 1,
+        "quota_remaining": 1
+      },
+      "simulate": [
+        {
+          "round": 1,
+          "reply_runes": 111,
+          "citations": [
+            5,
+            6
+          ],
+          "token_events": 5,
+          "ui_cite_chips": 2,
+          "ui_meta_text": "第 1 轮本轮没有引用",
+          "citations_done": true
+        },
+        {
+          "round": 2,
+          "reply_runes": 117,
+          "citations": [
+            5,
+            6
+          ],
+          "token_events": 5,
+          "ui_cite_chips": 4,
+          "ui_meta_text": "第 2 轮本轮没有引用",
+          "citations_done": true
+        },
+        {
+          "round": 3,
+          "reply_runes": 112,
+          "citations": [
+            5,
+            6
+          ],
+          "token_events": 5,
+          "ui_cite_chips": 6,
+          "ui_meta_text": "第 3 轮本轮没有引用",
+          "citations_done": true
+        }
+      ],
+      "feedback": null,
+      "screenshots": [
+        "e2e-01-home-1440.png",
+        "e2e-02-clarify-1440.png",
+        "e2e-03-search-top-1440.png",
+        "e2e-04-regret-exit-1440.png",
+        "e2e-05-reader-split-1440.png",
+        "e2e-06-future-1440.png",
+        "e2e-07-future-cta-1440.png",
+        "e2e-08-cache-requery-1440.png",
+        "e2e-09-archive-1440.png",
+        "e2e-11-community-1440.png",
+        "e2e-12-mobile-search-400.png",
+        "e2e-13-mobile-reader-400.png",
+        "e2e-14-mobile-archive-400.png"
+      ],
+      "budget": {
+        "zhihu_calls": 4,
+        "search_llm_calls": 1,
+        "simulate_calls": 3,
+        "clarify_calls": 1
+      },
+      "findings": [],
+      "sidecar": {
+        "calls": 2,
+        "names": [
+          "fanzhesou_zhihu_sidecar"
+        ],
+        "features": "popup=yes,width=605,height=774,left=811,top=50,resizable=yes,scrollbars=yes"
+      },
+      "checks": {
+        "total": 182,
+        "pass": 177,
+        "fail": 5,
+        "skip": 0
+      },
+      "sse_artifacts": [
+        "qa/evidence/real-sse-search-1.txt",
+        "qa/evidence/real-sse-sim-1.txt",
+        "qa/evidence/real-sse-sim-2.txt",
+        "qa/evidence/real-sse-sim-3.txt",
+        "qa/evidence/real-sse-search-cache.txt",
+        "qa/evidence/unexpected-search-3c2b72.txt",
+        "qa/evidence/unexpected-simulate-e29114.txt",
+        "qa/evidence/unexpected-simulate-c64f92.txt",
+        "qa/evidence/unexpected-simulate-0d81e4.txt",
+        "qa/evidence/unexpected-search-293529.txt"
+      ],
+      "artifacts": {
+        "sse": [
+          "qa/evidence/real-sse-search-1.txt",
+          "qa/evidence/real-sse-sim-1.txt",
+          "qa/evidence/real-sse-sim-2.txt",
+          "qa/evidence/real-sse-sim-3.txt",
+          "qa/evidence/real-sse-search-cache.txt",
+          "qa/evidence/unexpected-search-3c2b72.txt",
+          "qa/evidence/unexpected-simulate-e29114.txt",
+          "qa/evidence/unexpected-simulate-c64f92.txt",
+          "qa/evidence/unexpected-simulate-0d81e4.txt",
+          "qa/evidence/unexpected-search-293529.txt"
+        ],
+        "screenshots": []
+      },
+      "finished_at": "2026-12-05T09:55:54.008Z"
+    }
+  },
+  "started_at": "2026-12-05T09:55:06.902Z",
+  "finished_at": "2026-12-05T09:55:54.010Z",
+  "duration_ms": 47108,
+  "counts": {
+    "total": 182,
+    "pass": 177,
+    "fail": 5,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "home: 3–8 hot/evergreen cards",
+      "detail": "5",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: 3 evergreen quick chips",
+      "detail": "3",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: free quota chip 2/2",
+      "detail": "免费 2/2",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: mock banner hidden on real backend",
+      "detail": null,
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: centered 760px reading column",
+      "detail": "760",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: column centered (equal margins)",
+      "detail": "340/340",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: canvas token #FAF9F5",
+      "detail": "rgb(250, 249, 245)",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: Claude accent token #D97757",
+      "detail": "#D97757",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: text token #141413",
+      "detail": "#141413",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: border token #DEDCD1",
+      "detail": "#DEDCD1",
+      "ms": 2902
+    },
+    {
+      "status": "PASS",
+      "label": "home: --reading-width 760px",
+      "detail": null,
+      "ms": 2903
+    },
+    {
+      "status": "FAIL",
+      "label": "home: no iframe in document",
+      "detail": "frames=0",
+      "ms": 2903
+    },
+    {
+      "status": "PASS",
+      "label": "home: no horizontal overflow at 1440",
+      "detail": "0",
+      "ms": 2903
+    },
+    {
+      "status": "PASS",
+      "label": "home: loads real backend UI (no mock)",
+      "detail": "hot=5 quota=免费 2/2",
+      "ms": 3709
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: HTTP 200",
+      "detail": "200",
+      "ms": 5125
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: UUID decision_id",
+      "detail": "7ba43aca-0206-42ad-a2ee-a7da5a8ffdc9",
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: 2–3 questions",
+      "detail": "2",
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: q1 allow_extra=true",
+      "detail": null,
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: q2 allow_extra=true",
+      "detail": null,
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: each question has 3–4 chips",
+      "detail": "4,4",
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: question text <=120 runes",
+      "detail": null,
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: generated copy passes anti-slop scan",
+      "detail": "",
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: free quota untouched 2/2",
+      "detail": "{\"mode\":\"free\",\"remaining\":2,\"limit\":2,\"daily_global_remaining\":198}",
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: oauth_enabled=false",
+      "detail": null,
+      "ms": 5127
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: UI rendered every question",
+      "detail": "2/2",
+      "ms": 5130
+    },
+    {
+      "status": "PASS",
+      "label": "clarify: real DeepSeek questions and chips",
+      "detail": "questions=2 chips=4/4",
+      "ms": 5229
+    },
+    {
+      "status": "PASS",
+      "label": "clarify UI: question 1 has >=3 chips",
+      "detail": null,
+      "ms": 5235
+    },
+    {
+      "status": "PASS",
+      "label": "clarify UI: question 2 has >=3 chips",
+      "detail": null,
+      "ms": 5265
+    },
+    {
+      "status": "PASS",
+      "label": "search: SSE HTTP 200",
+      "detail": "200",
+      "ms": 5521
+    },
+    {
+      "status": "PASS",
+      "label": "search: Content-Type text/event-stream",
+      "detail": "text/event-stream; charset=utf-8",
+      "ms": 5522
+    },
+    {
+      "status": "PASS",
+      "label": "search: X-Accel-Buffering no",
+      "detail": null,
+      "ms": 5522
+    },
+    {
+      "status": "PASS",
+      "label": "search: X-Decision-ID header present",
+      "detail": null,
+      "ms": 5522
+    },
+    {
+      "status": "PASS",
+      "label": "search: SSE body captured for evidence",
+      "detail": null,
+      "ms": 7998
+    },
+    {
+      "status": "PASS",
+      "label": "search: start real dual-track search from clarify",
+      "detail": "20.4 KiB",
+      "ms": 8000
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: first event meta",
+      "detail": "meta",
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: stage dataset present",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: stage zhihu present",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: stage global present",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: stage compose present",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: stage verify present",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: dataset event",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: evidence event",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: regret event",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: exit_cost event",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: done event",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE: done decision_id matches",
+      "detail": null,
+      "ms": 8002
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE meta: mode=free",
+      "detail": null,
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE meta: quota_remaining=1 after charge",
+      "detail": "1",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: elapsed_ms present",
+      "detail": null,
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: llm_calls integer",
+      "detail": "1",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: zhihu_calls integer",
+      "detail": "4",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: first search cache_hit=false",
+      "detail": null,
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: quota_remaining=1 after charge",
+      "detail": "1",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "budget: first search Zhihu calls <=12",
+      "detail": "4",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: 6–10 cards",
+      "detail": "10",
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: every card URL is https",
+      "detail": null,
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: source_type in contract enum",
+      "detail": null,
+      "ms": 8003
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: content_text <=1600 runes",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: comments <=3 samples",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: dedup by URL",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: unique card indexes",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: total integer",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: same-topic real feedback total=1",
+      "detail": "1",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: regret_ratio number",
+      "detail": "1",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: avg_exit_cost_cny number",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: quotes array",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "dataset: quote sample present",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "regret: 3–4 points",
+      "detail": "4",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "regret: every point cites real evidence indexes",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "regret: passes anti-slop scan",
+      "detail": "",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "exit_cost: money/time/effort all populated",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "exit_cost: passes anti-slop scan",
+      "detail": null,
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "search SSE done: evidence_count matches cards",
+      "detail": "10/10",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "search: SSE event contract (meta/stages/dataset/evidence/regret/exit/done)",
+      "detail": "cards=10 regret=4 zhihu=4 llm=1 2534ms",
+      "ms": 8004
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: 6–10 evidence cards",
+      "detail": "10",
+      "ms": 8008
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: five stage rows",
+      "detail": null,
+      "ms": 8011
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: stages show completed",
+      "detail": null,
+      "ms": 8013
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: 3–4 regret points",
+      "detail": "4",
+      "ms": 8015
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: exactly 3 exit-cost columns",
+      "detail": null,
+      "ms": 8018
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: clickable citation chips",
+      "detail": null,
+      "ms": 8021
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: dataset total displays 1",
+      "detail": null,
+      "ms": 8025
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: stop button hidden after completion",
+      "detail": null,
+      "ms": 8028
+    },
+    {
+      "status": "PASS",
+      "label": "search UI: cards, stages, regret, exit, citations render",
+      "detail": "cards=10 regret=4",
+      "ms": 8714
+    },
+    {
+      "status": "PASS",
+      "label": "reader: at least one clean zhihu card",
+      "detail": "1",
+      "ms": 8715
+    },
+    {
+      "status": "PASS",
+      "label": "reader: 1440 uses split pane (not mobile sheet)",
+      "detail": "sticky",
+      "ms": 9358
+    },
+    {
+      "status": "PASS",
+      "label": "reader: left pane ~44%",
+      "detail": "0.440",
+      "ms": 9358
+    },
+    {
+      "status": "PASS",
+      "label": "reader: shows cited card index",
+      "detail": "9 / 10",
+      "ms": 9358
+    },
+    {
+      "status": "PASS",
+      "label": "reader: renders real ContentText",
+      "detail": "1050",
+      "ms": 9358
+    },
+    {
+      "status": "FAIL",
+      "label": "reader: no iframe",
+      "detail": "frames=0",
+      "ms": 9358
+    },
+    {
+      "status": "PASS",
+      "label": "reader: exact sidecar label",
+      "detail": null,
+      "ms": 9358
+    },
+    {
+      "status": "PASS",
+      "label": "reader: split pane, real ContentText, citation jump, no iframe",
+      "detail": "9/10 content=1050 ratio=0.44",
+      "ms": 9497
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: window.open called",
+      "detail": null,
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: exact window name",
+      "detail": "fanzhesou_zhihu_sidecar",
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: validated https zhihu URL",
+      "detail": "https://www.zhihu.com/question/2070113922993087476/answer/2070896307275880085",
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: explicit width/height",
+      "detail": "popup=yes,width=605,height=774,left=811,top=50,resizable=yes,scrollbars=yes",
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: explicit left/top position",
+      "detail": "popup=yes,width=605,height=774,left=811,top=50,resizable=yes,scrollbars=yes",
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: opener relationship preserved",
+      "detail": null,
+      "ms": 9744
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: opened window receives focus",
+      "detail": null,
+      "ms": 9746
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: second open recorded",
+      "detail": "2",
+      "ms": 10287
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: every zhihu open reuses the same named window",
+      "detail": "fanzhesou_zhihu_sidecar,fanzhesou_zhihu_sidecar",
+      "ms": 10288
+    },
+    {
+      "status": "PASS",
+      "label": "sidecar: named fanzhesou_zhihu_sidecar window.open reuse + geometry",
+      "detail": "2 calls name=fanzhesou_zhihu_sidecar",
+      "ms": 10288
+    },
+    {
+      "status": "PASS",
+      "label": "future: 3-round meter",
+      "detail": null,
+      "ms": 10679
+    },
+    {
+      "status": "PASS",
+      "label": "future: 3 suggested prompts",
+      "detail": null,
+      "ms": 10681
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: SSE HTTP 200",
+      "detail": "200",
+      "ms": 10850
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: meta.round",
+      "detail": "1",
+      "ms": 11579
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: streamed token events",
+      "detail": "5",
+      "ms": 11579
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: reply 60–140 Chinese chars",
+      "detail": "111",
+      "ms": 11579
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: 1–2 bracket citations",
+      "detail": "5,6",
+      "ms": 11580
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: citations map to real cards",
+      "detail": "5,6",
+      "ms": 11580
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: passes anti-slop",
+      "detail": "",
+      "ms": 11580
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: quota unchanged (1)",
+      "detail": "1",
+      "ms": 11580
+    },
+    {
+      "status": "PASS",
+      "label": "future round 1: UI renders clickable citation chips",
+      "detail": "2",
+      "ms": 11591
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: SSE HTTP 200",
+      "detail": "200",
+      "ms": 11758
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: meta.round",
+      "detail": "2",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: streamed token events",
+      "detail": "5",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: reply 60–140 Chinese chars",
+      "detail": "117",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: 1–2 bracket citations",
+      "detail": "5,6",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: citations map to real cards",
+      "detail": "5,6",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: passes anti-slop",
+      "detail": "",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: quota unchanged (1)",
+      "detail": "1",
+      "ms": 12472
+    },
+    {
+      "status": "PASS",
+      "label": "future round 2: UI renders clickable citation chips",
+      "detail": "4",
+      "ms": 12481
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: SSE HTTP 200",
+      "detail": "200",
+      "ms": 12671
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: meta.round",
+      "detail": "3",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: streamed token events",
+      "detail": "5",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: reply 60–140 Chinese chars",
+      "detail": "112",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: 1–2 bracket citations",
+      "detail": "5,6",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: citations map to real cards",
+      "detail": "5,6",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: passes anti-slop",
+      "detail": "",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: quota unchanged (1)",
+      "detail": "1",
+      "ms": 13402
+    },
+    {
+      "status": "PASS",
+      "label": "future round 3: UI renders clickable citation chips",
+      "detail": "6",
+      "ms": 13411
+    },
+    {
+      "status": "PASS",
+      "label": "future: outcome CTA visible after 3 rounds",
+      "detail": null,
+      "ms": 13414
+    },
+    {
+      "status": "PASS",
+      "label": "future: chat citation opens cited card",
+      "detail": "5 vs 5 / 10",
+      "ms": 14035
+    },
+    {
+      "status": "PASS",
+      "label": "future self: 3 real rounds with citations",
+      "detail": "r1:111字/5+6/5tok r2:117字/5+6/5tok r3:112字/5+6/5tok",
+      "ms": 14301
+    },
+    {
+      "status": "PASS",
+      "label": "cache: stored answers available",
+      "detail": null,
+      "ms": 14303
+    },
+    {
+      "status": "PASS",
+      "label": "cache: re-query HTTP 200",
+      "detail": "200",
+      "ms": 14357
+    },
+    {
+      "status": "PASS",
+      "label": "cache: re-query is SSE",
+      "detail": "text/event-stream; charset=utf-8",
+      "ms": 14357
+    },
+    {
+      "status": "PASS",
+      "label": "cache: X-Accel-Buffering no",
+      "detail": null,
+      "ms": 14357
+    },
+    {
+      "status": "PASS",
+      "label": "cache: X-Decision-ID present",
+      "detail": null,
+      "ms": 14357
+    },
+    {
+      "status": "PASS",
+      "label": "cache: done cache_hit=true",
+      "detail": "true",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: done zhihu_calls=0 (no new Zhihu calls)",
+      "detail": "0",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: done llm_calls=0",
+      "detail": "0",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: same evidence count",
+      "detail": "10/10",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: evidence cards replayed",
+      "detail": "10",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: dataset total still 1",
+      "detail": "1",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: quota not double-charged",
+      "detail": "1",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache: same-decision re-query hits 6h cache with 0 new Zhihu calls",
+      "detail": "cache=true zhihu=0 llm=0 dataset=1",
+      "ms": 14360
+    },
+    {
+      "status": "PASS",
+      "label": "cache UI: dataset value is 1",
+      "detail": "1",
+      "ms": 14400
+    },
+    {
+      "status": "PASS",
+      "label": "cache UI: evidence cards remain",
+      "detail": null,
+      "ms": 14403
+    },
+    {
+      "status": "PASS",
+      "label": "cache: UI dataset still shows 1 and no error state",
+      "detail": "dataset=1",
+      "ms": 14791
+    },
+    {
+      "status": "PASS",
+      "label": "archive: outcome HTTP 200",
+      "detail": "200",
+      "ms": 14873
+    },
+    {
+      "status": "PASS",
+      "label": "archive: dissuaded badge rendered",
+      "detail": null,
+      "ms": 14936
+    },
+    {
+      "status": "PASS",
+      "label": "archive: evidence/regret/feedback sections",
+      "detail": null,
+      "ms": 14938
+    },
+    {
+      "status": "PASS",
+      "label": "archive: outcome dissuaded writes real archive",
+      "detail": "dissuaded",
+      "ms": 15456
+    },
+    {
+      "status": "FAIL",
+      "label": "feedback: real write accepted + success state",
+      "detail": "page.waitForResponse: Timeout 30000ms exceeded while waiting for event \"response\"",
+      "ms": 45535
+    },
+    {
+      "status": "PASS",
+      "label": "community: 3 aggregate stat cells",
+      "detail": "3",
+      "ms": 45624
+    },
+    {
+      "status": "PASS",
+      "label": "community: same-topic query returns >=2 feedback rows",
+      "detail": "3",
+      "ms": 45676
+    },
+    {
+      "status": "FAIL",
+      "label": "community: query reports 2 条反馈",
+      "detail": "3 条反馈",
+      "ms": 45678
+    },
+    {
+      "status": "PASS",
+      "label": "community: real feedback stats and same-topic query",
+      "detail": "stats=3/100%/¥3,133 cards=3",
+      "ms": 45802
+    },
+    {
+      "status": "PASS",
+      "label": "400 search: no horizontal overflow",
+      "detail": "400/400",
+      "ms": 46227
+    },
+    {
+      "status": "PASS",
+      "label": "400 search: evidence cards still render",
+      "detail": null,
+      "ms": 46229
+    },
+    {
+      "status": "PASS",
+      "label": "400px: search results no horizontal overflow",
+      "detail": "400/400",
+      "ms": 46525
+    },
+    {
+      "status": "PASS",
+      "label": "400 reader: fixed overlay",
+      "detail": "fixed",
+      "ms": 46688
+    },
+    {
+      "status": "PASS",
+      "label": "400 reader: background scroll locked",
+      "detail": null,
+      "ms": 46688
+    },
+    {
+      "status": "PASS",
+      "label": "400 reader: covers viewport",
+      "detail": "400x844",
+      "ms": 46688
+    },
+    {
+      "status": "FAIL",
+      "label": "400 reader: no iframe",
+      "detail": "assertion failed",
+      "ms": 46688
+    },
+    {
+      "status": "PASS",
+      "label": "400px: evidence reader is a full-viewport sheet, no iframe",
+      "detail": "400x844",
+      "ms": 46808
+    },
+    {
+      "status": "PASS",
+      "label": "400 archive: no horizontal overflow",
+      "detail": "400/400",
+      "ms": 47041
+    },
+    {
+      "status": "PASS",
+      "label": "400px: archive detail no horizontal overflow",
+      "detail": "400/400",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no console errors",
+      "detail": "",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no page errors",
+      "detail": "",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no failed requests",
+      "detail": "",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no external network requests",
+      "detail": "",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no X-DeepSeek-Key request sent",
+      "detail": "0",
+      "ms": 47093
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: fzs_uid cookie present",
+      "detail": null,
+      "ms": 47095
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: fzs_uid is HttpOnly",
+      "detail": null,
+      "ms": 47095
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no session cookie (anonymous run)",
+      "detail": null,
+      "ms": 47095
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no BYOK key stored",
+      "detail": null,
+      "ms": 47097
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: no key-like value in request URLs",
+      "detail": null,
+      "ms": 47098
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: 0 console errors, 0 external requests, no key leak",
+      "detail": "console=0 external=0",
+      "ms": 47098
+    },
+    {
+      "status": "PASS",
+      "label": "runtime: real mode never loads mock.js",
+      "detail": "0",
+      "ms": 47106
+    },
+    {
+      "status": "PASS",
+      "label": "evidence: search + 3 simulation SSE captures saved",
+      "detail": "10",
+      "ms": 47106
+    },
+    {
+      "status": "PASS",
+      "label": "budget: <=12 new Zhihu calls this run",
+      "detail": "4",
+      "ms": 47106
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/evidence/e2e-01-home-1440.png",
+      "note": "real backend home 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-02-clarify-1440.png",
+      "note": "real DeepSeek clarify 1440"
+    },
+    {
+      "file": "qa/evidence/real-sse-search-1.txt",
+      "note": "first real search SSE"
+    },
+    {
+      "file": "qa/evidence/e2e-03-search-top-1440.png",
+      "note": "real search results 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-04-regret-exit-1440.png",
+      "note": "real regret points + exit cost 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-05-reader-split-1440.png",
+      "note": "real evidence split reader 1440"
+    },
+    {
+      "file": "qa/evidence/real-sse-sim-1.txt",
+      "note": "real simulate round 1 SSE"
+    },
+    {
+      "file": "qa/evidence/real-sse-sim-2.txt",
+      "note": "real simulate round 2 SSE"
+    },
+    {
+      "file": "qa/evidence/real-sse-sim-3.txt",
+      "note": "real simulate round 3 SSE"
+    },
+    {
+      "file": "qa/evidence/e2e-06-future-1440.png",
+      "note": "real 3-round future self 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-07-future-cta-1440.png",
+      "note": "3-round completion CTA 1440"
+    },
+    {
+      "file": "qa/evidence/real-sse-search-cache.txt",
+      "note": "same-decision cache re-query SSE"
+    },
+    {
+      "file": "qa/evidence/e2e-08-cache-requery-1440.png",
+      "note": "same-decision cache re-query, dataset=1"
+    },
+    {
+      "file": "qa/evidence/e2e-09-archive-1440.png",
+      "note": "real outcome archive 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-11-community-1440.png",
+      "note": "real feedback stats 1440"
+    },
+    {
+      "file": "qa/evidence/e2e-12-mobile-search-400.png",
+      "note": "real search 400px"
+    },
+    {
+      "file": "qa/evidence/e2e-13-mobile-reader-400.png",
+      "note": "real reader sheet 400px"
+    },
+    {
+      "file": "qa/evidence/e2e-14-mobile-archive-400.png",
+      "note": "real archive 400px"
+    }
+  ]
+}

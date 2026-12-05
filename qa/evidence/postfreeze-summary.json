@@ -1,0 +1,103 @@
+{
+  "api": {
+    "assets": {
+      "css_bytes": 68251,
+      "js_bytes": 159296
+    },
+    "byok": {
+      "mode": "byok",
+      "remaining": 2,
+      "sentinel_log_leaks": 0
+    },
+    "feedback": {
+      "total": 3,
+      "regret_ratio": 1,
+      "avg_exit_cost_cny": 3133,
+      "same_topic_total": 2
+    }
+  },
+  "ui": {
+    "chromium": "C:\\Users\\virgil\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe",
+    "home": {
+      "tokens": {
+        "canvas": "rgb(250, 249, 245)",
+        "accent": "#D97757",
+        "reading": "760px"
+      },
+      "width": 760,
+      "left": 340,
+      "right": 340,
+      "hotCards": 5,
+      "hotTitles": [
+        "怎样看待腾讯向员工致歉，取消对外部模型额度比例限制，承认前期调研不充分？",
+        "如何看待特朗普称「中国在过去 4 年里建成了 11 座核电站，而美国在 40 年里才建成了一座」？",
+        "DeepSeek 明确高危领域达标模型无充足安全缓冲证据将停止开源，落地难点有哪些？",
+        "路虎卫士倒车能爬上轿车车顶，这种越野能力放在城市道路上，到底是本事还是隐患？",
+        "谷歌突然宣布淘汰P-256 CA证书，只留下三个多月的迁移时间，为什么会这样？AI 到底发现了什么？"
+      ],
+      "iframes": 0,
+      "frames": 0,
+      "overflow": 0,
+      "quota": "免费 1/2"
+    },
+    "archive": {
+      "outcomeBadge": 1,
+      "evidence": 0,
+      "regret": 0,
+      "exitCells": 0,
+      "chatSummary": null,
+      "chatMessages": 0,
+      "futureSelfLabels": 0,
+      "feedbackSuccess": 0,
+      "feedbackForm": 1,
+      "iframes": 0,
+      "frames": 0,
+      "overflow": 0
+    },
+    "community": {
+      "filtered_cards": 2,
+      "stats": [
+        "2",
+        "100%",
+        "¥1,200"
+      ]
+    }
+  },
+  "hot": {
+    "total": 8,
+    "hot": 5,
+    "evergreen": 3,
+    "degraded": false,
+    "cached": true,
+    "image_only": 0,
+    "titles": [
+      "怎样看待腾讯向员工致歉，取消对外部模型额度比例限制，承认前期调研不充分？",
+      "如何看待特朗普称「中国在过去 4 年里建成了 11 座核电站，而美国在 40 年里才建成了一座」？",
+      "DeepSeek 明确高危领域达标模型无充足安全缓冲证据将停止开源，落地难点有哪些？",
+      "路虎卫士倒车能爬上轿车车顶，这种越野能力放在城市道路上，到底是本事还是隐患？",
+      "谷歌突然宣布淘汰P-256 CA证书，只留下三个多月的迁移时间，为什么会这样？AI 到底发现了什么？"
+    ],
+    "summaries": [
+      "IT之家 12 月 4 日消息，据新浪科技报道，今日，腾讯在乐问发帖表示，取消此前 Token 额度",
+      "CCTV国际时讯消息，美国总统特朗普当地时间12月3日签署一项法案，旨在加快能源和基础设施项目的联邦",
+      "厉害了DeepSeek。 一直在引领标准。 省流：开源 AI 领头羊 DeepSeek 首次公开划出",
+      "12 月 2 日早 8 点 32 分，石家庄新华区新华路与华安街路口，一辆路虎卫士先追尾前方的问界 ",
+      "2026 年 12 月 3 日，Google 宣布，Chrome 将于 2027 年 3 月 15 "
+    ]
+  },
+  "screenshots": [
+    "pf-01-home-1440.png",
+    "pf-02-archive-1440.png",
+    "pf-04-home-400.png",
+    "pf-07-community-1440.png",
+    "pf-08-quota402-1440.png",
+    "pf-09-byok-search-1440.png"
+  ],
+  "console": {
+    "errors": 0,
+    "page_errors": 0,
+    "failed": 0,
+    "external": 0,
+    "mock_errors": 0
+  }
+}

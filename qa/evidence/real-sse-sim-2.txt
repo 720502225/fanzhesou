@@ -1,0 +1,21 @@
+event: meta
+data: {"decision_id":"7ba43aca-0206-42ad-a2ee-a7da5a8ffdc9","round":2,"mode":"free"}
+
+event: token
+data: {"text":"你说能克服，那就把代价写具体：4000元买回来，"}
+
+event: token
+data: {"text":"若用一年闲置，转手折价和拆洗抹布、清头发的时间都"}
+
+event: token
+data: {"text":"算你的 [5]。养猫家庭地面杂物多，机器被卡住时"}
+
+event: token
+data: {"text":"还得先归置 [6]。这些不是意志问题，是每天要重"}
+
+event: token
+data: {"text":"复的事。先写下你能接受的止损时间，再决定。"}
+
+event: done
+data: {"round":2,"reply":"你说能克服，那就把代价写具体：4000元买回来，若用一年闲置，转手折价和拆洗抹布、清头发的时间都算你的 [5]。养猫家庭地面杂物多，机器被卡住时还得先归置 [6]。这些不是意志问题，是每天要重复的事。先写下你能接受的止损时间，再决定。","citations_done":true,"quota_remaining":1}
+

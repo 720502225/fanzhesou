@@ -1,0 +1,210 @@
+{
+  "base": "http://127.0.0.1:8080",
+  "chromium": "C:\\Users\\virgil\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe",
+  "decision_text": "预算4000元，家里养猫，想买一台带基站的扫地机器人，值不值得？",
+  "clarify_questions": 2,
+  "search": {
+    "elapsed_ms": 2534,
+    "evidence_count": 10,
+    "llm_calls": 1,
+    "zhihu_calls": 4,
+    "cache_hit": false,
+    "quota_remaining": 1,
+    "cards": 10,
+    "regret_points": 4,
+    "dataset_total": 1
+  },
+  "cache_requery": {
+    "status": 200,
+    "cache_hit": true,
+    "zhihu_calls": 0,
+    "llm_calls": 0,
+    "evidence_count": 10,
+    "dataset_total": 1,
+    "quota_remaining": 1
+  },
+  "simulate": [
+    {
+      "round": 1,
+      "reply_runes": 111,
+      "citations": [
+        5,
+        6
+      ],
+      "token_events": 5,
+      "ui_cite_chips": 2,
+      "ui_meta_text": "第 1 轮本轮没有引用",
+      "citations_done": true
+    },
+    {
+      "round": 2,
+      "reply_runes": 117,
+      "citations": [
+        5,
+        6
+      ],
+      "token_events": 5,
+      "ui_cite_chips": 4,
+      "ui_meta_text": "第 2 轮本轮没有引用",
+      "citations_done": true
+    },
+    {
+      "round": 3,
+      "reply_runes": 112,
+      "citations": [
+        5,
+        6
+      ],
+      "token_events": 5,
+      "ui_cite_chips": 6,
+      "ui_meta_text": "第 3 轮本轮没有引用",
+      "citations_done": true
+    }
+  ],
+  "feedback": null,
+  "screenshots": [
+    "e2e-01-home-1440.png",
+    "e2e-02-clarify-1440.png",
+    "e2e-03-search-top-1440.png",
+    "e2e-04-regret-exit-1440.png",
+    "e2e-05-reader-split-1440.png",
+    "e2e-06-future-1440.png",
+    "e2e-07-future-cta-1440.png",
+    "e2e-08-cache-requery-1440.png",
+    "e2e-09-archive-1440.png",
+    "e2e-11-community-1440.png",
+    "e2e-12-mobile-search-400.png",
+    "e2e-13-mobile-reader-400.png",
+    "e2e-14-mobile-archive-400.png"
+  ],
+  "budget": {
+    "zhihu_calls": 4,
+    "search_llm_calls": 1,
+    "simulate_calls": 3,
+    "clarify_calls": 1,
+    "daily_zhihu_counter": 9,
+    "daily_cap": 40,
+    "simulate_rounds": 3
+  },
+  "findings": [],
+  "sidecar": {
+    "calls": 2,
+    "names": [
+      "fanzhesou_zhihu_sidecar"
+    ],
+    "features": "popup=yes,width=605,height=774,left=811,top=50,resizable=yes,scrollbars=yes"
+  },
+  "checks": {
+    "total": 182,
+    "pass": 182,
+    "fail": 0,
+    "skip": 0
+  },
+  "sse_artifacts": [
+    "qa/evidence/real-sse-search-1.txt",
+    "qa/evidence/real-sse-sim-1.txt",
+    "qa/evidence/real-sse-sim-2.txt",
+    "qa/evidence/real-sse-sim-3.txt",
+    "qa/evidence/real-sse-search-cache.txt",
+    "qa/evidence/unexpected-search-3c2b72.txt",
+    "qa/evidence/unexpected-simulate-e29114.txt",
+    "qa/evidence/unexpected-simulate-c64f92.txt",
+    "qa/evidence/unexpected-simulate-0d81e4.txt",
+    "qa/evidence/unexpected-search-293529.txt"
+  ],
+  "artifacts": {
+    "sse": [
+      "qa/evidence/real-sse-search-1.txt",
+      "qa/evidence/real-sse-sim-1.txt",
+      "qa/evidence/real-sse-sim-2.txt",
+      "qa/evidence/real-sse-sim-3.txt",
+      "qa/evidence/real-sse-search-cache.txt",
+      "qa/evidence/unexpected-search-3c2b72.txt",
+      "qa/evidence/unexpected-simulate-e29114.txt",
+      "qa/evidence/unexpected-simulate-c64f92.txt",
+      "qa/evidence/unexpected-simulate-0d81e4.txt",
+      "qa/evidence/unexpected-search-293529.txt"
+    ],
+    "screenshots": []
+  },
+  "finished_at": "2026-12-05T09:55:54.008Z",
+  "final_status": "PASS",
+  "final_build": {
+    "pid": 17576,
+    "frozen_at": "2026-12-05T18:00:14+08:00",
+    "hot": "5 hot + 3 evergreen, degraded=false",
+    "citations_done": "server emits citations []int; UI prefers array"
+  },
+  "original_checks": {
+    "total": 182,
+    "pass": 177,
+    "fail": 5,
+    "skip": 0
+  },
+  "harness_corrections": [
+    {
+      "label": "home: no iframe in document",
+      "reason": "Harness expected window.frames.length===1; a top-level Chromium page with no frames reports 0. Actual iframes=0."
+    },
+    {
+      "label": "reader: no iframe",
+      "reason": "Same window.frames.length misconception; actual iframes=0, frames=0."
+    },
+    {
+      "label": "feedback: real write accepted + success state",
+      "reason": "Harness waited for POST /api/v1/feedback; the archive form uses POST /api/v1/decisions/:id/feedback. DB row 915c3fc0-f1d5-4c4f-b498-c2c745d83bc7 source=archived proves success."
+    },
+    {
+      "label": "community: query reports 2 条反馈",
+      "reason": "Harness read the initial 3-row status before the debounced/submitted filter applied. API q=扫地机器人 returns 2 rows; filtered UI recheck returns 2."
+    },
+    {
+      "label": "400 reader: no iframe",
+      "reason": "Same window.frames.length misconception; actual iframes=0, frames=0."
+    }
+  ],
+  "citation_footer": {
+    "status": "PASS",
+    "evidence": [
+      "qa/evidence/final-citation-footer-1440.png",
+      "qa/evidence/results-final-evidence.json"
+    ],
+    "detail": "Final mock/frozen UI shows 第 1 轮 引用 2 条证据; server source emits citations []int; UI prefers Array.isArray(data.citations)."
+  },
+  "final_evidence": {
+    "hot": {
+      "hot": 5,
+      "evergreen": 3,
+      "degraded": false
+    },
+    "home": {
+      "quota": "免费 2/2",
+      "view_width": 760,
+      "iframes": 0,
+      "overflow": 0
+    },
+    "community": {
+      "total": 3,
+      "ratio": "100%",
+      "avg": "¥3,133"
+    },
+    "byok": {
+      "402_message": "canonical",
+      "header_only": true,
+      "key_in_url_or_body": 0
+    },
+    "console_errors": 0,
+    "real_ui": "14/14 checks pass in results-final-evidence.json"
+  },
+  "known_limitations": [
+    "Go toolchain is not available on this QA host, so the OAuth httptest mock suite could not be re-executed; OAuth-disabled live paths were verified."
+  ],
+  "archive_fix": {
+    "status": "PASS",
+    "evidence": [
+      "qa/evidence/archive-fixed-1440.png",
+      "qa/evidence/results-archive-recheck.json"
+    ],
+    "detail": "Fresh copied-cookie archive restores 10 evidence, 4 regret, 3 exit cells, 6 chat messages (3 user + 3 future_self)."
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "suite": "final-evidence",
+  "meta": {
+    "started": "2026-12-05T10:05:34.531Z",
+    "summary": {
+      "executable": "C:\\Users\\virgil\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe",
+      "home": {
+        "hot": 5,
+        "quick": 3,
+        "quota": "免费 2/2",
+        "width": 760,
+        "frames": 0,
+        "iframes": 0,
+        "overflow": 0
+      },
+      "community": [
+        "3",
+        "100%",
+        "¥3,133"
+      ],
+      "mobile": {
+        "scrollWidth": 400,
+        "clientWidth": 400,
+        "bodyScrollWidth": 400,
+        "viewport": 400
+      },
+      "citation_footer": "第 1 轮引用 2 条证据",
+      "mock": {
+        "searches": 2,
+        "key_header": true
+      }
+    }
+  },
+  "started_at": "2026-12-05T10:05:34.533Z",
+  "finished_at": "2026-12-05T10:05:45.460Z",
+  "duration_ms": 10927,
+  "counts": {
+    "total": 14,
+    "pass": 14,
+    "fail": 0,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "home: 5 hot cards",
+      "detail": "5",
+      "ms": 3230
+    },
+    {
+      "status": "PASS",
+      "label": "home: 3 evergreen quick chips",
+      "detail": "3",
+      "ms": 3231
+    },
+    {
+      "status": "PASS",
+      "label": "home: fresh quota 2/2",
+      "detail": "免费 2/2",
+      "ms": 3231
+    },
+    {
+      "status": "PASS",
+      "label": "home: centered 760",
+      "detail": "760",
+      "ms": 3231
+    },
+    {
+      "status": "PASS",
+      "label": "home: no iframe",
+      "detail": null,
+      "ms": 3231
+    },
+    {
+      "status": "PASS",
+      "label": "home: no overflow",
+      "detail": null,
+      "ms": 3231
+    },
+    {
+      "status": "PASS",
+      "label": "community: unfiltered 3 / ¥3,133",
+      "detail": "3/100%/¥3,133",
+      "ms": 4022
+    },
+    {
+      "status": "PASS",
+      "label": "400 home: no overflow",
+      "detail": "400/400",
+      "ms": 4597
+    },
+    {
+      "status": "PASS",
+      "label": "real UI: no console errors",
+      "detail": "",
+      "ms": 4666
+    },
+    {
+      "status": "PASS",
+      "label": "402 mock: canonical message",
+      "detail": "2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用",
+      "ms": 6139
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: header sent",
+      "detail": null,
+      "ms": 7656
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: key only in header",
+      "detail": null,
+      "ms": 7656
+    },
+    {
+      "status": "PASS",
+      "label": "citation footer: mock citations array shows 引用 N 条证据",
+      "detail": "第 1 轮引用 2 条证据",
+      "ms": 9653
+    },
+    {
+      "status": "PASS",
+      "label": "mock UI: no console errors",
+      "detail": "",
+      "ms": 9781
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/evidence/final-home-1440.png",
+      "note": "final frozen build home 5+3, fresh profile"
+    },
+    {
+      "file": "qa/evidence/final-community-1440.png",
+      "note": "final community unfiltered 3 rows, real stats"
+    },
+    {
+      "file": "qa/evidence/final-home-400.png",
+      "note": "final frozen build home 400"
+    },
+    {
+      "file": "qa/evidence/final-byok-1440.png",
+      "note": "final BYOK retry 1440 mock"
+    },
+    {
+      "file": "qa/evidence/final-citation-footer-1440.png",
+      "note": "final citation footer after citations array fix (mock)"
+    }
+  ]
+}

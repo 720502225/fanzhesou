@@ -1,0 +1,689 @@
+{
+  "suite": "postfreeze",
+  "meta": {
+    "base": "http://127.0.0.1:8080",
+    "started": "2026-12-05T10:01:06.549Z",
+    "decision_id": "7ba43aca-0206-42ad-a2ee-a7da5a8ffdc9",
+    "uid_present": true,
+    "summary": {
+      "api": {
+        "assets": {
+          "css_bytes": 68251,
+          "js_bytes": 159296
+        },
+        "byok": {
+          "mode": "byok",
+          "remaining": 2,
+          "sentinel_log_leaks": 0
+        },
+        "feedback": {
+          "total": 3,
+          "regret_ratio": 1,
+          "avg_exit_cost_cny": 3133,
+          "same_topic_total": 2
+        }
+      },
+      "ui": {
+        "chromium": "C:\\Users\\virgil\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe",
+        "home": {
+          "tokens": {
+            "canvas": "rgb(250, 249, 245)",
+            "accent": "#D97757",
+            "reading": "760px"
+          },
+          "width": 760,
+          "left": 340,
+          "right": 340,
+          "hotCards": 5,
+          "hotTitles": [
+            "怎样看待腾讯向员工致歉，取消对外部模型额度比例限制，承认前期调研不充分？",
+            "如何看待特朗普称「中国在过去 4 年里建成了 11 座核电站，而美国在 40 年里才建成了一座」？",
+            "DeepSeek 明确高危领域达标模型无充足安全缓冲证据将停止开源，落地难点有哪些？",
+            "路虎卫士倒车能爬上轿车车顶，这种越野能力放在城市道路上，到底是本事还是隐患？",
+            "谷歌突然宣布淘汰P-256 CA证书，只留下三个多月的迁移时间，为什么会这样？AI 到底发现了什么？"
+          ],
+          "iframes": 0,
+          "frames": 0,
+          "overflow": 0,
+          "quota": "免费 1/2"
+        },
+        "archive": {
+          "outcomeBadge": 1,
+          "evidence": 0,
+          "regret": 0,
+          "exitCells": 0,
+          "chatSummary": null,
+          "chatMessages": 0,
+          "futureSelfLabels": 0,
+          "feedbackSuccess": 0,
+          "feedbackForm": 1,
+          "iframes": 0,
+          "frames": 0,
+          "overflow": 0
+        },
+        "community": {
+          "filtered_cards": 2,
+          "stats": [
+            "2",
+            "100%",
+            "¥1,200"
+          ]
+        }
+      },
+      "hot": {
+        "total": 8,
+        "hot": 5,
+        "evergreen": 3,
+        "degraded": false,
+        "cached": true,
+        "image_only": 0,
+        "titles": [
+          "怎样看待腾讯向员工致歉，取消对外部模型额度比例限制，承认前期调研不充分？",
+          "如何看待特朗普称「中国在过去 4 年里建成了 11 座核电站，而美国在 40 年里才建成了一座」？",
+          "DeepSeek 明确高危领域达标模型无充足安全缓冲证据将停止开源，落地难点有哪些？",
+          "路虎卫士倒车能爬上轿车车顶，这种越野能力放在城市道路上，到底是本事还是隐患？",
+          "谷歌突然宣布淘汰P-256 CA证书，只留下三个多月的迁移时间，为什么会这样？AI 到底发现了什么？"
+        ],
+        "summaries": [
+          "IT之家 12 月 4 日消息，据新浪科技报道，今日，腾讯在乐问发帖表示，取消此前 Token 额度",
+          "CCTV国际时讯消息，美国总统特朗普当地时间12月3日签署一项法案，旨在加快能源和基础设施项目的联邦",
+          "厉害了DeepSeek。 一直在引领标准。 省流：开源 AI 领头羊 DeepSeek 首次公开划出",
+          "12 月 2 日早 8 点 32 分，石家庄新华区新华路与华安街路口，一辆路虎卫士先追尾前方的问界 ",
+          "2026 年 12 月 3 日，Google 宣布，Chrome 将于 2027 年 3 月 15 "
+        ]
+      },
+      "screenshots": [
+        "pf-01-home-1440.png",
+        "pf-02-archive-1440.png",
+        "pf-04-home-400.png",
+        "pf-07-community-1440.png",
+        "pf-08-quota402-1440.png",
+        "pf-09-byok-search-1440.png"
+      ],
+      "console": {
+        "errors": 0,
+        "page_errors": 0,
+        "failed": 0,
+        "external": 0,
+        "mock_errors": 0
+      }
+    }
+  },
+  "started_at": "2026-12-05T10:01:06.551Z",
+  "finished_at": "2026-12-05T10:03:00.729Z",
+  "duration_ms": 114178,
+  "counts": {
+    "total": 90,
+    "pass": 77,
+    "fail": 13,
+    "skip": 0
+  },
+  "checks": [
+    {
+      "status": "PASS",
+      "label": "health: ok=true",
+      "detail": null,
+      "ms": 34
+    },
+    {
+      "status": "PASS",
+      "label": "health: engine/storage/cache modes",
+      "detail": null,
+      "ms": 34
+    },
+    {
+      "status": "PASS",
+      "label": "health: oauth_enabled=false",
+      "detail": null,
+      "ms": 34
+    },
+    {
+      "status": "PASS",
+      "label": "security: X-Frame-Options DENY",
+      "detail": null,
+      "ms": 34
+    },
+    {
+      "status": "PASS",
+      "label": "security: nosniff",
+      "detail": null,
+      "ms": 34
+    },
+    {
+      "status": "PASS",
+      "label": "security: API Cache-Control no-store",
+      "detail": null,
+      "ms": 41
+    },
+    {
+      "status": "PASS",
+      "label": "static: / HTML 200",
+      "detail": null,
+      "ms": 503
+    },
+    {
+      "status": "PASS",
+      "label": "static: index references app.js/styles.css",
+      "detail": null,
+      "ms": 503
+    },
+    {
+      "status": "PASS",
+      "label": "static: /styles.css text/css full body",
+      "detail": "200 text/css; charset=utf-8 68251",
+      "ms": 507
+    },
+    {
+      "status": "PASS",
+      "label": "static: /app.js JavaScript full body",
+      "detail": "200 text/javascript; charset=utf-8 159296",
+      "ms": 511
+    },
+    {
+      "status": "PASS",
+      "label": "static: /mock.js JavaScript MIME",
+      "detail": null,
+      "ms": 513
+    },
+    {
+      "status": "PASS",
+      "label": "static: unknown API 404 JSON",
+      "detail": null,
+      "ms": 517
+    },
+    {
+      "status": "PASS",
+      "label": "api: health + static asset MIME + security headers",
+      "detail": "css=68251 js=159296",
+      "ms": 517
+    },
+    {
+      "status": "PASS",
+      "label": "hot: HTTP 200 items array",
+      "detail": null,
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: exactly 3 evergreen cards",
+      "detail": "3",
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: total 3–8 cards",
+      "detail": "8",
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: at most 5 upstream hot cards",
+      "detail": "5",
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: item shape valid and https URLs",
+      "detail": null,
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: contract shape is 3–5 hot cards, or evergreen-only degraded fallback",
+      "detail": "hot=5 evergreen=3 degraded=false total=8",
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: hot cards have usable text summaries (no [图片]-only)",
+      "detail": "",
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "hot: no secret material in body",
+      "detail": null,
+      "ms": 522
+    },
+    {
+      "status": "PASS",
+      "label": "citation fix: server emits citations []int",
+      "detail": null,
+      "ms": 524
+    },
+    {
+      "status": "PASS",
+      "label": "citation fix: handler passes citations to done event",
+      "detail": null,
+      "ms": 524
+    },
+    {
+      "status": "PASS",
+      "label": "citation fix: UI prefers citations array",
+      "detail": null,
+      "ms": 524
+    },
+    {
+      "status": "PASS",
+      "label": "citation fix: UI falls back to parsing reply",
+      "detail": null,
+      "ms": 524
+    },
+    {
+      "status": "PASS",
+      "label": "api: hot-decisions shape after F1 filter",
+      "detail": "hot=5 evergreen=3 degraded=false cached=true",
+      "ms": 524
+    },
+    {
+      "status": "PASS",
+      "label": "quota: fresh anonymous mode=free",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "quota: fresh remaining/limit 2/2",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "quota: daily_global_remaining present",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "cookie: fzs_uid UUID set",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "cookie: fzs_uid HttpOnly",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "cookie: fzs_uid SameSite=Lax",
+      "detail": null,
+      "ms": 532
+    },
+    {
+      "status": "PASS",
+      "label": "byok: quota/me mode=byok",
+      "detail": null,
+      "ms": 539
+    },
+    {
+      "status": "PASS",
+      "label": "byok: free remaining untouched",
+      "detail": "2",
+      "ms": 539
+    },
+    {
+      "status": "PASS",
+      "label": "byok: key not echoed in body",
+      "detail": null,
+      "ms": 539
+    },
+    {
+      "status": "PASS",
+      "label": "byok: key not echoed in headers",
+      "detail": null,
+      "ms": 540
+    },
+    {
+      "status": "PASS",
+      "label": "byok: sentinel absent from logs",
+      "detail": "",
+      "ms": 745
+    },
+    {
+      "status": "PASS",
+      "label": "api: quota cookie + BYOK header never echoed",
+      "detail": "mode=byok remaining=2",
+      "ms": 745
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: list 200 items array",
+      "detail": null,
+      "ms": 754
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: total=3 real rows",
+      "detail": "3",
+      "ms": 754
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: total matches returned rows",
+      "detail": "3/3",
+      "ms": 754
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: regret_ratio recomputes",
+      "detail": "1 vs 1",
+      "ms": 754
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: avg_exit_cost_cny recomputes",
+      "detail": "3133 vs 3133",
+      "ms": 754
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: same-topic query returns 2 rows",
+      "detail": "2",
+      "ms": 764
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: same-topic stats total=2",
+      "detail": "2",
+      "ms": 764
+    },
+    {
+      "status": "PASS",
+      "label": "feedback: no secret in responses",
+      "detail": null,
+      "ms": 764
+    },
+    {
+      "status": "PASS",
+      "label": "api: feedback dataset and same-topic stats",
+      "detail": "total=3 same_topic=2 avg=3133",
+      "ms": 764
+    },
+    {
+      "status": "PASS",
+      "label": "home: Claude tokens + 760px",
+      "detail": null,
+      "ms": 4280
+    },
+    {
+      "status": "PASS",
+      "label": "home: centered 760px",
+      "detail": "760 340/340",
+      "ms": 4280
+    },
+    {
+      "status": "PASS",
+      "label": "home: no iframe/window frame",
+      "detail": "iframes=0 frames=0",
+      "ms": 4281
+    },
+    {
+      "status": "PASS",
+      "label": "home: no horizontal overflow",
+      "detail": "0",
+      "ms": 4281
+    },
+    {
+      "status": "PASS",
+      "label": "home: quota chip 1/2 for the already-charged QA uid",
+      "detail": "免费 1/2",
+      "ms": 4281
+    },
+    {
+      "status": "PASS",
+      "label": "home: hot/evergreen cards render",
+      "detail": "5",
+      "ms": 4281
+    },
+    {
+      "status": "PASS",
+      "label": "ui: post-freeze home 1440 tokens/760/no iframe/hot cards",
+      "detail": "hot=5 quota=免费 1/2",
+      "ms": 4978
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: decision payload loaded from API",
+      "detail": "assertion failed",
+      "ms": 37516
+    },
+    {
+      "status": "PASS",
+      "label": "archive: dissuaded outcome persisted",
+      "detail": "1",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: 10 evidence rows persisted",
+      "detail": "0",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: 4 regret points persisted",
+      "detail": "0",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: 3 exit-cost cells",
+      "detail": "0",
+      "ms": 37834
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no iframe",
+      "detail": "iframes=0 frames=0",
+      "ms": 37834
+    },
+    {
+      "status": "PASS",
+      "label": "archive: no horizontal overflow at 1440",
+      "detail": "0",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: future chat section present",
+      "detail": "assertion failed",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: all 6 chat messages restored (3 user + 3 future_self)",
+      "detail": "0 messages; summary=null",
+      "ms": 37834
+    },
+    {
+      "status": "FAIL",
+      "label": "archive: 3 future-self replies rendered",
+      "detail": "0",
+      "ms": 37834
+    },
+    {
+      "status": "PASS",
+      "label": "archive: feedback section is either success or form",
+      "detail": "success=0 form=1",
+      "ms": 37834
+    },
+    {
+      "status": "PASS",
+      "label": "ui: existing archive loads fresh from API (outcome/evidence/regret/exit/chat)",
+      "detail": "evidence=0 regret=0 chat=0",
+      "ms": 37980
+    },
+    {
+      "status": "FAIL",
+      "label": "ui: archive reader + sidecar named window (no iframe)",
+      "detail": "locator.click: Timeout 30000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.archive-evidence li button').first()\u001b[22m\n",
+      "ms": 67994
+    },
+    {
+      "status": "PASS",
+      "label": "400 home: no horizontal overflow",
+      "detail": "400/400",
+      "ms": 68538
+    },
+    {
+      "status": "FAIL",
+      "label": "ui: 400px home/archive/reader no horizontal overflow",
+      "detail": "page.waitForSelector: Timeout 20000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.archive-evidence li') to be visible\u001b[22m\n",
+      "ms": 88614
+    },
+    {
+      "status": "PASS",
+      "label": "community: query filter returns 2 rows",
+      "detail": "2",
+      "ms": 88783
+    },
+    {
+      "status": "FAIL",
+      "label": "community: aggregate total=3",
+      "detail": "2",
+      "ms": 88783
+    },
+    {
+      "status": "PASS",
+      "label": "community: regret ratio 100%",
+      "detail": "100%",
+      "ms": 88783
+    },
+    {
+      "status": "FAIL",
+      "label": "community: average exit cost ¥3,133",
+      "detail": "¥1,200",
+      "ms": 88783
+    },
+    {
+      "status": "PASS",
+      "label": "ui: community same-topic filter shows 2 rows and real stats",
+      "detail": "cards=2 stats=2/100%/¥1,200",
+      "ms": 88896
+    },
+    {
+      "status": "FAIL",
+      "label": "citation footer: live UI renders citations array shape (route-intercepted, no billable call)",
+      "detail": "page.waitForSelector: Timeout 20000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('.archive-evidence li') to be visible\u001b[22m\n",
+      "ms": 108920
+    },
+    {
+      "status": "PASS",
+      "label": "real UI: no console errors",
+      "detail": "",
+      "ms": 108920
+    },
+    {
+      "status": "PASS",
+      "label": "real UI: no page errors",
+      "detail": "",
+      "ms": 108920
+    },
+    {
+      "status": "PASS",
+      "label": "real UI: no failed requests",
+      "detail": "",
+      "ms": 108921
+    },
+    {
+      "status": "PASS",
+      "label": "real UI: no external requests",
+      "detail": "",
+      "ms": 108921
+    },
+    {
+      "status": "PASS",
+      "label": "mock 402: exact canonical quota message",
+      "detail": "2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用",
+      "ms": 110390
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK modal: explains local storage + header only",
+      "detail": null,
+      "ms": 110603
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK: key stored only in localStorage",
+      "detail": null,
+      "ms": 110794
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: 402 attempt + retry logged",
+      "detail": "2",
+      "ms": 112317
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: retry carries X-DeepSeek-Key header",
+      "detail": null,
+      "ms": 112317
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: key never in URL or body",
+      "detail": null,
+      "ms": 112317
+    },
+    {
+      "status": "PASS",
+      "label": "BYOK mock: quota chip BYOK",
+      "detail": null,
+      "ms": 112320
+    },
+    {
+      "status": "PASS",
+      "label": "mock BYOK 400: no horizontal overflow",
+      "detail": "400/400",
+      "ms": 112781
+    },
+    {
+      "status": "FAIL",
+      "label": "ui mock: 402 dialog, BYOK modal, header-only key, retry",
+      "detail": "locator.scrollIntoViewIfNeeded: Element is not attached to the DOM\nCall log:\n\u001b[2m  - attempting scroll into view action\u001b[22m\n\u001b[2m    - waiting for element to be stable\u001b[22m\n",
+      "ms": 112829
+    },
+    {
+      "status": "PASS",
+      "label": "mock UI: no console errors",
+      "detail": "",
+      "ms": 112830
+    },
+    {
+      "status": "PASS",
+      "label": "mock UI: no external requests",
+      "detail": "",
+      "ms": 112830
+    }
+  ],
+  "artifacts": [
+    {
+      "file": "qa/evidence/pf-01-home-1440.png",
+      "note": "post-freeze home 1440"
+    },
+    {
+      "file": "qa/evidence/pf-02-archive-1440.png",
+      "note": "post-freeze fresh archive 1440"
+    },
+    {
+      "file": "qa/evidence/pf-04-home-400.png",
+      "note": "post-freeze home 400"
+    },
+    {
+      "file": "qa/evidence/pf-07-community-1440.png",
+      "note": "post-freeze community filtered 1440"
+    },
+    {
+      "file": "qa/evidence/pf-08-quota402-1440.png",
+      "note": "mock 402 dialog 1440"
+    },
+    {
+      "file": "qa/evidence/pf-09-byok-search-1440.png",
+      "note": "mock BYOK retry success 1440"
+    }
+  ]
+}

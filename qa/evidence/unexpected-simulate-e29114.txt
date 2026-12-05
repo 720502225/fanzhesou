@@ -1,0 +1,21 @@
+event: meta
+data: {"decision_id":"7ba43aca-0206-42ad-a2ee-a7da5a8ffdc9","round":1,"mode":"free"}
+
+event: token
+data: {"text":"你说能克服，我信。但养猫家庭买带基站的机器，真正"}
+
+event: token
+data: {"text":"要克服的是维护：拆洗抹布、清理缠绕的头发，用一年"}
+
+event: token
+data: {"text":"闲置三年的人不少 [5]；地面杂物多时它还会被卡"}
+
+event: token
+data: {"text":"住，清扫前得先归置 [6]。4000元预算够，但"}
+
+event: token
+data: {"text":"先想清楚你愿不愿意长期做这些。"}
+
+event: done
+data: {"round":1,"reply":"你说能克服，我信。但养猫家庭买带基站的机器，真正要克服的是维护：拆洗抹布、清理缠绕的头发，用一年闲置三年的人不少 [5]；地面杂物多时它还会被卡住，清扫前得先归置 [6]。4000元预算够，但先想清楚你愿不愿意长期做这些。","citations_done":true,"quota_remaining":1}
+
