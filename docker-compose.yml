@@ -1,0 +1,133 @@
+# ZhiParry local demo infrastructure — MySQL 8.0 + Redis 7 only.
+#
+# Deliberate demo constraints (see docs/api_contract.md §6):
+#   * every service is restart: "no" (no background respawn after the demo night)
+#   * hard memory ceilings with memswap_limit == mem_limit (no swap growth)
+#   * 127.0.0.1-only port publishing (never exposed on the LAN)
+#   * host ports are remapped to 13306/16379 because this Windows host already has
+#     unrelated services on 3306 (PID 8172) and 6379 (PID 33820). Container-internal
+#     ports stay 3306/6379, so the SQL schema, DSNs inside containers and docs are
+#     unaffected; `.env.example` / internal/config defaults point at the host ports.
+#   * NO schema bind mount: Docker Desktop's Linux VM cannot see /mnt/d, so the Go
+#     backend applies migrations/schema.sql itself at startup (internal/store.ApplySchema).
+#   * credentials below are LOCAL, NON-PRODUCTION demo values required by the contract.
+#     They are not secrets; real API keys live in .env and never enter compose/images.
+#
+# Runtime topology (important):
+#   * Docker Desktop runs this stack on the WINDOWS daemon. Start/inspect it from Windows
+#     or from WSL via DOCKER_HOST=unix:///var/run/docker.sock (same engine, different
+#     transport); do not expect the containers to be on a separate WSL-only daemon.
+#   * The Go backend MUST run as a WINDOWS executable (cross-compiled from WSL): Windows
+#     has no localhost forwarding to ports bound inside WSL, so a WSL-hosted backend is
+#     unreachable from the browser/extension. The Windows backend connects to the
+#     loopback ports published below.
+#   * Host endpoints for the backend: MySQL 127.0.0.1:13306, Redis 127.0.0.1:16379.
+#
+#   docker compose up -d
+#   docker compose down          # keeps volumes
+#   docker compose down -v       # drops data
+
+name: zhiparry
+
+services:
+  mysql:
+    image: mysql:8.0.36
+    container_name: zhiparry-mysql
+    restart: "no"
+    mem_limit: 384m
+    memswap_limit: 384m
+    ports:
+      - "127.0.0.1:13306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-zhiparry_root_local_pw}"
+      MYSQL_DATABASE: "${MYSQL_DATABASE:-zhiparry}"
+      MYSQL_USER: "${MYSQL_USER:-zhiparry}"
+      MYSQL_PASSWORD: "${MYSQL_PASSWORD:-zhiparry_local_pw}"
+      TZ: UTC
+    command:
+      - "--performance-schema=OFF"
+      - "--mysqlx=OFF"
+      - "--skip-log-bin"
+      - "--skip-name-resolve"
+      - "--character-set-server=utf8mb4"
+      - "--collation-server=utf8mb4_unicode_ci"
+      - "--ngram-token-size=2"
+      - "--default-authentication-plugin=mysql_native_password"
+      - "--innodb-buffer-pool-size=128M"
+      - "--innodb-buffer-pool-instances=1"
+      - "--innodb-log-buffer-size=8M"
+      - "--innodb-redo-log-capacity=64M"
+      - "--innodb-flush-log-at-trx-commit=2"
+      - "--innodb-doublewrite=OFF"
+      - "--max-connections=32"
+      - "--thread-cache-size=8"
+      - "--table-open-cache=64"
+      - "--table-definition-cache=64"
+      - "--sort-buffer-size=512K"
+      - "--join-buffer-size=512K"
+      - "--log-error-verbosity=2"
+    healthcheck:
+      test: ["CMD-SHELL", 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - zhiparry
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stop_grace_period: 30s
+
+  redis:
+    image: redis:7-alpine
+    container_name: zhiparry-redis
+    restart: "no"
+    mem_limit: 128m
+    memswap_limit: 128m
+    ports:
+      - "127.0.0.1:16379:6379"
+    environment:
+      TZ: UTC
+    command:
+      - "redis-server"
+      - "--save"
+      - ""
+      - "--appendonly"
+      - "no"
+      - "--maxmemory"
+      - "96mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
+      - "--loglevel"
+      - "warning"
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+    volumes:
+      - redis_data:/data
+    networks:
+      - zhiparry
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+    stop_grace_period: 10s
+
+networks:
+  zhiparry:
+    driver: bridge
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local

@@ -1,0 +1,22 @@
+﻿# secrets
+.env
+.env.*
+!.env.example
+# binaries/state
+bin/
+*.exe
+logs/
+*.log
+tmp/
+data/
+# dependencies / QA artifacts
+node_modules/
+qa/browser/.profiles/
+qa/browser/artifacts/
+web/_evidence/
+*.out
+coverage.*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
