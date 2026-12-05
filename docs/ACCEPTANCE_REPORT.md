@@ -1,4 +1,105 @@
-# FanZheSou 验收报告（v0.2.0-rc1）
+# FanZheSou 验收报告
+
+## v0.4.0 验收（2026-12-06，QA PASS；安全 P0 未关闭，未签收）
+
+- 代码版本：`0.4.0`（后端 `/healthz` 返回值；未打 tag）。
+- 验收状态：**QA PASS；安全 P0 未关闭，未签收**。最终两用例真实运行 **202 passed / 0 failed / 0 skipped**（`status=complete`），台账新增 **11/16**；QA gate 与零计费全绿。唯一剩余门是 P0 真实凭据轮换（owner 执行），因此 **不写最终 PASS、不创建 `v0.4.0` tag**。
+- 最终证据：`qa/v04/evidence/results-final-real-v04.json`、`final-real-v04-final8.log`、`run-all-final.log`、`METRICS_RAW_v04.json`。落盘目录 `qa/v04/evidence/` 含真实 UGC 原文与截图，按 `.gitignore` 有意不入库。
+- 上一个已签收版本：`v0.3.0`（tag `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.2 报告保留在下方历史区。
+
+### 验收证据（QA 实测 + 安全交接记录）
+
+| 项 | 最终结果 | 说明 |
+|---|---|---|
+| Web 静态契约 | **322 passed / 0 failed** | `node web\tests\check_static.mjs`，2026-12-06 复跑 |
+| Web mock 冒烟 | **272 passed / 0 failed** | 前端交接记录；仓库未落该次日志，本轮未复跑 |
+| Go | `go vet ./...` + `go test -race ./...` 通过 | 安全交接记录；零计费套件只落 engine/search overlay 日志 |
+| v0.4 QA harness | **202 / 202**，新增 11/16 | `qa/v04/tests/final-real-v04.mjs`，final8 |
+| v0.4 零计费 | **51 / 10 / 168 / 17 = 246 / 0** | `qa/v04/evidence/run-all-final.log`，`ZERO-BILLABLE QA: PASS` |
+
+### 最终真实运行
+
+| 用例 | 模式 | 卡片 | 后悔点 | 实际新增 | cold / warm / cancel | checks |
+|---|---|---:|---:|---:|---|---|
+| GPU 二选一 | compare | 8（A 4 / N 4） | 6（A 3 / N 3；hit 3 / uncertain 3） | 6（知乎 5 + 全网 1） | 18760ms / 27ms / 17ms | 118 / 118 |
+| 租房养猫扫地机器人 | buy_or_not | 6（知乎 2 + 全网 4） | 3（hit 3） | 5（知乎 4 + 全网 1） | 16765ms / 24ms / 15ms | 78 / 78 |
+| **合计** | — | 14 | 9 | **11** | — | **202 / 202** |
+
+- 两用例均 0 review/导购卡、0 孤儿 `evidence_ids`、0 citation mismatch、0 console / page error；warm 与 cancel 均 0 新增。GPU 反悔代价 6 栏（2 组 × 3），扫地机器人 3 栏。
+- **review 口径**：GPU 有 2 张 N 卡 `zhihu_comment` 卡，其来源标题本身是导购式提问，但卡片是**评论区救援卡**（quote 取自评论，`source_kind=zhihu_comment`），UI 用中性标题渲染；最终运行没有 `zhihu_argument` / `global` 的测评/导购卡，扫地机器人无导购卡。该口径已在 `no review/ad or buying-guide cards` 检查中通过。
+- **午夜配额日修复**：`/healthz` 返回 `quota_date`（服务端本地日），harness 按它取台账日。修复前按 UTC 取日，本地 00:0x 运行时读到前一日计数 0，误报“0 新增”；本次 `date_key=2026-12-06` 与 `health.quota_date` 一致，11 次为真实新增。
+
+### 修复前的 7 项失败（历史，均已修复）
+
+| # | 失败检查 | 次数 | 修正后的根因 | 最终处理 |
+|---|---|---:|---|---|
+| 1 | `no orphan evidence_ids`（GPU） | 1 | 补搜后最小覆盖集重排卡号；Web 当时按锚点合并旧列表 | 后端以完整列表 `replace:true` 刷新，Web 在 replace 时整表替换；非 replace 的 append 才按 `n` 合并。旧说“前端按 evidence_id 重建”不准确 |
+| 2 | `hit / uncertain badges match points` | 3 | harness 的 DOM 计数把反悔代价提示的 badge 算入 | harness 作用域收窄到 `.regret-point`；前端 badge 未改 |
+| 3 | `max rounds are 10 in web + server source` | 3 | harness 源正则要求带分号，Go 源码无分号 | harness 正则改为 `const maxSimulationRounds\s*=\s*(\d+)`；前后端均为 10 |
+
+> 共 7 项 = 1 孤儿 + 3 badge + 3 max-rounds。修复前那次 harness **没有报出** review 卡，但人工复核在 vacuum 发现 1 张 P8 导购正文卡；随后补强了导购词/正文守卫，final8 已无 `zhihu_argument` / `global` 导购卡（仅保留允许的 `zhihu_comment` 救援卡）。199/206 为**修复前历史运行**，其 `results-final-real-v04.json` 已被 final8 覆盖，原始日志保留为 `final-real-v04-final.log`；不用于签收。
+
+### 安全审计状态（NOT PASS，仅剩 P0）
+
+| 级别 | 问题 | 状态 / 要求 |
+|---|---|---|
+| P1 | verifier 注入 / grounding 缺口 | **已修复**；安全交接记录 `go vet` + `go test -race` 全绿，并有测试覆盖 |
+| Q-1 | 身份 / header / QuestionID | **已修复**；同一交接有测试覆盖（`server_test.go` 覆盖请求内单次身份解析） |
+| P0 | 真实 DeepSeek / 知乎凭据曾出现在未跟踪的 harness transcript 中 | **未关闭**：owner 必须轮换两组凭据；轮换并复扫前不得写安全 PASS |
+
+- 本报告不记录任何密钥值；P0 transcript 属未跟踪文件，需 owner 轮换凭据并按需清理。
+- v0.3 的 secret scan 14/14 只是历史记录，不代表 v0.4。
+
+### 验收门（QA 全绿；剩余 1 门）
+
+| 门 | 状态 | 证据 |
+|---|---|---|
+| 真实两用例 0 失败 | **满足** | 202/202，`status=complete` |
+| review/导购卡 = 0 | **满足** | 两用例共 14 张卡中无 `zhihu_argument` / `global` 导购卡；2 张 N 卡 `zhihu_comment` 救援卡 UI 中性标题 |
+| A/N 各 2–3 点且每条有卡 | **满足** | A 3 / N 3；卡 A 4 / N 4 |
+| 无孤儿 `evidence_ids` / citation mismatch | **满足** | 0 孤儿；每条 point 与卡 1:1 且只引用本选项卡 |
+| 10 轮守卫（web + server） | **满足** | 两侧常量均 10；harness 正则已修 |
+| warm / cancel 0 新增、cancel <2s | **满足** | 27 / 24ms（done），17 / 15ms，0 新增 |
+| `go vet` + `go test -race` 全绿 | **满足（安全交接记录）** | 零计费套件仅落 engine/search overlay 日志 |
+| 零计费套件全绿 | **满足** | 51 / 10 / 168 / 17 = 246 / 0，`ZERO-BILLABLE QA: PASS` |
+| 最终指标填充 | **满足** | `docs/METRICS_REPORT.md` 已无 `<FINAL_*>` |
+| 文档一致（CSP / 刷新语义 / 失败状态） | **满足** | README、指标、验收、任务板、qa/v04 已同步 |
+| **P0 凭据轮换** | **未完成（owner）** | 唯一剩余门 |
+
+### 签收结论
+
+| 验收项 | 最终值 |
+|---|---|
+| 真实用例 1（GPU compare）延迟 / 卡片数 / 后悔点数 | 18760ms（墙钟 18969ms）/ 8（A 4 / N 4）/ 6（A 3 / N 3） |
+| 真实用例 2（扫地机器人 buy_or_not）延迟 / 卡片数 / 后悔点数 | 16765ms（墙钟 16923ms）/ 6 / 3 |
+| warm / cancel / 调用台账 | 27 / 24ms（done）；17 / 15ms；11/16（知乎 9 + 全网 2） |
+| 零计费套件 / web 套件 | 246/0；check_static 322/0、smoke 272/0（前端交接记录） |
+| 安全状态 | **NOT SIGNED**：P1 + Q-1 已修复并覆盖测试；P0 凭据轮换未完成 |
+| 结论 | **QA PASS / SECURITY NOT SIGNED**；不写“最终 PASS” |
+| `v0.4.0` tag | **未创建**（待 P0 关闭 + 复扫后） |
+
+**最终结论（非签收）：QA PASS（202/0）/ SECURITY NOT SIGNED。** 唯一阻塞是 P0 凭据轮换；完成后才可签安全 PASS 并创建 `v0.4.0` tag。
+
+### 文档审计发现（不计入验收，交 owner 处理）
+
+| 位置 | 现象 | 影响 / 状态 |
+|---|---|---|
+| `internal/engine/search.go` L69 | 注释仍写 “v0.3 strict 3-card funnel” | 仅注释 stale，行为已走 v0.4 funnel |
+| `internal/engine/cards.go` L25–26 | 仍保留 v0.3 “最多 3 张 / 引用 1..3”旧 prompt | 仅旧 selection 路径/死代码，v0.4 走 generator + verifier |
+| 已关闭：`docs/api_contract.md` §11 | 已同步为 QA PASS（202/202）/ 整体未签收 / P0 待关 | 已关闭 |
+| 未跟踪的 harness transcript | 安全审计发现 P0 凭据 | **未关闭**：owner 轮换凭据并按需清理 |
+| 已关闭：`qa/v04` 文档 22:40 旧状态 | README / ASSESSMENT 已按 final8 刷新 | 已关闭 |
+| 已关闭：`buildMetricsRaw` buy `cost_columns=0` | `METRICS_RAW_v04.json` 现为 GPU 6 / vacuum 3 | 已关闭 |
+| 已关闭：`readChatGuard` 分号正则 | 已改为 `const maxSimulationRounds\s*=\s*(\d+)` | 已关闭 |
+| 已关闭：README 刷新语义 / CSP 误称 | 已改为 `replace:true` 整表刷新 + 真实安全头（**无 CSP**） | 已关闭 |
+
+已关闭的旧审计项（代码已变化）：`handlers_search.go` 的 “3-round” 注释、`fallbackClarifyQuestions` 的旧“退出成本”口径、`finalizeBuild` 先建卡后截点、`web/tests/smoke.mjs` 固定 3 卡断言。
+
+> **本节是 QA PASS，不是安全 PASS。** v0.4 可以按 `QA PASS / SECURITY NOT SIGNED` 写发布说明；但在 P0 凭据轮换完成、复扫通过前，不得写“v0.4 最终 PASS”，不得创建 `v0.4.0` tag。
+
+---
+
+# v0.2.0-rc1 验收报告（历史）
 
 - 验收时间：2026-12-05 18:01–18:12（+08:00）
 - 验收对象：`D:\projects\fanzhesou`，分支 `master`；8 个 commit，HEAD `83fa3f0`；归档修复在 `web/app.js`，tag `v0.2.0-rc1` 指向 HEAD
@@ -7,7 +108,7 @@
 - QA 签收：`qa/FINAL_QA.md`，**Verdict: PASS for the v0.2.0-rc1 QA gate. No P0/P1 findings open.**
 - 安全签收：`qa/security/FINAL_SECURITY_AUDIT.md`（F6 独立审计），**PASS，无 P0/P1；P2/P3 见第 5A 节**
 
-## 最终结论
+## v0.2 最终结论（历史）
 
 **PASS。**
 

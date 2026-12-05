@@ -6,6 +6,8 @@
 
 本报告只使用落盘原始数据，不补写、不四舍五入成“更好看”的数字。原始数据在 `qa/v03/evidence/`，独立 QA 签收在 `qa/v03/FINAL_QA.md`。
 
+> v0.4 报告见文末；v0.4 状态 **QA PASS（202/0）/ 安全 P0 未关闭，未签收**。v0.3 全部数字保持原样。
+
 ---
 
 ## 1. 验收环境与口径
@@ -258,3 +260,138 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 | `qa/evidence/results-secrets.json` | 密钥扫描 14/14 |
 
 > 本报告不包含任何真实 API key、Access Secret、用户 cookie 或请求头。所有数字均可在上述 JSON / 截图中回查。
+
+---
+
+# v0.4 指标报告（QA PASS；安全 P0 未关闭，未签收）
+
+> 版本：`0.4.0`（未 tag）· 最终真实运行：2026-12-06 00:24:58–00:26:00（+08:00，UTC `2026-12-05T16:24:58Z` 起）· 环境：Windows 11 后端 + MySQL 8.0.36 + Redis 7 + Chrome for Testing 159.0.8154.6
+>
+> 结论：**QA PASS（202/0），但不签收、不打 tag**。两用例真实运行 **202 passed / 0 failed / 0 skipped**，`status=complete`；台账新增 **11/16**（`zhihu_search` +9、`global_search` +2、`hot_list` / `question_discovery` / `user_data` 均 0）。QA gate 与零计费全绿；安全侧 P0（真实 DeepSeek/知乎凭据轮换）仍未关闭，故整体为 **QA PASS / SECURITY NOT SIGNED / v0.4.0 tag NOT created**。
+
+本报告只使用落盘原始数据；最终数字以 `qa/v04/evidence/results-final-real-v04.json`、`METRICS_RAW_v04.json` 与 `final-real-v04-final8.log` 为准。上方 v0.3 章节保持原样，只作历史，不作为 v0.4 结论。
+
+## 1. 口径变化：v0.3 的 40 次调用上限已作废
+
+- v0.3 的“真实调用 ≤40 / 最终 38/40”是 **v0.3 的验收预算**，v0.4 **不再使用**；不要用 38/40 或 40 次上限评价 v0.4。
+- v0.4 真实 harness 为 `qa/v04/tests/final-real-v04.mjs`，只有 `QA_ALLOW_BILLABLE=1` 才会调用真实 API；默认 `QA_MAX_NEW=16`（两用例合计，可被 parent 覆盖），一个用例失败默认停止且不自动重试。
+- 单用例计划：compare 最多 6 条知乎（2–3 个选项 × 每项 2 条，其中 1 条可复用 Clarify preprobe）+ 1 条全网查询；buy_or_not 3 条知乎（1 条可复用 preprobe）+ 1 条全网；缺口补搜最多 1 轮、≤2 条查询。LLM 调用（planner / generator / verifier / 补搜）单列，不计入 data API 台账。
+
+## 2. 调用台账：计划 vs 实测（最终运行）
+
+最终运行 health：`version=0.4.0`、`storage=mysql`、`cache=redis`、`engine=deepseek`、`oauth_enabled=false`、`quota_date=2026-12-06`；台账日与 `/healthz.quota_date` 一致，`max_new=16`。
+
+| 用例 | 模式 | 计划口径（上限） | 实测 data API | LLM（`done.llm_calls`） | 备注 |
+|---|---|---:|---:|---:|---|
+| GPU 二选一 | compare | 知乎 ≤6 + 全网 1 + 缺口 ≤2 | 知乎 5 / 全网 1 = **6** | 4 | `gap_search_used=true`，`gap_calls=2` |
+| 租房养猫扫地机器人 | buy_or_not | 知乎 ≤3 + 全网 1 + 缺口 ≤2 | 知乎 4 / 全网 1 = **5** | 4 | `gap_search_used=true`，`gap_calls=2` |
+| **合计** | — | `QA_MAX_NEW=16` | **11**（知乎 9 / 全网 2 / hot 0） | 8 | `total_new=11/16` |
+
+- 台账基线：`zhihu_search=41`、`global_search=9`、`hot_list=0`、`question_discovery=0`、`user_data=0`（合计 50）；结束 `50 / 11 / 0 / 0 / 0`（合计 61），总新增 **11**，与 `METRICS_RAW_v04.json` 一致。
+- 最终运行使用默认 `max_new=16`，不像早前运行那样覆盖为 1000；实际花 11，仍有 5 次余量。
+- 口径同 v0.3：`new_calls` / `zhihu_calls` 是“本次新增”，不是累计日计数；`llm_calls` 只取 Search 内的 planner / generator / verifier / 补搜，不含 Clarify 的问题生成调用，不能当完整 LLM 总账。
+- **午夜配额日修复**：`/healthz` 现在返回 `quota_date`（服务端本地日），harness 改用该字段取台账日。修复前 harness 按 UTC 日期读台账，本地 00:0x 运行时 UTC 仍是前一日，读到的计数为 0，于是错误地报“0 新增”；本次 `date_key=2026-12-06` 与 `health.quota_date` 一致，11 次是真实新增。
+
+## 3. 两用例结果（最终运行）
+
+### 3.1 最终 202/0
+
+| 指标 | GPU compare | 扫地机器人 buy_or_not |
+|---|---:|---:|
+| 决策 ID | `73cbad69-0674-4aef-afba-0fc87621f53e` | `43c46663-474c-414b-8f75-34c329f371b9` |
+| Clarify 问题 | 3 | 3 |
+| 卡片（买 ≤6 / 对比 ≤8） | **8**（A 卡 4 / N 卡 4） | **6**（`zhihu_argument` 2 + `global` 4） |
+| 后悔点 | **6**（A 卡 3 / N 卡 3） | **3** |
+| `user_match` | hit 3 / uncertain 3 / avoided 0 | hit 3 |
+| 反悔代价栏 | **6**（2 组 × 3） | **3** |
+| cold search | **18760ms**（浏览器墙钟 18969ms） | **16765ms**（浏览器墙钟 16923ms） |
+| warm search | **27ms**，`cache_hit=true`，0 新增 | **24ms**，`cache_hit=true`，0 新增 |
+| cancel | **17ms**，0 新增 | **15ms**，0 新增 |
+| 断言 | **118 / 118** | **78 / 78** |
+| **两用例合计** | **202 / 202**（另含全局 6 项：health / version / 台账 / 10 轮守卫 / Chrome / Redis 日期） | |
+
+- GPU：`gap_search_used=true`、`gap_calls=2`；`verification` 记录 `level1_rejected=4`、`supported=9`、`partial=9`、`unsupported=5`、`dropped_points=2`、`dropped_costs=3`；`done.llm_calls=4`，`new_calls=6`（知乎 5 + 全网 1）。
+- 扫地机器人：`gap_search_used=true`、`gap_calls=2`；`supported=7`、`partial=10`、`unsupported=3`、`level1_rejected=0`、`dropped_points=5`、`dropped_costs=3`；`done.llm_calls=4`，`new_calls=5`（知乎 4 + 全网 1）。
+- 0 孤儿 `evidence_ids`；每条 point 的 citation 与卡 1:1，且只引用本选项卡；0 console / page error；warm 与 cancel 均 0 新增。
+- 原生文本片段 10 / 12 字（均在 10–24 内，且是 quote 的原生子串）；每轮 3 个动态 chip；真实聊天跑 2 轮（119 / 125 与 103 / 86 字），10 轮上限由 mock 实际跑满 10 轮覆盖。
+- **review 安全口径**：GPU 有 2 张 N 卡 `zhihu_comment` 卡，来源标题本身是导购式提问，但它们是**评论区救援卡**（quote 取自评论、`source_kind=zhihu_comment`），UI 用中性标题“该回答下的一条高赞评论”渲染，不计作导购卡。最终运行没有 `zhihu_argument` / `global` 的测评/导购卡；扫地机器人无导购卡。`no review/ad or buying-guide cards` 检查在 8 + 6 张卡上通过。
+- `METRICS_RAW_v04.json` 的 `cost_columns` 现在为 GPU 6 / vacuum 3，与 UI、metrics dry-run 一致（旧字段 bug 已修）。
+
+### 3.2 修复前历史运行（199/206，不用于签收）
+
+| 用例 | 模式 | 卡片 | 后悔点 | 新增 | cold / warm / cancel | checks |
+|---|---|---:|---:|---:|---|---|
+| GPU 二选一 | compare | 8（A 5 / N 3） | 6（A 3 / N 3） | 6（知乎 5 + 全网 1） | 18148ms / 49ms / 16ms | 114 / 118 |
+| 租房养猫扫地机器人 | buy_or_not | 6 | 3 | 3（知乎 2 + 全网 1） | 9144ms / 59ms / 15ms | 80 / 82 |
+| **合计** | — | 14 | 9 | **9** | — | **199 / 206**（7 failed） |
+
+该 run 的 `results-final-real-v04.json` 已被 final8 覆盖，原始控制台日志保留为 `qa/v04/evidence/final-real-v04-final.log`。仅作历史对照，不用于签收。
+
+## 4. 修复前的 7 项失败与根因（历史，均已修复）
+
+199/206 那次运行的 7 项失败全部来自补搜刷新链路与 harness 断言，不是产品数据错误；final8 的 202 项已全过。根因按最终实现更正如下：
+
+| 失败检查 | 次数 | 修正后的根因 | 最终处理 |
+|---|---:|---|---|
+| `no orphan evidence_ids`（仅 GPU） | 1 | 补搜后最小覆盖集重排卡号；Web 当时按锚点合并旧列表，留下旧卡 | 后端 `evidence_append` 以 `replace:true` 下发完整刷新列表；Web 在 `replace:true` 时整表替换，只有非 replace 的 append 才按 `n` 合并。旧文档“前端按 `evidence_id` 重建”说法不准确 |
+| `hit / uncertain badges match points` | 3 | harness 的 DOM 计数把反悔代价提示里的 badge 也算进后悔点 | harness 把 badge 统计作用域收窄到 `.regret-point`；前端 badge 未改 |
+| `max rounds are 10 in web + server source` | 3 | harness 源正则要求 `const maxSimulationRounds = 10;` 带分号，Go 源码无分号 | harness 正则改为 `const maxSimulationRounds\s*=\s*(\d+)`；前后端常量均为 10 |
+
+> 7 项 = 1 孤儿 + 3 badge + 3 max-rounds。该次 harness **没有报出** review 卡，但人工复核在 vacuum 发现一张 P8 导购正文卡（“买什么好…自用推荐”）；随后补强了 `买什么好/自用推荐/必入推荐/实测推荐` 与正文词守卫。final8 已无 `zhihu_argument`/`global` 导购卡，仅保留允许的 `zhihu_comment` 评论救援卡。不要把“206 项里 199 项通过”写成 PASS；签收只看 final8 的 202/0。
+
+## 5. 零计费与安全状态（最终）
+
+| 套件 / 项 | 最终结果 | 说明 |
+|---|---:|---|
+| `qa/v04/tests/static-contract.mjs` | **51 / 0** | 源码契约 + 最终证据审计 + quota-date 自测 |
+| `qa/v04/tests/go-overlay.mjs` | **10 / 0** | 现有 engine/search + 8 条 v0.4 overlay |
+| `qa/v04/tests/browser-v04-mock.mjs` | **168 / 0** | compare + buy、10 轮聊天、400 sheet |
+| `qa/v04/tests/metrics-dryrun.mjs` | **17 / 0** | 从最终证据重算并写 `METRICS_v04_DRYRUN.json` |
+| **合计** | **246 / 0** | `run-all-final.log` 末尾 `ZERO-BILLABLE QA: PASS` |
+| `web/tests/check_static.mjs` | **322 / 0** | 2026-12-06 本地复跑 |
+| `web/tests/smoke.mjs` | **272 / 0** | 2026-12-06 本地复跑；日志在 ignored 的 `web/_evidence/smoke-final.log` |
+| `go vet ./...` + `go test -race ./...` | 2026-12-06 复跑通过 | 全量 11 个有测试包 `ok`；零计费套件另落 engine/search overlay 日志 |
+| 安全审计 | **NOT PASS（P0 未关闭）** | P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试覆盖；P0 真实 DeepSeek/知乎凭据在未跟踪 harness transcript，owner 未轮换 |
+
+> 整体结论：**QA PASS / SECURITY NOT SIGNED**。安全 P0 关闭并复扫前，不写安全 PASS、不创建 `v0.4.0` tag。
+
+## 6. 与 v0.3 的口径差异
+
+| 维度 | v0.3（历史） | v0.4（本报告） |
+|---|---|---|
+| 真实调用预算 | ≤40，最终 38/40 | 默认 `QA_MAX_NEW=16`（两用例合计），最终 11/16；40 上限作废 |
+| 卡片 | 严格 3 张 | 最小覆盖 3–8（买 ≤6、对比 ≤8） |
+| 补搜 | 无 | 最多 1 轮、≤2 条查询，`replace:true` 刷新最终列表 |
+| 结论 | 单句引用 `[n]` | `evidence_ids` / `support_reason` / `user_match` + 两级核验 |
+| 未来自我 | 3 轮、60–140 字、轮 1/2 问号 | 自由对话 ≤10 轮、25–260 字、2–3 动态 chip、不强制问号 |
+| 台账日 | harness 内固定/UTC 日 | `/healthz.quota_date`（服务端本地日），午夜不再读错前一日 |
+
+## 7. 终验记录与后续
+
+final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<FINAL_*>` 占位：
+
+1. 真实两用例整包复跑（默认 16 次预算，失败不重试）→ **202/0**，新增 **11/16**，证据 `results-final-real-v04.json` + `final-real-v04-final8.log`。
+2. 用 `counts`、`cases.*.checks`、`new_calls`、`search_elapsed_ms` / `warm.done.elapsed_ms`、`cancel`、`cards`、`points`、`verification` 回填本报告；用 `METRICS_RAW_v04.json` 的 `baseline` / `ledger_end` / `total_new` 核对台账（已核对一致）。
+3. 零计费整包复跑 → **51 / 10 / 168 / 17，合计 246/0**，证据 `run-all-final.log`，并重算 `METRICS_v04_DRYRUN.json`。
+4. `web/tests/check_static.mjs` **322/0**（2026-12-06 复跑）；`web/tests/smoke.mjs` **272/0**（2026-12-06 复跑，日志在 ignored 的 `web/_evidence/smoke-final.log`）。
+5. 仍缺 1 个门：**P0 真实凭据轮换**（owner 执行）。关闭前：
+   - 不写“安全 PASS”；
+   - 不创建 `v0.4.0` tag；
+   - 签收语只能是 `QA PASS / SECURITY NOT SIGNED`。
+6. `docs/api_contract.md` §11 已同步为最终口径（QA PASS 202/202、整体未签收、P0 待关）；后续改动保持同一措辞即可。
+
+## 8. v0.4 证据索引
+
+| 文件 | 内容 |
+|---|---|
+| `qa/v04/evidence/results-final-real-v04.json` | **最终两用例结果（202 checks，202/0）**，含 `counts`、`cases`、`health.quota_date` |
+| `qa/v04/evidence/final-real-v04-final8.log` | 同一运行的控制台日志，末尾 `202 passed, 0 failed, new 11/16` |
+| `qa/v04/evidence/METRICS_RAW_v04.json` | 最终台账（41/9/0/0/0 → 50/11/0/0/0）与单用例摘要 |
+| `qa/v04/evidence/run-all-final.log` | 零计费整包 51/10/168/17，`ZERO-BILLABLE QA: PASS` |
+| `qa/v04/evidence/results-{static-contract,go-overlay,browser,metrics-dryrun}-v04.json` | 零计费套件结果 |
+| `qa/v04/evidence/METRICS_v04_DRYRUN.json` | 指标重算（dry-run，17/17 复算通过） |
+| `qa/v04/evidence/final-real-v04-final.log` | **历史** 199/206 修复前运行日志（原 results JSON 已被 final8 覆盖） |
+| `qa/v04/evidence/results-final-real-v04-{gpu-pass,vacuum-pass,stale-v8,gpu-first}.json` | **归档/不用于签收** 的旧 run（导购卡或 N 卡空证据） |
+| `qa/v04/README.md`、`qa/v04/ASSESSMENT.md` | QA 说明与评估（已按 final8 刷新；历史分析保留） |
+
+> `qa/v04/evidence/` 因含真实 UGC 原文/作者与截图，按 `.gitignore` **有意不入库**，只在本地工作区保留。本报告不包含真实 API key、Access Secret、用户 cookie 或 UGC 原文/作者。
