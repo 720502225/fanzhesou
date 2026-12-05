@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#FAF9F5">
+  <meta name="description" content="反着搜 FanZheSou：先搜真实的后悔、退出成本和后悔点，再做决定。">
+  <title>反着搜 FanZheSou · 先看后悔，再做决定</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23FAF9F5'/%3E%3Crect x='1' y='1' width='30' height='30' rx='7' fill='none' stroke='%23DEDCD1'/%3E%3Ccircle cx='16' cy='16' r='5.5' fill='%23D97757'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div id="mock-banner" class="mock-banner" role="note" hidden></div>
+
+  <header id="app-header" class="site-header">
+    <div class="header-inner">
+      <a id="brand-link" class="brand" href="#/home" aria-label="反着搜 FanZheSou，回到首页">
+        <span class="brand-mark" aria-hidden="true">反</span>
+        <span class="brand-text">
+          <span class="brand-cn">反着搜</span>
+          <span class="brand-slash" aria-hidden="true">/</span>
+          <span class="brand-en">FanZheSou</span>
+        </span>
+      </a>
+
+      <p class="tagline">先看后悔，再做决定</p>
+
+      <nav id="main-nav" class="main-nav" aria-label="主导航">
+        <a id="nav-home" href="#/home" data-nav="home">首页</a>
+        <a id="nav-archive" href="#/archive" data-nav="archive">我的档案</a>
+        <a id="nav-community" href="#/community" data-nav="community">后悔档案</a>
+      </nav>
+
+      <div class="header-actions">
+        <span id="quota-chip" class="quota-chip" role="status" title="每次新的反搜消耗 1 次免费额度；查看档案与填写反馈不消耗。">免费 2/2</span>
+        <button id="key-button" class="ghost-chip" type="button" aria-haspopup="dialog" title="配置 DeepSeek API Key（只保存在本机）">配置 Key</button>
+        <div id="auth-chip" class="auth-slot"></div>
+      </div>
+    </div>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <div id="workbench" class="workbench">
+      <section id="view-root" class="main-col" aria-label="页面内容"></section>
+
+      <div
+        id="split-divider"
+        class="split-divider"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整左右分屏宽度，使用左右方向键调整"
+        aria-valuemin="32"
+        aria-valuemax="62"
+        aria-valuenow="44"
+        tabindex="-1"
+        hidden
+      ></div>
+
+      <aside id="reader" class="reader" aria-labelledby="reader-title" aria-hidden="true" inert>
+        <div class="reader-shell">
+          <div class="reader-top">
+            <div class="reader-top-row">
+              <div class="reader-eyebrow">
+                <span class="reader-kicker">证据阅读</span>
+                <span id="reader-count" class="reader-count mono"></span>
+              </div>
+              <div class="reader-top-buttons">
+                <button id="reader-prev" class="icon-btn" type="button" aria-label="上一条证据" title="上一条证据" disabled>←</button>
+                <button id="reader-next" class="icon-btn" type="button" aria-label="下一条证据" title="下一条证据" disabled>→</button>
+                <button id="reader-close" class="reader-close" type="button" aria-label="收起分屏">收起分屏</button>
+              </div>
+            </div>
+
+            <h2 id="reader-title" class="reader-title" tabindex="-1">证据</h2>
+            <div id="reader-meta" class="reader-meta"></div>
+
+            <button id="reader-sidecar-open" class="sidecar-btn" type="button">
+              <span id="reader-sidecar-label">在右侧附属窗口打开知乎原页（保持登录态）</span>
+              <span class="sidecar-arrow" aria-hidden="true">↗</span>
+            </button>
+
+            <div class="reader-toggle-row">
+              <span id="reader-source-chip" class="source-pill"></span>
+              <label class="switch" for="direct-sidecar-toggle">
+                <input id="direct-sidecar-toggle" type="checkbox">
+                <span class="switch-track" aria-hidden="true"></span>
+                <span class="switch-text">点原帖直接联动右侧真窗口</span>
+              </label>
+            </div>
+          </div>
+
+          <div id="reader-body" class="reader-body">
+            <div class="reader-empty">
+              <p>从左侧选择一条证据，或在后悔点里点 <span class="mono">[n]</span>，这里会显示原文摘要、作者与评论摘录。</p>
+            </div>
+          </div>
+        </div>
+        <p id="reader-announcer" class="visually-hidden" aria-live="polite"></p>
+      </aside>
+    </div>
+  </main>
+
+  <div id="sheet-backdrop" class="sheet-backdrop" hidden></div>
+
+  <footer class="site-footer">
+    <p>反着搜只整理公开内容与用户主动提交的反馈，不编造体验，也不替你决定。</p>
+    <p class="footer-fine">免费体验按新的决定计数；查看档案与填写反馈不消耗额度。</p>
+  </footer>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <dialog id="key-dialog" class="dialog" aria-labelledby="key-dialog-title">
+    <form id="key-form" class="dialog-form" novalidate>
+      <div class="dialog-head">
+        <h2 id="key-dialog-title" class="dialog-title">配置 DeepSeek API Key</h2>
+        <button id="key-close" class="icon-btn" type="button" aria-label="关闭 Key 设置">×</button>
+      </div>
+      <p class="dialog-copy">
+        免费次数用完时，用它继续反搜。Key 只保存在本机浏览器 localStorage，只通过
+        <code class="mono">X-DeepSeek-Key</code> 请求头发送，不会写进网址或请求体。
+      </p>
+      <label class="field-label" for="key-input">API Key</label>
+      <div class="key-input-wrap">
+        <input id="key-input" class="text-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." aria-describedby="key-hint">
+        <button id="key-reveal" class="key-reveal" type="button" aria-label="显示或隐藏 Key" aria-pressed="false">显示</button>
+      </div>
+      <p id="key-hint" class="field-hint">只存在这台设备上，可随时清除。建议使用单独的、有额度限制的 Key。</p>
+      <p id="key-dialog-status" class="key-status" role="status" aria-live="polite"></p>
+      <div class="dialog-actions">
+        <button id="key-clear" class="btn btn-quiet" type="button">清除 Key</button>
+        <span class="dialog-actions-spacer"></span>
+        <button id="key-cancel" class="btn btn-quiet" type="button">取消</button>
+        <button id="key-save" class="btn btn-primary" type="submit">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="quota-dialog" class="dialog" aria-labelledby="quota-dialog-title">
+    <div class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="quota-dialog-title" class="dialog-title">免费次数用完了</h2>
+        <button id="quota-close" class="icon-btn" type="button" aria-label="关闭额度提示">×</button>
+      </div>
+      <p id="quota-message" class="dialog-copy">2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用</p>
+      <ul class="quota-points">
+        <li>Key 只保存在本机浏览器，服务端只用于本次转发。</li>
+        <li>只通过请求头发送，不写进链接、Cookie 或请求体。</li>
+        <li>使用自己的 Key 时不消耗免费次数。</li>
+      </ul>
+      <div class="dialog-actions">
+        <button id="quota-dismiss" class="btn btn-quiet" type="button">稍后再说</button>
+        <button id="quota-open-key" class="btn btn-primary" type="button">填入 Key 继续</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="account-dialog" class="dialog" aria-labelledby="account-dialog-title">
+    <div class="dialog-form">
+      <div class="dialog-head">
+        <h2 id="account-dialog-title" class="dialog-title">账号</h2>
+        <button id="account-close" class="icon-btn" type="button" aria-label="关闭账号信息">×</button>
+      </div>
+      <div id="account-summary" class="account-summary"></div>
+      <div class="dialog-actions">
+        <button id="account-cancel" class="btn btn-quiet" type="button">返回</button>
+        <button id="logout-button" class="btn btn-quiet" type="button">退出登录</button>
+      </div>
+    </div>
+  </dialog>
+
+  <noscript>
+    <div class="noscript-note">反着搜需要启用 JavaScript 才能使用。请开启后刷新页面。</div>
+  </noscript>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
