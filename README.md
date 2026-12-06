@@ -4,14 +4,91 @@
 
 FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市定居等决定的 Web 应用。它不做种草总结，而是先判断这是“买不买”还是“二选一”，再问 2–3 个极速分流问题，然后双轨反搜：知乎找主观体验与暗坑，全网找参数、折价和政策。最后，你可以和“6 个月后已经后悔的自己”自由聊最多 10 轮，再决定劝退还是建档。
 
+> **v0.5.0 状态：QA PASS（2026-12-06 冷跑两用例 341/341、合计新增 7/12）。** 后端 `/healthz` 报 `0.5.0`；compare 与 buy 均为真实冷跑：compare 196/196、4 新增、4 卡（2+2）、4 点（2+2）、2 摘要、2 分支；buy 138/138、3 新增、3 卡、3 点、1 摘要、单分支 `default`。零计费 static 161/0/0、selftest 71/0、browser 329/0、DOM self-test 14/0；web `check_static` 350/0、`smoke` 536/0。`v0.5.0` tag 由 parent 在本 docs commit 后创建。v0.4.0 已签收：annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`。下方 v0.4 章节只作历史记录；`202/0`、`246/0`、`322/272`、`11/16`、`18760ms` 等数字只属于 v0.4，不得当作 v0.5 证据。
+
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
-- 当前代码版本：`v0.4.0`（`/healthz` 返回 `0.4.0`）；`v0.4.0` tag 随本次文档提交
-- 验收状态：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。QA gate 与零计费全绿；真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受风险；QA 未独立验证凭据状态。发布说明必须保留此接受风险项
-- 最终真实运行：两用例 **202 passed / 0 failed**，台账 **11/16**（知乎 9 + 全网 2）；GPU cold 18760ms、warm 27ms、cancel 17ms；扫地机器人 cold 16765ms、warm 24ms、cancel 15ms（详见 `docs/METRICS_REPORT.md` v0.4 §3）
-- 上一个已签收版本：`v0.3.0`（tag → `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.3 指标见 `docs/METRICS_REPORT.md`
-- tag 历史：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` → `c4c9076`；`v0.4.0` 随本次文档提交
-- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`（v0.4 章节 **QA PASS（202/0）/ P0 ACCEPTED RISK（未轮换）**）、`qa/v04/`
+- 当前代码版本：`v0.5.0`（WIP，工作树未提交；`/healthz` 返回 `0.5.0`）
+- **v0.5.0：QA PASS**（2026-12-06 冷跑两用例 341/341、合计新增 7/12）；`v0.5.0` tag **由 parent 在本 docs commit 后创建**；契约见下文与 `docs/api_contract.md` §v0.5，证据见 `docs/ACCEPTANCE_REPORT.md` v0.5 章节
+- v0.5 最终证据：compare **196/196**（真实冷跑，4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支）；buy **138/138**（真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default`）；合计 **341/341**、**7/12**。零计费 static **161/0/0**、selftest **71/0**、browser **329/0**、DOM **14/0**；web 350/0、smoke 536/0
+- 上一个已签收版本：`v0.4.0`（annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`；**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED**，owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）
+- v0.4 最终真实运行（历史，只用于 v0.4）：两用例 **202 passed / 0 failed**，台账 **11/16**（知乎 9 + 全网 2）；GPU cold 18760ms、warm 27ms、cancel 17ms；扫地机器人 cold 16765ms、warm 24ms、cancel 15ms（详见 `docs/METRICS_REPORT.md` v0.4 §3）
+- 更早：`v0.3.0`（tag → `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.3 指标见 `docs/METRICS_REPORT.md`
+- tag 历史：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` → `c4c9076`；`v0.4.0` → `4d4d9ba`；`v0.5.0` **由 parent 在本 docs commit 后创建**
+- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`（v0.4 **QA PASS（202/0）/ P0 ACCEPTED RISK（未轮换）**；v0.5 **QA PASS（341/341、7/12）**）、`qa/v04/`、`qa/v05/`；发布清单见 `docs/RELEASE_CHECKLIST_v0.5.md`
+
+## v0.5.0（QA PASS；`v0.5.0` tag 由 parent 在本 docs commit 后创建）：切分、批量 stance gate、移除反悔代价与硬凑补点、分支对话
+
+> **状态：QA PASS（2026-12-06 冷跑）。** 两用例均为真实冷跑：**341/341**、合计新增 **7/12**；compare 196/196（4 新增）、buy 138/138（3 新增）。`v0.5.0` tag **由 parent 在本 docs commit 后创建**；本 README 的 v0.5 章节是**已实现契约 + 最终验收快照**。v0.4 章节描述的是上一个已签收版本。
+
+### 1. 变更清单（契约 vs v0.4 历史）
+
+| # | 主题 | v0.5 已实现契约 | v0.4（历史，已签收） | 证据快照 |
+|---|---|---|---|---|
+| S1 | 句子切分 | `maxSentenceRunes=500`；**只在句末标点 `。！？!?` 与换行处切句**，连续句末标点整体保留（如 `真的吗？！` 仍是一句）；`；;，,、` 不是句界，只在 >500 的 fallback 里当切点；不再做 20–68 字窗口 | `maxSentenceRunes=68`，长段落切成 20–68 字自然窗口 | 代码 + `filter_v05_test.go`；Go 测试通过 |
+| S2 | 一次批量 stance gate | **gate 每批只发 1 次 LLM**：首轮池 1 次，**触发补搜时 gap 池再 1 次**（最多 2 次）。每句标 `REGRET` / `NEGATIVE` / `REJECT`；REGRET 全留；NEGATIVE 只在 REGRET 不足时按池原顺序补（buy 池补到 3、compare 每选项补到 2）；compare 每个选项独立判定；fail-closed。**生成器与两级 verifier 仍保留，gate 不替代它们**，整次搜索 LLM 数 = planner + gate(s) + generator(s) + verifier(s)，以 `done.llm_calls` 为准 | generator 1 次 + verifier 1 次（两级核验：确定性一级 + 语义二级） | 两用例 `llm_calls=3`（均未触发补搜）；gate 单测通过 |
+| S3 | 不引入 reranker | 不做 cross-encoder / 模型重排；gate 只做 keep/drop，不改变池顺序；检索顺序（知乎返回序 + global 序）保持可复现 | 无独立 reranker，但补搜后最小覆盖集会重排卡号 | 代码审计 |
+| S4 | 移除 `fillMissingPoints` 硬凑 | 删除 Go 端确定性补点/补卡；证据不足就诚实少给，不凑数；缺口仍只允许最多 1 轮补搜（≤2 条查询） | `fillMissingPoints` 在 compare 等场景硬补点以保证覆盖 | `fillMissingPoints` 已不存在 |
+| S5 | 反悔代价 / 退出成本移出链路 | result JSON / SSE / 生成 / 核验输出 / gap 条件 / 结果页全部不再有 `exit_cost`、`regret_cost`、money/time/effort 三栏；生成器忽略模型仍可能返回的 cost 行。**遗留**：`model.ExitCost` / `CostEvidence` 与旧构造器仅为旧归档解码/死代码保留且 `json:"-"`；反馈/社区页的 `actual_exit_cost_cny` / `exit_cost_detail` 仍保留 | 三栏反悔代价 + 每栏 `evidence_ids`；`exit_cost` 作为向后兼容事件名保留 | 真实 payload `exit_cost_present=false`；代码仍有 legacy 残留 |
+| S6 | 反馈只留表/API/归档/社区 | `decision_feedback` 表、`POST /feedback`、`GET /feedback`、归档反馈、社区页统计保留；`actual_exit_cost_cny` / `exit_cost_detail` 仍可写；**不进结果**（无 `dataset` 事件/字段），**不进 search / clarify / generation prompt**（Clarify preprobe 的反馈读取已置空） | Search Step 1 读同主题反馈，`dataset` 统计上屏 | `dataset_present=false`；preprobe 返回空 |
+| S7 | 结果页最小化 | **每个选项一张顶部结论摘要卡**（compare 卡数下限每选项 ≥1，本轮 2+2）+ quote-first 证据卡 + 后悔点引用 + 分支 tabs + 未来自我；没有任何反悔代价面板 / dataset 条 | 卡 + 后悔点 + 反悔代价三栏 + 选项分组面板 | 真实 compare 2 张摘要卡、buy 1 张 |
+| S8 | 无建议 chips | 删除结果/对话每轮 2–3 个动态 chip；`done.suggestions` 不再下发；改为静态引导文案。**澄清页的四选一 chip 是问答控件，保留** | 每轮 2–3 个上下文 chip，Go 兜底派生 | 真实 compare/buy 结果与对话 chips=0 |
+| S9 | 分支 API / 存储 | simulate body 带 `branch`；`decision_messages.branch` 持久化 + `idx_messages_decision_branch`；每 branch 独立 history 与轮次；buy_or_not 单分支 `default`，compare 用选项 label（精确匹配） | 单线程；轮次按 decision 全局计 1..10 | 单测 + 真实 compare/buy 分支 tabs、reload 隔离通过 |
+
+### 2. 句子切分与 stance gate（契约细节）
+
+- **切分**：只在句末标点 `。！？!?` 与换行 `\n` 处切；`\r\n` / `\r` 先归一为 `\n`，空行丢弃，行内空白折叠。逗号、冒号、引号、括号、分号 `；;`、省略号 `…` 都**不**作为句界。连续句末标点由切分正则整体保留（如 `真的吗？！` 仍是一句，`？！` 两个标点都在）。单句 ≤500 runes 原样保留；**只有单句 >500 runes 才 fallback**：先在 ≤500 范围内找最后一个 `；;，,、` 当切点，找不到就硬切 500；尾段不足 20 字时切点前移，保证尾段 ≥20 字、不产出碎片。
+- 不再使用 v0.4 的 20–68 字窗口；`quote` 仍必须是原文逐字子串。低价值口号/寒暄/纯参数行在编号前丢弃，同一句只保留一次，ID 连续编号。
+- **gate 输入/输出**：每个候选池批量调用一次，返回 `{"judgments":[{"id":"P1_S2","stance":"REGRET|NEGATIVE|REJECT","option":"A卡","reason":"..."}]}`。缺失、重复、未知 id、非法 stance、compare 选项不符一律丢弃（fail closed），不猜测、不补造；compare 下无法解析 option 的句子不会送进模型，直接丢弃。
+- `REGRET`：具体的后悔 / 踩坑 / 维护代价第一人称原句；`NEGATIVE`：负面但不构成具体后悔（泛泛抱怨、担心、假设）；`REJECT`：跑题、测评/导购正文、正面体验、无法定位。
+- **补位规则**：REGRET 全留；NEGATIVE 只补缺口——buy_or_not 全池补到 3，compare 每个选项补到 2；仍不足就诚实少给。成卡上限沿用 v0.4（买不买 ≤6、二选一 ≤8）。
+- **compare 选项隔离**：每个候选句只在其所属选项内判定与使用；gate 的 `option` 必须等于该句 expected option（label 或 expanded 名归一后），否则丢弃；A 卡的负面句不得填 B 卡。
+- **call count（准确口径）**：gate 每批 1 次调用；首轮池 1 次，触发补搜时 gap 池**再 1 次**，即一次搜索最多 2 次 gate。整次搜索的 `done.llm_calls` 还包含 planner、generator、两级 verifier 以及补搜批次的同名调用，不能把 `done.llm_calls` 当成 gate 次数；最终冷跑两用例均为 `llm_calls=3`，且均未触发补搜（`gap_search_used=false`）。
+- **LLM 不可用 / 非法 JSON / 全被拒**：`degraded=true`，**直接返回诚实空结果**（0 卡 0 点），不走“确定性规则 gate”兜底，不重试、不编造。单行格式错误只丢该行，不否定整批。
+- **无 reranker**：gate 只做标签过滤，不重排、不改写；池顺序不变。成卡顺序仍由 generator / 最小覆盖构建决定（v0.4 语义），不要宣称“成卡顺序也完全等于池顺序”。
+- **可观测性**：stance 的 `REGRET/NEGATIVE/REJECT` 计数只出现在 `compose` stage 文案里，**没有写进 `done.verification`**；`verification` 仍是 v0.4 的 `level1_rejected/supported/partial/unsupported/gap_*/dropped_points` 计数（`dropped_costs` 为 `json:"-"`）。
+
+### 3. 分支 API / 存储（摘要，完整契约见 `docs/api_contract.md` §v0.5）
+
+`POST /api/v1/decisions/:id/simulate` 请求体：`{"message":"...","branch":"default|A卡","round":1,"history":[...]}`
+
+- `branch`：buy_or_not 只有 `default` 一个分支（wire 值就是 `default`，不是 `buy`），省略时服务端补 `default`，传非 `default` 值返回 400 `bad_branch`；compare 用 `options[].label`，**必须精确匹配**，省略或未知 label 返回 400 `bad_branch`（不默认第一个选项、不猜）。branch 长度 >64 runes 也返回 400 `bad_branch`。
+- **每 branch 独立轮次**：1..10，该 branch 已满 10 轮时第 11 轮返回 409 `round_limit`；`round` 省略时按该 branch 已有 `future_self` 数 + 1 推导，非连续返回 400 `bad_round`；切换分支从第 1 轮开始，各分支单独计数。
+- **history 由服务端权威读取**：按 `(decision_id, branch)` 从存储读取，并在送入 prompt 前截到“当前轮之前”；请求体里的 `history` 字段仅为兼容接收，**服务端不使用**。客户端展示的历史也不是权威。
+- 存储：`decision_messages.branch VARCHAR(64) NOT NULL DEFAULT 'default'`，索引名 **`idx_messages_decision_branch`**（`decision_id, branch, round, created_at`）。新库由 `migrations/schema.sql` 建列/索引；旧库由 `repo.schema.go` 的 `ensureBranchColumn` / `ensureBranchIndex` 幂等补齐，旧行按 `default` 读取（默认值回填，不需要额外 UPDATE）。
+- 归档 `GET /api/v1/decisions/:id` 的 `sim_messages[]` 每个元素带 `branch`；旧归档空值按 `default`。
+- SSE `meta` / `done` 回显 `branch`；`done.suggestions` 不再下发。前端 tabs 由 `decision_mode` + `options[].label` 推导：buy 单 tab `default`（UI 标签 `买了后悔的你`），compare 每选项一个 tab（UI 标签 `选了{label}后悔的你`），不额外依赖分支列表字段。
+- **persona / 材料隔离**：每个 branch 一个“未来自我”线程；compare 只喂本选项的 cards/points，卡号在分支内重排为 1..N，引用号同步重映射，禁止引用另一条路；buy 是单一分支，任何旧分支名都归一到 `default`。不新增/伪造人格。
+
+### 4. 结果与 UI（最小布局）
+
+- **顶部结论摘要卡**：compare 每个选项一张（`top-regret-card`，标签 `选{label}`），buy 一张；`summary` 1–2 句 + `decision_mode` 徽标；不再有反悔代价摘要。**compare 卡数下限是每选项 ≥1 张**（本轮实际 2+2；一张卡可支撑多条后悔点）。
+- **quote-first 证据卡**：原句（逐字 quote）为主视觉，标题 / 来源 / 年份 / 赞 / 原生文本片段为辅；点击进 44% 阅读器不变。分组标题为 `选{label}的后悔点`（compare）或 `知乎用户的后悔点`（buy）。
+- **后悔点**：标题 + detail + `[n]` 引用 + `user_match` 徽标；不再有关联代价栏。
+- **分支 tabs**：compare 每个选项一个 tab，buy 单 tab；切 tab 换卡组、点组与对话线程；标签是 `选了{label}后悔的你` / `买了后悔的你`，不是“6 个月后的你 · A卡”。
+- **未来自我**：每分支最多 10 轮、25–260 字不变；无快捷回复 chips，改为静态引导文案（compare：`说说你为什么倾向选「X」，或者觉得自己能避开它的坑？`；消费 buy：`说说你为什么想买它，或者觉得自己能避开哪个坑？`）。
+- 结果页不渲染“反悔代价 / 退出成本 / 证据”：前端对旧 payload 做 `RESULT_WORD_FIXES` 清洗（如 `证据→原话`），并有 `RESULT_BANNED_RE` 兜底；不渲染 cost grid / dataset strip / chips。**范围限定在结果页与结果 payload**：反馈页/社区页仍显示 `实际反悔代价`、`平均反悔代价` 等 feedback 字段（这是有意保留的反馈/社区功能）；澄清页的四选一 chips 也保留。
+- 澄清兜底文案（`fallbackClarifyQuestions`）和首页 hot hints 仍含“反悔代价”字样，属于已知残留（见验收报告的残留清单），不要把“结果页已清除”写成“全站已清除”。
+
+### 5. 最终验收快照（QA PASS）
+
+| 门 | 最终结果（2026-12-06 冷跑） | 状态 |
+|---|---|---|
+| Go 静态与竞态 | `go vet ./...` + `go test -race ./...`：12 个测试包 `ok`；backend agent 复核 clean exit | PASS |
+| 零计费 static | `static-contract.mjs` **161/0/0**；`--self-test` **71/0** | PASS |
+| 零计费 browser / DOM | `browser-v05-mock.mjs` **329/0**；`selftest-dom.mjs` **14/0** | PASS |
+| web | `check_static.mjs` **350/0**；`smoke.mjs` **536/0** | PASS |
+| 真实 compare | **196/196**，真实冷跑，4 新增（知乎 3 + 全网 1），11.30s，4 卡（2+2）、4 点（2+2）、2 摘要、2 分支；verification 1 supported / 3 partial / 0 dropped | PASS |
+| 真实 buy | **138/138**，真实冷跑，3 新增（知乎 2 + 全网 1），10.56s，3 卡、3 点、1 摘要、单分支 `default`；verification 2 supported / 1 partial / 0 dropped | PASS |
+| 调用预算 | **7/12**（compare 4 + buy 3）；`hot_list` / `question_discovery` / `user_data` 均 0 | PASS |
+| 截图 | mock 1440/400 + 真实 compare/buy 各 6 张（1440 全流程 + 400） | PASS |
+| 指标 | 已回填本报告与 `docs/METRICS_REPORT.md` v0.5；`METRICS_RAW_v05.json` 的 card/summary 投影已修正 | PASS |
+| 移除审计 | result/generation/verifier 输出已无 cost；legacy cost 代码、澄清兜底/hot hints/社区文案仍是非阻塞残留（见验收报告） | PASS（残留已披露） |
+| 分支契约 | 单测 + 真实 compare/buy 的 tabs、reload、`simulate body branch` 均通过；buy 使用 `default` | PASS |
+| 切分与 gate | 单测通过（500 rune、句末/换行、>500 fallback）；两用例 `llm_calls=3`、无补搜 | PASS |
+| `v0.5.0` tag | **由 parent 在本 docs commit 后创建** | — |
+
+> **结论：QA PASS（341/341、7/12，两用例均真实冷跑）。** `v0.5.0` tag 由 parent 在本 docs commit 后创建；发布步骤见 `docs/RELEASE_CHECKLIST_v0.5.md`。P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
 
 ## v0.4 升级一览（相对 v0.3）
 
@@ -406,7 +483,7 @@ node qa\v04\tests\final-real-v04.mjs
 - 每用例：GPU 8 卡（A 4 / N 4）、6 点（A 3 / N 3，hit 3 / uncertain 3）、6 栏反悔代价、cold 18760ms / warm 27ms / cancel 17ms、LLM 4、补搜 2；扫地机器人 6 卡、3 点全 hit、3 栏、cold 16765ms / warm 24ms / cancel 15ms、LLM 4、补搜 2。
 - 0 孤儿引用、0 citation mismatch、0 console/page error；warm 与 cancel 均 0 新增。GPU 的 2 张 N 卡 `zhihu_comment` 是评论区救援卡（原题是导购式提问），UI 用中性标题渲染，不算导购卡。
 - 证据：`qa/v04/evidence/results-final-real-v04.json`、`final-real-v04-final8.log`；零计费 `run-all-final.log` 为 **51/10/168/17 = 246/0**（`ZERO-BILLABLE QA: PASS`）。该目录含真实 UGC，按 `.gitignore` 有意不入库。
-- **结论：`QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner）`**：P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受。QA 未独立验证凭据状态；发布说明必须保留该接受风险项。`v0.4.0` tag 随本次文档提交。
+- **结论：`QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner）`**：P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受。QA 未独立验证凭据状态；发布说明必须保留该接受风险项。`v0.4.0` tag 已创建 → `4d4d9ba`（annotated tag 对象 `020e2f5`）。
 - 本 README 不把 199/206 的修复前历史运行当验收结论；原 results JSON 已被 final8 覆盖，仅日志 `final-real-v04-final.log` 保留。
 
 ### v0.3 历史记录（不作为 v0.4 验收依据）
@@ -428,7 +505,7 @@ v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metric
 
 ## 已知限制
 
-1. **v0.4 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED（owner）；tag 随本次文档提交**：代码版本 `0.4.0`，两用例真实运行 202/0、零计费 246/0。owner 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；发布说明必须保留该接受风险项。
+1. **v0.4 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED（owner）；tag 已创建 → `4d4d9ba`**：代码版本 `0.4.0`，两用例真实运行 202/0、零计费 246/0。owner 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；发布说明必须保留该接受风险项。
 2. **最终真实指标以 QA 落盘为准**：cold/warm/cancel、卡片数/后悔点数、调用台账见 `docs/METRICS_REPORT.md` v0.4 §2–§3；`qa/v04/evidence/` 含真实 UGC，按 `.gitignore` 有意不入库，只在本地保留。旧 GPU-pass / vacuum-pass / stale-v8 文件已归档且不用于签收。
 3. **补搜刷新与 badge 根因（已修复，更正旧说法）**：补搜后卡号可重排，后端以完整列表 `replace:true` 刷新，Web 收到 replace 时整表替换（非 replace 的 append 才按 `n` 合并），不是“前端按 `evidence_id` 重建”；badge 计数问题是 harness DOM 作用域修正（`.regret-point`），前端 badge 未改；max-rounds 是 harness 正则原先要求分号，现已改为 `const maxSimulationRounds\s*=\s*(\d+)`。final8 已无孤儿。
 4. **知乎 OAuth 未启用**：`.env` 的 App ID / Key 为空；真实授权、回调、收藏夹、token 过期未线上验收，只有 mock 与 disabled 路径。按第 6 节配置后才可用；核心匿名闭环不受影响。
@@ -446,10 +523,13 @@ v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metric
 
 | 内容 | 路径 |
 |---|---|
-| API 契约（v0.1 基座 + v0.3/v0.4 增量） | `docs/api_contract.md` |
-| 任务板（v0.4 QA PASS / P0 接受风险） | `docs/TASK_BOARD.md` |
-| 指标报告（v0.3 历史 + v0.4 最终 202/0） | `docs/METRICS_REPORT.md` |
-| 验收报告（v0.4 QA PASS（202/0）/ P0 接受风险） | `docs/ACCEPTANCE_REPORT.md` |
+| API 契约（v0.1 基座 + v0.3/v0.4 增量 + v0.5 已实现契约） | `docs/api_contract.md` |
+| 任务板（v0.4 已签收 + v0.5 QA PASS） | `docs/TASK_BOARD.md` |
+| 指标报告（v0.3 历史 + v0.4 最终 202/0 + v0.5 341/341、7/12） | `docs/METRICS_REPORT.md` |
+| 验收报告（v0.4 QA PASS / P0 接受风险 + v0.5 QA PASS） | `docs/ACCEPTANCE_REPORT.md` |
+| v0.5 契约与最终验收快照（QA PASS；tag 由 parent 在本 docs commit 后创建） | 本 README §v0.5、`docs/api_contract.md` §v0.5 |
+| v0.5 发布清单（不执行，待 owner 批准） | `docs/RELEASE_CHECKLIST_v0.5.md` |
+| v0.5 零计费 / 真实 harness（证据不入库） | `qa/v05/` |
 | v0.4 QA（最终 202/0；证据不入库） | `qa/v04/` |
 | v0.3 最终 QA（历史） | `qa/v03/FINAL_QA.md` |
 | v0.2 最终 QA（历史） | `qa/FINAL_QA.md` |

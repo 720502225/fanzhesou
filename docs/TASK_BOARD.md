@@ -1,7 +1,47 @@
 # FanZheSou — Task Board
 
-> **v0.4.0 QA PASS / P0 = ACCEPTED RISK / NOT ROTATED（owner）** — code version `0.4.0` on `master`; final two-case real run **202/0**, ledger **11/16**; zero-billable **246/0**. Owner decided on 2026-12-06 to keep the existing DeepSeek / Zhihu credentials and accept the risk (not rotated; QA did not independently verify the credential state). `v0.4.0` tag ships with this docs commit. `.env` is unchanged (mtime 2026-12-05 17:28) and PID 67340 serves `/healthz` with the existing key. Last released gate before this was `v0.3.0` (`c4c9076`, PASS with documented residual R-1).
+> **v0.4.0 QA PASS / P0 = ACCEPTED RISK / NOT ROTATED（owner）** — code version `0.4.0`; final two-case real run **202/0**, ledger **11/16**; zero-billable **246/0**. Owner decided on 2026-12-06 to keep the existing DeepSeek / Zhihu credentials and accept the risk. `v0.4.0` tag **已创建**：annotated tag（对象 `020e2f5`）→ commit `4d4d9ba`. Last released gate before this was `v0.3.0` (`c4c9076`, PASS with documented residual R-1).
 > Root `D:\projects\fanzhesou`; module `fanzhesou`; branch `master`. Status vocabulary: `DONE` / `IN_PROGRESS` / `PENDING` / `BLOCKED`.
+> **v0.5.0：QA PASS** — 2026-12-06 冷跑：真实两用例 **341/341**、合计新增 **7/12**（compare 196/196、4 新增；buy 138/138、3 新增）。零计费 static **161/0/0**（selftest **71/0**）、browser **329/0**、DOM **14/0**；web **350/0** + **536/0**；Go 12 包 `ok`（backend agent 复核 clean exit）。`v0.5.0` tag **由 parent 在本 docs commit 后创建**。P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
+
+## v0.5.0 board（QA PASS；`v0.5.0` tag 由 parent 在本 docs commit 后创建）
+
+| Stream | Owner | Status | Exclusive paths | Acceptance |
+|---|---|---|---|---|
+| V7 | Docs v0.5（契约 + 最终验收） | DONE | `README.md`, `docs/**` | 已实现契约、最终证据、非阻塞残留、发布清单；v0.5 QA PASS；tag 由 parent 创建；不复用 v0.4 数字 |
+| V8 | Sentence split & stance gate | DONE | `internal/search/filter.go`, `internal/engine/generator.go`, `internal/engine/verifier.go`, `internal/engine/search_v04.go`, `internal/engine/semantic_gate.go` | `maxSentenceRunes=500`、只在句末/换行切、>500 fallback；gate 每批 1 次（补搜 gap 批再 1 次）；REGRET/NEGATIVE/REJECT；NEGATIVE 只补缺口；option isolation；fail-closed；无 reranker；`fillMissingPoints` 已删 |
+| V9 | Branch API & storage | DONE | `cmd/server/handlers_search.go`, `internal/model/product.go`, `internal/repo/**`, `migrations/schema.sql` | simulate body `branch`；`decision_messages.branch` + `idx_messages_decision_branch`；每 branch 1..10 轮、满 10 轮 409；buy 省略补 `default` / 其它 400；compare 精确 label、缺失/未知 400 `bad_branch`；归档 `sim_messages[].branch`；tabs 由 mode/options 推导 |
+| V10 | Web minimal result | DONE | `web/**` | 每选项一张顶部摘要卡、quote-first 卡、分支 tabs、静态 guide texts、结果页无 chips/cost/dataset；澄清问答 chips 保留；1440/400 无溢出 |
+| V11 | QA v0.5 | DONE | `qa/v05/**` | zero-billable 161/0（selftest 71/0）+ 329/0 + 14/0；真实 compare 196/196、buy 138/138；两用例 data API 7/12；截图/指标回填 |
+| V12 | Closeout | DONE（docs） | `README.md`, `docs/**`, tag | 文档已 QA PASS；仅 `v0.5.0` tag 由 parent 在本 docs commit 后创建；发布说明与验收报告同口径 |
+
+### v0.5 closeout checklist（全部关闭，tag 除外）
+
+| # | 关闭项 | 状态 | 证据 |
+|---|---|---|---|
+| D1 | v0.5 文档契约（README / api_contract / acceptance / metrics / board） | **DONE** | 已写已实现契约 + 最终证据 + 非阻塞残留 + 发布清单 |
+| D2 | 500 rune 切分 + 仅句末/换行切分 + >500 fallback 单测 | **DONE** | `internal/search/filter_v05_test.go`；Go 测试通过 |
+| D3 | 一次批量 stance gate（含 option isolation、NEGATIVE 补位顺序） | **DONE** | `internal/engine/semantic_gate.go` + 单测；两用例 `llm_calls=3`、无补搜 |
+| D4 | 删除 `fillMissingPoints` 及调用点/测试 | **DONE** | 源码 grep 已无 `fillMissingPoints` |
+| D5 | 反悔代价 / 退出成本移出结果链路 | **DONE（残留已披露）** | 结果/生成/核验输出/结果页已移出；legacy cost 代码、澄清兜底/hot hints/社区文案为已披露非阻塞残留 |
+| D6 | 反馈统计出结果、反馈不进 prompt | **DONE** | 无 `dataset` 事件/字段；`preprobeFeedback` 返回 nil；社区反馈统计保留；clarify prompt 仍有静态“同主题反馈”标题 |
+| D7 | 分支存储迁移与归档读取 | **DONE** | `migrations/schema.sql` + `ensureBranchColumn` / `ensureBranchIndex`；旧行 `default`；归档 `sim_messages[].branch` |
+| D8 | simulate 分支契约 | **DONE** | 每 branch 独立 history/round；409 `round_limit` / 400 `bad_round` / 400 `bad_branch`；真实 compare/buy 通过 |
+| D9 | Web 最小结果页 | **DONE** | 摘要卡、quote-first、分支 tabs、guide texts、无 chips、无代价面板、无 dataset |
+| D10 | 真实用例 A：软件 vs 硬件（compare） | **DONE** | 196/196，4 新增，11.30s，2+2 卡、2+2 点、2 摘要、2 分支；卡数下限每选项 ≥1（本轮 2+2） |
+| D11 | 真实用例 B：消费决策（buy_or_not） | **DONE** | 138/138，3 新增，10.56s，3 卡、3 点、1 摘要、单分支 `default` |
+| D12 | 两用例 data API 合计 ≤12 | **DONE** | **7/12**；台账 111→118 |
+| D13 | 1440/400 截图 | **DONE** | mock + 真实 compare/buy 各 6 张；无横向溢出、0 console/page error |
+| D14 | `go vet ./...` + `go test -race ./...` | **DONE** | 12 包 `ok`；backend agent 复核 clean exit |
+| D15 | 零计费套件全绿 | **DONE** | static 161/0/0（selftest 71/0）、browser 329/0、DOM 14/0、web 350/0 + 536/0 |
+| D16 | 指标回填 | **DONE（口径已披露）** | `docs/METRICS_REPORT.md` v0.5 已回填；cold/warm/cancel 未单列、stance 分布未结构化落盘，作为口径限制披露 |
+| D17 | `v0.5.0` tag | **由 parent 在本 docs commit 后创建** | — |
+
+> **结论：v0.5 QA PASS（341/341、7/12）。** 剩余动作只有 `v0.5.0` tag（parent）与发布说明；P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
+
+> v0.5 验收口径：真实两用例 data API **≤12**；两用例均真实冷跑；无 reranker；无 `cost_columns` / `dropped_costs`；反馈统计不出现在结果/prompt。
+
+## v0.4.0 streams（已签收，历史）
 
 | Stream | Owner | Status | Exclusive paths | Acceptance |
 |---|---|---|---|---|
@@ -106,7 +146,7 @@ Tags: `v0.1.0-alpha` → `bb19083`; `v0.2.0-rc1` → `83fa3f0`.
 ## Non-negotiables (still active)
 
 - No iframe of Zhihu; use right-side reader + named sidecar `window.open`.
-- No fabricated data/statistics; feedback stats from DB only.
-- Every generated copy (clarify/regret/反悔代价/sim) passes Prompt + Go anti-slop and the v0.4 two-level verifier.
+- No fabricated data/statistics; feedback stats from DB only. v0.5 起反馈统计不出现在结果页，也不进 search / generation prompt（表 / API / 归档保留）。
+- Every generated copy (clarify/regret/summary/sim；v0.5 起不含反悔代价) passes Prompt + Go anti-slop；v0.4 走两级核验，v0.5 使用批量 stance gate + generator + verifier（已 QA PASS）。
 - No secret in logs/DB/reports/commits; `.env` gitignored.
 - No Xiaohongshu-style poster cards; clean structured evidence.

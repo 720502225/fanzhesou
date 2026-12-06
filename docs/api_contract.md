@@ -1,13 +1,15 @@
-# FanZheSou API Contract v0.4
+# FanZheSou API Contract（v0.1 基座 + v0.3/v0.4 历史 + v0.5 当前）
 
-Cumulative contract: the v0.1 base endpoints remain valid; v0.3 added the evidence funnel, grounded clarify and human future-self; v0.4 adds the LLM QueryPlanner, atomic sentence pool, evidence IDs, two-level verifier, one incremental gap round, 反悔代价 links and the 10-round free-form Agent. Later addenda supersede earlier wording where they overlap.
+Cumulative contract: the v0.1 base endpoints remain valid; v0.3 added the evidence funnel, grounded clarify and human future-self; v0.4 added the LLM QueryPlanner, atomic sentence pool, evidence IDs, two-level verifier, one incremental gap round, 反悔代价 links and the 10-round free-form Agent; v0.5 removes cost from the result chain, removes result feedback stats, adds branch-isolated chat and the batch stance gate. Later addenda supersede earlier wording where they overlap.
+
+> **v0.5 addendum（2026-12-06，QA PASS）**：文末 §v0.5 是**已实现并通过验收**的契约（simulate 分支、移出 `exit_cost` / 反悔代价、移出结果反馈统计、切分与批量 stance gate、移除 `fillMissingPoints`）。与 v0.4 及更早章节冲突时以 §v0.5 为准；v0.5 真实两用例 **341/341、7/12**，`v0.5.0` tag 由 parent 在本 docs commit 后创建。上方 v0.4 契约与其 QA PASS 结论保持原样。
 
 Canonical project root: `D:\projects\fanzhesou` (WSL `/mnt/d/projects/fanzhesou`).
 Backend: Go 1.23 + Gin; MySQL 8.0 (port 13306) + Redis 7 (16379); Windows exe for local browser QA.
 All endpoints JSON unless SSE. Secrets only from project `.env`; `X-DeepSeek-Key` never logged/persisted. The request middleware consumes and removes the raw `X-DeepSeek-Key` header on every endpoint; only the validated value lives in that request's memory, so clarify/archive/feedback/hot/auth never forward it.
 
 ## Product loop
-`hot decision/input → clarify (2-3 chip questions; planner decides buy_or_not|compare) → dual-track reverse search (SSE) → atomic sentence cards + regret points + 反悔代价 → free-form future-self Agent (≤10 rounds, SSE) → outcome/archive → feedback dataset → same-topic search sees live feedback stats`.
+`hot decision/input → clarify (2-3 chip questions; planner decides buy_or_not|compare) → dual-track reverse search (SSE) → atomic sentence cards + regret points → free-form future-self Agent per branch (≤10 rounds, SSE) → outcome/archive → feedback dataset (archive only)`.（v0.5：反悔代价与结果反馈统计已移出结果链路，见 §v0.5。）
 
 ## Auth / identity
 - Anonymous: backend sets `fzs_uid` HttpOnly cookie (random UUID) on first API contact; `user_key = "anon:<uuid>"`. Identity is resolved once per request, so at most one `fzs_uid` Set-Cookie is emitted and ownership/quota cannot split between two anonymous ids.
@@ -286,4 +288,123 @@ Official:
 ## 11. Acceptance status (v0.4)
 - QA harness: `qa/v04/tests/final-real-v04.mjs`; two cases (GPU compare, vacuum buy_or_not); default `QA_MAX_NEW=16`.
 - Expected assertions: 2–3 domain questions; correct `decision_mode`; buy ≤6 / compare ≤8 cards; every card has an atomic ID + quote; no review/ad; no orphan citations; every point has `evidence_ids` + `user_match`; at least one `hit`; compare has two option groups; 反悔代价 two groups; reader mark; 10–24-char text fragment; 10-round guard; 2–3 dynamic chips; warm cache 0 calls; cancel <2s; 400px no overflow; 0 console/page errors.
-- **QA verdict: PASS (202/202).** Security P0 (old DeepSeek / Zhihu credentials) is **ACCEPTED RISK / NOT ROTATED**: on 2026-12-06 the owner decided to keep the existing credentials and accept the risk (QA did not independently verify the credential state). `.env` is unchanged; PID 67340 serves with the existing key. The release note must carry this accepted-risk caveat. `v0.4.0` tag ships with this docs commit. Final numbers, ledger, zero-billable results and evidence are in `docs/ACCEPTANCE_REPORT.md`, `docs/METRICS_REPORT.md` and `qa/v04/`.
+- **QA verdict: PASS (202/202).** Security P0 (old DeepSeek / Zhihu credentials) is **ACCEPTED RISK / NOT ROTATED**: on 2026-12-06 the owner decided to keep the existing credentials and accept the risk (QA did not independently verify the credential state). `.env` is unchanged; PID 67340 serves with the existing key. The release note must carry this accepted-risk caveat. `v0.4.0` tag **已创建**：annotated tag（对象 `020e2f5`）→ commit `4d4d9ba`. Final numbers, ledger, zero-billable results and evidence are in `docs/ACCEPTANCE_REPORT.md`, `docs/METRICS_REPORT.md` and `qa/v04/`.
+
+---
+
+# v0.5 Addendum — 分支对话、移出反悔代价与结果反馈统计、批量 stance gate（QA PASS）
+
+> **状态：QA PASS（2026-12-06 冷跑）。** 真实两用例 **341/341**、合计新增 **7/12**；compare 196/196（4 新增）、buy 138/138（3 新增），两用例均真实冷跑。`v0.5.0` tag **由 parent 在本 docs commit 后创建**。P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。与 v0.4 及更早章节冲突时以本节为准；本节不改变 v0.4 的历史结论。
+
+## 1. simulate：分支对话（`branch`）
+
+请求体（`POST /api/v1/decisions/:id/simulate`，SSE）：
+
+```json
+{"message":"...","branch":"default","round":1,"history":[{"role":"user","content":"..."}]}
+```
+
+- `branch` 是分支标识，长度 ≤64 runes；省略时按模式取默认（仅 buy_or_not 允许省略）。
+- **buy_or_not**：唯一分支的 wire 值是 `default`（**不是** `buy`）；请求省略 `branch`（或传空）时服务端补 `default`；传非 `default` 值返回 400 `bad_branch`（不静默改写）。
+- **compare**：`branch` 必须**精确等于**该决策 `plan.options[].label`（如 `A卡` / `N卡`）。省略 `branch` 返回 400 `bad_branch`（**不默认第一个选项**，避免把 A 卡的对话写进 B 卡）；未知 label 同样 400 `bad_branch`。
+- **每分支独立轮次**：每 branch 分别计 1..10。该 branch 已满 10 轮时返回 409 `round_limit`；`round` 不等于“该 branch 已有 `future_self` 数 + 1”时返回 400 `bad_round`；省略 `round` 时按该 branch 已存消息推导。切换 branch 从第 1 轮开始，不消耗其它 branch 的轮次。
+- **history 以服务端为准**：按 `(decision_id, branch)` 读取，并在送入 prompt 前截到“当前轮之前”；请求体的 `history` 仅为兼容接收，**服务端不使用**。客户端展示的历史不是权威。
+- 无搜索结果（`result.evidence` 为空）仍返回 409 `no_search`；模拟不扣额度。
+
+SSE 事件：
+
+```
+meta {decision_id, branch, round, mode}
+token {text}
+done {branch, round, reply, citations, citations_done, quota_remaining}
+error {code, message, retryable, quota_remaining?}
+```
+
+- `done.suggestions` 在 v0.5 **移除**（前端无快捷回复 chip）；`SimMessage.suggestions` / `decision_messages.suggestions_json` 仅为旧归档兼容保留，新写入为空。
+- 回复长度 25–260 汉字、`[n]` 必须落在**本分支**卡号范围内；Prompt + Go 反 AI 味与“拦截后静默重写一次”不变；失败仍返回 SSE `error`，无模板兜底。
+- persona / tabs：compare 每个选项一个 tab（UI 标签 `选了{label}后悔的你`），buy 单 tab（`买了后悔的你`）；`meta` / `done` 回显 `branch`；后端不额外下发分支列表字段。
+- compare 的 prompt 材料只保留本选项的 cards/points，卡号在分支内重排为 1..N，引用号同步重映射，禁止引用另一条路；buy 的任何旧分支名归一到 `default`。
+
+存储与迁移：
+
+```sql
+-- migrations/schema.sql（新库直接建列 + 索引；旧库由 repo/schema.go 幂等补齐）
+branch VARCHAR(64) NOT NULL DEFAULT 'default'
+KEY idx_messages_decision_branch (decision_id, branch, round, created_at)
+```
+
+- 旧库由 `ensureBranchColumn` / `ensureBranchIndex` 通过 `information_schema` 幂等补列/补索引；旧行按默认值 `default` 读取，不需要额外 `UPDATE`。
+- `GET /api/v1/decisions/:id` 的 `sim_messages[]` 每个元素带 `branch`；旧归档空值按 `default` 返回。
+- 这是**有意的破坏性变更**：compare 下省略 `branch` 直接 400，不静默落到某个选项；旧前端必须与后端同版本升级。
+
+## 2. 反悔代价 / 退出成本移出结果链路
+
+v0.5 不再产出、核验或渲染反悔代价，但保留旧归档解码字段：
+
+- SSE 事件集合不再有 `exit_cost`；客户端对旧事件可忽略，不渲染。
+- wire JSON：`SearchResult` 不再序列化 `exit_cost`，`OptionRegret` 不再序列化 `regret_cost`；`SearchResult.ExitCost` / `.Dataset`、`OptionRegret.RegretCost` 仅在 Go 结构体中作为 legacy decode 字段保留，均 `json:"-"`。
+- `model.ExitCost` / `CostEvidence` 与 `buildExitCost` / `composeExitCost` / `fallbackExitCost` 等旧构造仍编译但属于未调用的 legacy 死代码；不要据此宣称“源码零残留”。
+- Generator prompt 不再要求 money/time/effort；generator 忽略模型仍可能返回的 `costs` 行（`payload.Costs=nil`）。`summary` 保留。
+- 旧 verifier 的成本过滤/构造仍在代码中，但输入 cost 为空，实际不会进入结果；`done.verification` 不再有成本计数（`dropped_costs` 为 `json:"-"`）。
+- Gap 触发条件不再包含“money/time/effort 缺少有来源成本”，只保留点覆盖不足与 verifier 的 `gap_queries`。
+- 结果页/结果 payload 删除反悔代价面板、cost grid 与 cost 文案；**反馈页/社区页**仍显示 `actual_exit_cost_cny` / `exit_cost_detail` / `平均反悔代价`，这是保留的 feedback 功能。
+- 旧归档 JSON 中已有的 `exit_cost` / `regret_cost` 保留在库里，只读忽略；不迁移、不展示。
+
+## 3. 结果反馈统计移出；反馈表 / API / 归档 / 社区保留
+
+- 不再有 SSE `dataset` 事件；`SearchResult` 不再序列化 `dataset`（`Dataset` 仅为 legacy decode，`json:"-"`）；stage 列表为 `zhihu | global | compose | verify`，没有 `dataset`。
+- Search 不再读反馈：`preprobeFeedback` 固定返回 nil，generator 不再注入“共 N 条同主题反馈 / 后悔比例 / 平均反悔代价”。
+- 反馈仍保留为**归档与社区数据**：
+  - 表 `decision_feedback` 字段不变（含 `actual_exit_cost_cny` / `exit_cost_detail`）。
+  - `POST /api/v1/decisions/:id/feedback`、`POST /api/v1/feedback` 请求体不变。
+  - `GET /api/v1/feedback?q=&verdict=&limit=` 仍返回条目与 `stats {total, regret_ratio, avg_exit_cost_cny}`，**仅服务于社区页**；这些统计不进入搜索结果、不进 Prompt、不作为决策结论。
+  - 归档页与归档详情仍保留反馈行与入口；查看归档 / 提交反馈仍不扣额度。
+
+## 4. 句子切分、批量 stance gate、移除 `fillMissingPoints`
+
+- `maxSentenceRunes = 500`（替换 v0.4 的 68）；`minSentenceRunes = 20` 只作为 >500 fallback 的尾段下界。
+- 只在句末标点 `。！？!?` 与换行 `\n` 处切句；`\r\n` / `\r` 先归一，空行丢弃。`；;，,、` **不是**句界，只在 >500 fallback 里当切点；`…`、引号、括号不切。连续句末标点整体保留（如 `真的吗？！` 仍是一句）。单句 ≤500 runes 原样保留；**仅当单句 >500 runes** 才 fallback：在 ≤500 范围内取最后一个 `；;，,、` 处切，找不到就硬切 500；尾段不足 20 字时切点前移，保证尾段 ≥20 字、不产出碎片。不再有 20–68 字窗口。
+- **批量 stance gate**：每个候选池 1 次 LLM 调用；首轮池 1 次，触发补搜时 gap 池**再 1 次**（最多 2 次）。输出：
+```json
+{"judgments":[{"id":"P1_S2","stance":"REGRET|NEGATIVE|REJECT","option":"A卡","reason":"..."}]}
+```
+  - `REGRET`：具体后悔 / 踩坑 / 维护代价第一人称原句，唯一可用于成卡/成点；`NEGATIVE`：负面但不构成具体后悔；`REJECT`：跑题、测评/导购正文、正面体验、无法定位。
+  - 缺行、重复、未知 id、非法 stance、compare 下 `option` 与 expected option 不符 → 一律丢弃（fail closed），不猜测、不补造；compare 下无法解析 option 的句子不会送进模型，直接丢弃。
+  - `NEGATIVE` 只在 REGRET 不足时、按**池原顺序**补位：buy_or_not 全池补到 3，compare 每个选项补到 2；仍不足就诚实少给。
+  - LLM 不可用 / 非法 JSON / 全部被拒 → `degraded=true` + **诚实空结果**（0 卡 0 点），**没有确定性规则 gate 兜底**，不重试、不编造；单行格式错误只丢该行。
+  - **无 reranker**：gate 只做 keep/drop，不重排、不改写句子；池顺序不变。成卡顺序仍由 generator / 最小覆盖构建决定。
+- 删除 `fillMissingPoints` 及其调用与测试；证据不足就诚实少给。缺口仍只允许最多 1 轮补搜（≤2 条查询）。
+- `done.verification` 仍是 v0.4 形状：`{level1_rejected, supported, partial, unsupported, gap_search_used, gap_queries, gap_calls, dropped_points}`；**没有** stance 分布字段（`dropped_costs` 为 `json:"-"`）。stance 计数只出现在 `compose` stage 文案；整次搜索的 LLM 总数看 `done.llm_calls`。
+- 最终验收：compare 196/196（verification 1 supported / 3 partial / 0 dropped）、buy 138/138（verification 2 supported / 1 partial / 0 dropped）；两用例 `llm_calls=3`、`gap_search_used=false`。
+
+## 5. Web / reader 契约
+
+- 结果页最小布局：**每个选项一张顶部结论摘要卡** → quote-first 证据卡 → 后悔点（`[n]` 指向卡号）→ 分支 tabs → 未来自我；compare 两张摘要（软件/硬件各 1），buy 一张。**compare 卡数下限为每选项 ≥1 张**（本轮实际 2+2；一张卡可支撑多条后悔点）。
+- quote-first：原句为主视觉，标题 / 来源 / 年份 / 赞 / 原生 `#:~:text=` 片段为辅；quote 仍是逐字原文，不重写；结果页不 clamp/clip quote。
+- 分组标题：compare `选{label}的后悔点`；buy `知乎用户的后悔点`。
+- 分支 tabs：compare 每选项一个 tab（`选了{label}后悔的你`）；buy 单 tab，wire 值 `default`（`买了后悔的你`）；切 tab 同时切换卡组、点组与对话线程（每 branch 独立 history/round）。
+- 无建议 chips：`done.suggestions` 不再下发/渲染；改为静态引导文案（compare：`说说你为什么倾向选「X」，或者觉得自己能避开它的坑？`；消费 buy：`说说你为什么想买它，或者觉得自己能避开哪个坑？`）。澄清页的四选一问答 chips 保留。
+- 结果页不渲染“反悔代价 / 退出成本 / 证据”；前端对旧 payload 做 `RESULT_WORD_FIXES` 清洗（`证据→原话`）并有 `RESULT_BANNED_RE` 兜底。反馈/社区页仍保留 feedback 的 cost 字段（有意保留）。
+- 阅读器 44% 分屏、`mark.fzs-quote-flash`、命名 sidecar、10–24 字片段、1440/400 无溢出保持不变。
+
+## 6. 兼容与迁移
+
+- 旧归档 / 旧缓存 JSON 可能仍含 `exit_cost` / `dataset` / `regret_cost` / `suggestions`：v0.5 客户端必须容忍并忽略，不渲染、不回写；服务端不因这些字段报错。
+- 旧 `decision_messages` 行 `branch` 为空时读作 `default`；旧 compare 线程会落在默认 tab。
+- 接口路径与 `/api/v1` 前缀不变，无 `/v2`；SSE 事件名除删除项外不变。
+- `X-DeepSeek-Key`、额度、归档隔离、sidecar 等安全约定不变；P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**。
+
+## 7. 已定项（原 DRAFT 回写）
+
+| # | 事项 | 最终决定 |
+|---|---|---|
+| O1 | stage 名是否把 `verify` 改为 `stance` | **保留 `verify`**；`dataset` stage 删除 |
+| O2 | 旧 compare 归档线程的 branch 归类 | 统一 `default` 读取；前端不额外迁移 |
+| O3 | `GET /feedback` 的社区统计是否保留 | **保留（仅社区页）**；结果与 Prompt 不使用 |
+| O4 | `suggestions_json` 是否删除 | v0.5 只读保留；新写入为空 |
+
+## 8. 验收状态（v0.5）
+
+- **QA PASS（2026-12-06 冷跑）。** 真实两用例 **341/341**、合计新增 **7/12**；compare 196/196（4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支；verification 1 supported / 3 partial / 0 dropped），buy 138/138（3 新增，3 卡、3 点、1 摘要、单分支 `default`；verification 2 supported / 1 partial / 0 dropped）；零计费 static 161/0/0（selftest 71/0）、browser 329/0、DOM 14/0；web 350/0 + 536/0。
+- `v0.5.0` tag **由 parent 在本 docs commit 后创建**；v0.4 的 202/0、246/0、11/16、322/272 不得当作 v0.5 证据。
+- 非阻塞残留（legacy cost 代码、澄清兜底/hot hints/社区文案）已在 `docs/ACCEPTANCE_REPORT.md` 披露；P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。

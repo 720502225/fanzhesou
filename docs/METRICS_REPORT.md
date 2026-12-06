@@ -6,7 +6,7 @@
 
 本报告只使用落盘原始数据，不补写、不四舍五入成“更好看”的数字。原始数据在 `qa/v03/evidence/`，独立 QA 签收在 `qa/v03/FINAL_QA.md`。
 
-> v0.4 报告见文末；v0.4 状态 **QA PASS（202/0）/ P0 = ACCEPTED RISK / NOT ROTATED（owner 沿用现有凭据）；v0.4.0 tag 随本次文档提交**。v0.3 全部数字保持原样。
+> v0.4 报告见文末；v0.4 状态 **QA PASS（202/0）/ P0 = ACCEPTED RISK / NOT ROTATED（owner 沿用现有凭据）；v0.4.0 tag 已创建 → 4d4d9ba**。v0.3 全部数字保持原样。
 
 ---
 
@@ -265,9 +265,9 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 
 # v0.4 指标报告（QA PASS；P0 = ACCEPTED RISK / NOT ROTATED）
 
-> 版本：`0.4.0`（`v0.4.0` tag 随本次文档提交）· 最终真实运行：2026-12-06 00:24:58–00:26:00（+08:00，UTC `2026-12-05T16:24:58Z` 起）· 环境：Windows 11 后端 + MySQL 8.0.36 + Redis 7 + Chrome for Testing 159.0.8154.6
+> 版本：`0.4.0`（`v0.4.0` tag 已创建 → 4d4d9ba）· 最终真实运行：2026-12-06 00:24:58–00:26:00（+08:00，UTC `2026-12-05T16:24:58Z` 起）· 环境：Windows 11 后端 + MySQL 8.0.36 + Redis 7 + Chrome for Testing 159.0.8154.6
 >
-> 结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。两用例真实运行 **202 passed / 0 failed / 0 skipped**，`status=complete`；台账新增 **11/16**（`zhihu_search` +9、`global_search` +2、`hot_list` / `question_discovery` / `user_data` 均 0）。QA gate 与零计费全绿；真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受风险，QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
+> 结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 已创建 → 4d4d9ba**。两用例真实运行 **202 passed / 0 failed / 0 skipped**，`status=complete`；台账新增 **11/16**（`zhihu_search` +9、`global_search` +2、`hot_list` / `question_discovery` / `user_data` 均 0）。QA gate 与零计费全绿；真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受风险，QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
 
 本报告只使用落盘原始数据；最终数字以 `qa/v04/evidence/results-final-real-v04.json`、`METRICS_RAW_v04.json` 与 `final-real-v04-final8.log` 为准。上方 v0.3 章节保持原样，只作历史，不作为 v0.4 结论。
 
@@ -353,7 +353,7 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 | `go vet ./...` + `go test -race ./...` | 2026-12-06 复跑通过 | 11 个产品测试包 + `qa/v03/gotest` 全 `ok`；零计费套件另落 engine/search overlay 日志 |
 | 安全审计 | **P0 = ACCEPTED RISK / NOT ROTATED（owner）** | P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试覆盖；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态 |
 
-> 整体结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 未轮换）**。发布说明必须保留该接受风险项；`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key、`/healthz` 正常；`v0.4.0` tag 随本次文档提交。
+> 整体结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 未轮换）**。发布说明必须保留该接受风险项；`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key、`/healthz` 正常；`v0.4.0` tag 已创建 → 4d4d9ba。
 
 ## 6. 与 v0.3 的口径差异
 
@@ -375,7 +375,7 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 3. 零计费整包复跑 → **51 / 10 / 168 / 17，合计 246/0**，证据 `run-all-final.log`，并重算 `METRICS_v04_DRYRUN.json`。
 4. `web/tests/check_static.mjs` **322/0**（2026-12-06 复跑）；`web/tests/smoke.mjs` **272/0**（2026-12-06 复跑，日志在 ignored 的 `web/_evidence/smoke-final.log`）。
 5. **P0 = ACCEPTED RISK / NOT ROTATED**：owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态。`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key；发布说明必须保留该接受风险项。
-6. `docs/api_contract.md` §11 已同步为最终口径（QA PASS 202/202、P0 接受风险、tag 随本次文档提交）；后续改动保持同一措辞即可。
+6. `docs/api_contract.md` §11 已同步为最终口径（QA PASS 202/202、P0 接受风险、tag 已创建 → 4d4d9ba）；后续改动保持同一措辞即可。
 
 ## 8. v0.4 证据索引
 
@@ -383,7 +383,7 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 |---|---|
 | `qa/v04/evidence/results-final-real-v04.json` | **最终两用例结果（202 checks，202/0）**，含 `counts`、`cases`、`health.quota_date` |
 | `qa/v04/evidence/final-real-v04-final8.log` | 同一运行的控制台日志，末尾 `202 passed, 0 failed, new 11/16` |
-| `qa/v04/evidence/METRICS_RAW_v04.json` | 最终台账（41/9/0/0/0 → 50/11/0/0/0）与单用例摘要 |
+| `qa/v04/evidence/METRICS_RAW_v04.json` | 最终台账（41/9/0/0/0 → 50/14/0/0/0）与单用例摘要 |
 | `qa/v04/evidence/run-all-final.log` | 零计费整包 51/10/168/17，`ZERO-BILLABLE QA: PASS` |
 | `qa/v04/evidence/results-{static-contract,go-overlay,browser,metrics-dryrun}-v04.json` | 零计费套件结果 |
 | `qa/v04/evidence/METRICS_v04_DRYRUN.json` | 指标重算（dry-run，17/17 复算通过） |
@@ -392,3 +392,114 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 | `qa/v04/README.md`、`qa/v04/ASSESSMENT.md` | QA 说明与评估（已按 final8 刷新；历史分析保留） |
 
 > `qa/v04/evidence/` 因含真实 UGC 原文/作者与截图，按 `.gitignore` **有意不入库**，只在本地工作区保留。本报告不包含真实 API key、Access Secret、用户 cookie 或 UGC 原文/作者。
+
+---
+
+# v0.5 指标报告（QA PASS，2026-12-06 冷跑）
+
+> **状态：QA PASS。** 快照 2026-12-06 16:00（+08:00）。两用例均为真实冷跑：**341 passed / 0 failed / 0 pending**，合计新增 **7/12**；compare **196/196**（4 新增、4 卡 2+2、4 点 2+2、2 摘要、2 分支；verification 1 supported / 3 partial / 0 dropped）；buy **138/138**（3 新增、3 卡、3 点、1 摘要、单分支 `default`；verification 2 supported / 1 partial / 0 dropped）。零计费 static **161/0/0**（selftest **71/0**）、browser **329/0**、DOM **14/0**；web **350/0** + **536/0**；Go 12 个测试包 `ok`（backend agent 复核 clean exit）。`v0.5.0` tag 由 parent 在本 docs commit 后创建。v0.4 的 202/0、246/0、11/16、322/272、18760ms / 16765ms 只属于 v0.4。
+>
+> 数据来源：`qa/v05/evidence/results-final-real-v05.json`（run_id `2026-12-06T07-59-55-047Z`）、`results-static-contract-v05.json`（161/0）、`METRICS_RAW_v05.json`、`final-real-v05-frozen-final.log`。证据目录按 `.gitignore` 不入库。
+
+## 1. v0.5 口径
+
+| 项 | v0.5 口径 |
+|---|---|
+| 真实行程 | 两用例：① 软件 vs 硬件选型（compare）② 消费决策（buy_or_not，如扫地机器人） |
+| 调用预算 | 两用例 data API 合计 **≤12**；`hot_list` / `question_discovery` / `user_data` 应为 0 |
+| LLM 单列 | planner + generator + verifier + stance gate；gate **每批 1 次**，首轮池 1 次、补搜 gap 池再 1 次（最多 2 次）；整次搜索以 `done.llm_calls` 为准，不把 gate 次数等同于总 LLM 数 |
+| 补搜 | 最多 1 轮、≤2 条查询；补搜批次有自己的 gate + generator + verifier 调用；不重排检索顺序 |
+| 反悔代价 | **移出结果/生成/核验/gap/结果页**；`model.ExitCost` 等 legacy 结构仅旧归档解码（`json:"-"`）；反馈/社区字段保留 |
+| 反馈统计 | **移出结果**：无 `dataset` 事件/字段；**不进 search / clarify / generation prompt**；表/API/归档/社区页统计保留 |
+| reranker | **无**；gate 只 keep/drop，池顺序不变 |
+| 切分 | `maxSentenceRunes=500`，只在句末标点/换行切；>500 才 fallback |
+| 分支 | 每 branch 独立 1..10 轮；buy_or_not 单分支 `default`；compare 用 option label（精确匹配） |
+
+## 2. 调用台账
+
+| 用例 | 模式 | 计划（上限） | 实测 data API | LLM（`done.llm_calls`） | 墙钟 / `elapsed_ms` | 备注 |
+|---|---|---|---:|---:|---|---|
+| 软件 vs 硬件 | compare | 知乎 ≤6 + 全网 1 + 缺口 ≤2 | **4**（知乎 3 + 全网 1） | 3 | 11.30s / 11006ms | 真实冷跑；无补搜 |
+| 消费决策 | buy_or_not | 知乎 ≤3 + 全网 1 + 缺口 ≤2 | **3**（知乎 2 + 全网 1） | 3 | 10.56s / 10275ms | 真实冷跑；无补搜 |
+| **合计** | — | `QA_MAX_NEW=12` | **7 / 12** | 6 | — | `status=complete` |
+
+- 台账基线 / 结束 / 增量：`zhihu_search` 90→95（+5）、`global_search` 21→23（+2），`hot_list` / `question_discovery` / `user_data` 均为 0；`total_new=7`；台账总计数 111→118。台账日 `2026-12-06` 与 `/healthz.quota_date` 一致。
+- compare decision `b263b299-7657-4d7d-8541-1106f5e8ec2b`；buy decision `51034b9f-bdf7-43e7-abb1-c6f83c09873e`。
+- 两用例 `verification.gap_search_used=false`、`gap_calls=0`；本轮没有补搜，因此 gate 只有首轮池 1 次/用例。
+
+## 3. 两用例结果
+
+| 指标 | 软件 vs 硬件 compare | 消费 buy_or_not |
+|---|---|---|
+| 决策 ID | `b263b299-7657-4d7d-8541-1106f5e8ec2b` | `51034b9f-bdf7-43e7-abb1-c6f83c09873e` |
+| 顶部摘要 | **2**（每选项 1） | **1** |
+| 卡片数 | **4**（2+2；下限每选项 ≥1，一张卡可支撑多条点） | **3**（`option` 为空，单分支） |
+| 后悔点数 | **4**（2+2） | **3**（每条 1 卡） |
+| 分支 tabs | 2（软件 / 硬件） | 1（`default` / 买了后悔的你） |
+| 断言 | **196/196** | **138/138** |
+| `user_match` / 风险分布 | 每 point 带 `user_match`；不把旧 `risk_mix` 当结构化指标 | 每 point 带 `user_match`；不把旧 `risk_mix` 当结构化指标 |
+| 搜索耗时 | 11.30s 墙钟 / `elapsed_ms=11006` | 10.56s 墙钟 / `elapsed_ms=10275` |
+| 补搜 | 0 | 0 |
+
+> 说明：`results-final-real-v05.json` 的 `cases.*.checks` 是断言明细；`chat_rounds` 在新结构里未投影，不能从 `METRICS_RAW` 的旧值推断。两用例均 0 console/page error、400px 无横向溢出。
+
+## 4. 证据漏斗与 stance gate
+
+| 检查 | compare | buy_or_not | 说明 |
+|---|---|---|---|
+| `verification` | `level1_rejected=0`，supported 1 / partial 3 / unsupported 0，dropped 0，gap false / 0 calls | `level1_rejected=0`，supported 2 / partial 1 / unsupported 1，dropped 0，gap false / 0 calls | 仍是 v0.4 形状；无 stance 计数 |
+| `regret` / `negative` / `reject` 分布 | 未落盘 | 未落盘 | 只在 `compose` stage 文案可见，不能当结构化指标 |
+| `filled_from_negative` | 未落盘 | 未落盘 | `VerificationStats` 没有该字段 |
+| 孤儿 `evidence_ids` / citation mismatch | 0（检查通过） | 0（检查通过） | 真实 DOM + payload 检查 |
+| 跨选项引用 | 0 | — | compare 选项隔离检查通过 |
+| 检索顺序被重排 | 未发现 | 未发现 | 无 reranker；但成卡顺序仍由 generator/最小覆盖决定 |
+| stance gate LLM 调用次数 | 未单独记录 | 未单独记录 | 两用例 `done.llm_calls` 均为 3；本轮无补搜，gate 只有首轮 1 次/用例 |
+| >500 rune quote | 0（quote 35–55 runes） | 0（quote 30–61 runes） | 本次未触发 fallback；fallback 由单测覆盖 |
+
+## 5. 零计费与 Go
+
+| 套件 / 项 | 结果 | 说明 |
+|---|---|---|
+| `go vet ./...` + `go test -race ./...` | 12 个测试包 `ok` | backend agent 复核 clean exit；测试本身全 ok |
+| `qa/v05` static-contract | **161/0/0** | 含 saved-evidence 审计；`--self-test` **71/0** |
+| `qa/v05` browser mock | **329/0** | `web/?mock=1`；GPU compare + vacuum buy |
+| `qa/v05` DOM self-test | **14/0** | 合成页自检 |
+| `web/tests/check_static.mjs` | **350/0** | 2026-12-06 复跑 |
+| `web/tests/smoke.mjs` | **536/0** | 2026-12-06 复跑；截图写 `web/_evidence/`（ignored） |
+
+## 6. 截图
+
+| 目录 / 集合 | 数量与尺寸 | 状态 |
+|---|---|---|
+| `qa/v05/evidence/v05-mock-*` | mock compare/buy 全流程 1440×900 + 400×844 | 已有 |
+| `qa/v05/evidence/v05-cs_compare-*` | clarify / search / result / chat / chat-reload 1440 + result 400 | 已有（最终冷跑） |
+| `qa/v05/evidence/v05-vacuum_buy-*` | clarify / search / result / chat / chat-reload 1440 + result 400 | 已有（最终冷跑） |
+
+`qa/v05/evidence/` 含真实 UGC，按 `.gitignore` 有意不入库。
+
+## 7. 与 v0.4 口径差异
+
+| 维度 | v0.4（历史） | v0.5（当前） |
+|---|---|---|
+| 真实预算 | 默认 `QA_MAX_NEW=16`，实花 11 | **≤12**（实花 **7**） |
+| 核验 | generator 1 次 + verifier 1 次（两级） | **gate 1 次/批 + generator + verifier**（gate 不替代后两者） |
+| 覆盖率 | `fillMissingPoints` 硬补 | **删除**；证据不足诚实少给 |
+| 成本 | 三栏反悔代价 + 每栏 evidence | **移出结果链路**；legacy 代码/反馈字段保留 |
+| 反馈 | `dataset` 统计上屏 + 进 prompt | **不进结果、不进 prompt**；表/API/归档/社区保留 |
+| 未来自我 | 每轮 2–3 个动态 chips | **无结果/对话 chips**（澄清 chips 保留）；每 branch 独立线程与轮次 |
+| 切分 | `maxSentenceRunes=68` + 20–68 窗口 | **`maxSentenceRunes=500`** + 仅句末/换行切分 |
+| 重排 | 补搜后最小覆盖集重排卡号 | 无 reranker；gate 只过滤，不重排池 |
+
+## 8. v0.5 证据索引
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `qa/v05/evidence/results-final-real-v05.json` | 两用例断言明细（341/341） | 最终冷跑；run_id `2026-12-06T07-59-55-047Z`，`status=complete` |
+| `qa/v05/evidence/results-static-contract-v05.json` | static 审计（161/0；selftest 71/0） | 最终 |
+| `qa/v05/evidence/METRICS_RAW_v05.json` | 台账与摘要 | 与 results 一致（compare 2+2 / 2、buy 3 / 1） |
+| `qa/v05/evidence/final-real-v05-frozen-final.log` | 最终两用例控制台日志 | `RESULT final-real-v05: 341 passed, 0 failed, new 7/12` |
+| `qa/v05/evidence/final-real-v05.log` / `-cs-probe*.log` | 历史冷跑 | 仅历史，不作签收 |
+| `qa/v05/evidence/*-1440.png` / `*-400.png` | mock + 真实 compare/buy 截图 | 已有 |
+| `web/_evidence/check_static.log` / `smoke-v05d.log` | web 350/0、536/0 | ignored |
+
+> v0.5 已 **QA PASS**；`v0.5.0` tag 由 parent 在本 docs commit 后创建。P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。

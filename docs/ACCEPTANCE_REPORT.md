@@ -1,9 +1,89 @@
 # FanZheSou 验收报告
 
-## v0.4.0 验收（2026-12-06，QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）；v0.4.0 tag 随本次文档提交）
+## v0.5.0 验收（QA PASS，2026-12-06 冷跑；`v0.5.0` tag 由 parent 在本 docs commit 后创建）
 
-- 代码版本：`0.4.0`（后端 `/healthz` 返回值；`v0.4.0` tag 随本次文档提交）。
-- 验收状态：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。最终两用例真实运行 **202 passed / 0 failed / 0 skipped**（`status=complete`），台账新增 **11/16**；QA gate 与零计费全绿。真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受该风险；QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
+> **状态：QA PASS。** 快照 2026-12-06 16:00（+08:00）。两用例均为真实冷跑：**341 passed / 0 failed / 0 pending**，合计新增 **7/12**；compare **196/196**（4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支；verification 1 supported / 3 partial / 0 dropped），buy **138/138**（3 新增，3 卡、3 点、1 摘要、单分支 `default`；verification 2 supported / 1 partial / 0 dropped）。零计费 static **161/0/0**（selftest **71/0**）、browser **329/0**、DOM self-test **14/0**；web `check_static` **350/0**、`smoke` **536/0**。Go 12 个测试包 `ok`，backend agent 复核 clean exit。`v0.5.0` tag 由 parent 在本 docs commit 后创建。P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。v0.4 的 202/0、246/0、11/16、322/272、18760ms 等只属于 v0.4。
+
+### 最终证据（2026-12-06 冷跑）
+
+| 项 | 结果 | 证据 / 说明 |
+|---|---|---|
+| 真实两用例 harness | **341 passed / 0 failed / 0 pending** | `qa/v05/evidence/results-final-real-v05.json`（16:00，run_id `2026-12-06T07-59-55-047Z`，`status=complete`） |
+| compare | **196/196**，真实冷跑，卡 4（2+2）、点 4（2+2）、顶部摘要 2、分支 2 | decision `b263b299-7657-4d7d-8541-1106f5e8ec2b`；4 新增（知乎 3 + 全网 1）；11.30s 墙钟 / `elapsed_ms=11006`；ledger 111→115；`llm_calls=3`；无补搜；verification 1 supported / 3 partial / 0 dropped |
+| buy_or_not | **138/138**，真实冷跑，卡 3、点 3、顶部摘要 1、分支 `default` | decision `51034b9f-bdf7-43e7-abb1-c6f83c09873e`；3 新增（知乎 2 + 全网 1）；10.56s 墙钟 / `elapsed_ms=10275`；ledger 115→118；`llm_calls=3`；无补搜；verification 2 supported / 1 partial / 0 dropped |
+| 调用预算 | **7/12** | 台账 111→118：`zhihu_search` 90→95（+5）、`global_search` 21→23（+2），`hot_list` / `question_discovery` / `user_data` 均 0 |
+| 零计费 static | **161/0/0**；selftest **71/0** | `node qa\v05\tests\static-contract.mjs`；`--self-test` |
+| 零计费 browser / DOM | **329/0** / **14/0** | `browser-v05-mock.mjs`、`selftest-dom.mjs` |
+| web | `check_static` **350/0**、`smoke` **536/0** | 2026-12-06 本地复跑；日志 `web/_evidence/`（ignored） |
+| Go | 12 个测试包 `ok` | `go vet ./...` + `go test -race ./...`；backend agent 复核 clean exit |
+| 截图 | 真实 compare/buy 各 6 张（1440 全流程 + 400）；mock 同样 | `qa/v05/evidence/`（ignored）；400px 无横向溢出，0 console/page error |
+| `v0.4.0` tag | **已存在**：annotated tag（对象 `020e2f5`）→ commit `4d4d9ba` | 历史版本，不是 v0.5 tag |
+
+### 验收门（全部满足；`v0.5.0` tag 由 parent 在本 docs commit 后创建）
+
+| # | 验收项 | 状态 | 证据 |
+|---|---|---|---|
+| G1 | Go 静态与竞态 | **PASS** | 12 个测试包 `ok`；backend agent 复核 clean exit |
+| G2 | 零计费套件 | **PASS** | static 161/0/0 + selftest 71/0、browser 329/0、DOM 14/0、web 350/0 + 536/0 |
+| G3 | 真实 compare（软件 vs 硬件） | **PASS** | 196/196，真实冷跑，4 新增，2+2 卡、2+2 点、2 摘要、2 分支；卡数下限为每选项 ≥1（本轮 2+2），一张卡可支撑多条点；无定义/职业建议/碎片引用 |
+| G4 | 真实 buy（消费决策） | **PASS** | 138/138，真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default` |
+| G5 | 两用例 data API ≤12 | **PASS** | **7/12**；台账 111→118 |
+| G6 | 截图 1440/400 | **PASS** | 两用例各 6 张；400px 无横向溢出、quote 未 clamp/clip、0 console/page error |
+| G7 | 指标回填 | **PASS（口径已披露）** | `docs/METRICS_REPORT.md` v0.5 已回填；`METRICS_RAW_v05.json` card/summary 投影已修正；cold/warm/cancel 未单列，以 search elapsed 记录；stance 分布未结构化落盘 |
+| G8 | 移除审计 | **PASS（残留已披露）** | 结果/生成/核验输出/结果页无 cost；legacy cost 代码、澄清兜底/hot hints/社区文案为已披露非阻塞残留 |
+| G9 | 反馈链路 | **PASS** | 表/API/归档/社区统计保留；结果无 dataset；preprobe 不再读反馈；clarify prompt 仍有静态“同主题反馈”标题但数据为空 |
+| G10 | 分支契约 | **PASS** | Go 单测覆盖 buy `default` / compare label / 400/409 / 每 branch 轮次；真实 compare 2 tabs + 隔离、buy 单 tab |
+| G11 | 切分与 gate | **PASS** | `filter_v05_test.go` 覆盖 500/句末/换行/>500 fallback；两用例 `llm_calls=3`、无补搜；gate 每批 1 次（补搜才加第 2 次） |
+| G12 | 文档一致 | **PASS** | README / api_contract / TASK_BOARD / METRICS / 本报告统一为 QA PASS（341/341、7/12）；v0.4 历史保留 |
+| G13 | `v0.5.0` tag | **由 parent 在本 docs commit 后创建** | — |
+
+### 验收说明
+
+- 两用例均为真实冷跑；compare 4 新增、buy 3 新增，合计 **7/12**，未触发补搜。`METRICS_RAW_v05.json` 的 `card_branches` / `summary_cards` 已与 results 一致（compare 2+2 / 2、buy 3 / 1）。
+- Go 12 个测试包 `ok`；clean exit 由 backend agent 复核；测试结果不改写。
+- cold/warm/cancel 未在 v0.5 harness 中单列，只有 search `elapsed_ms`（compare 11006ms、buy 10275ms）；stance 分布只在 `compose` stage 文案，未写入 `done.verification`。这两项已记录为口径限制，不阻塞 QA PASS。
+- 结果页的“无反悔代价 / 退出成本 / 证据”是结果页+payload 范围；反馈/社区页仍保留 feedback 的 cost 字段，这是有意的产品范围，不是残留。
+
+### 已知非阻塞残留（不阻塞 QA PASS，但不能写成“已彻底删除/全站清除”）
+
+| 位置 | 现象 | 影响 / 处置建议 |
+|---|---|---|
+| `internal/model/product.go` | `ExitCost` / `CostEvidence`、`SearchResult.ExitCost` / `.Dataset`、`OptionRegret.RegretCost`、`VerificationStats.DroppedCosts` 仍在，均 `json:"-"`（legacy decode） | 线上 wire 已无这些字段；若要求“结构体删除”，另开清理提交 |
+| `internal/engine/cards.go` / `compose.go` / `search.go` | 旧 v0.3/v0.4 `selectEvidence` / `runFunnel` / `dataset` / `composeExitCost` / `fallbackExitCost` 路径仍在（当前 Search 走 `runFunnelV04`，这些为死代码） | 死代码中仍有 `exit_cost` prompt/示例与 dataset 文案；移除审计只能标“输出链路已移除”，不能标“源码零残留” |
+| `internal/engine/verifier.go` | `level1Filter` / `buildExitCost` / `sanitizeCostReasons` 等成本处理仍在；generator 已把 `payload.Costs=nil`，实际不会产出 cost | 同上，属于 legacy 代码 |
+| `internal/engine/preprobe.go` | `buildRegretSignals` 仍可格式化 `ExitCostDetail`（`（反悔代价：...）`），但 `preprobeFeedback` 已固定返回 nil | clarify prompt 的“同主题反馈”静态标题仍在，数据为空 |
+| `cmd/server/handlers_decision.go` | clarify 兜底问题 `你现在更在意哪种反悔代价？`（chips 钱/时间/折腾） | 用户可见的“反悔代价”文案；不在结果页清除范围 |
+| `cmd/server/handlers_hot.go` | hot hint `先算清反悔代价` / `先算清到店频率和反悔代价` | 首页用户可见 |
+| `web/app.js` | 反馈页/社区页仍显示 `实际反悔代价`、`平均反悔代价`；结果页靠 `RESULT_WORD_FIXES` + `RESULT_BANNED_RE` 清洗旧文案 | 结果页/反馈页范围不同；不要把“结果页已清除”写成“全站已清除” |
+
+### 复现命令（已执行过，不需要重跑）
+
+```powershell
+# Go（WSL；clean exit 由 backend agent 复核）
+wsl bash -lc "cd /mnt/d/projects/fanzhesou && go vet ./... && go test -race ./..."
+
+# 零计费
+powershell -ExecutionPolicy Bypass -File qa\v05\run-all.ps1
+node web\tests\check_static.mjs
+node web\tests\smoke.mjs
+
+# 真实两用例（已冷跑；不要为签收重跑）
+$env:QA_ALLOW_BILLABLE='1'; $env:QA_MAX_NEW='12'
+node qa\v05\tests\final-real-v05.mjs
+```
+
+### 不得复用 v0.4 数字
+
+v0.4 的两用例 202/0、零计费 246/0、台账 11/16、web 322/272、cold 18760ms / 16765ms 等全部属于 v0.4，只在下方 v0.4 章节有效。v0.5 的最终数字是 **341/341、7/12**，不能与 v0.4 混用。
+
+**签收结论：v0.5.0 QA PASS（341/341、7/12，两用例均真实冷跑）。** `v0.5.0` tag 由 parent 在本 docs commit 后创建；`v0.4.0` 是上一个已签收版本（tag → `4d4d9ba`）。P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
+
+---
+
+## v0.4.0 验收（2026-12-06，QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）；v0.4.0 tag 已创建 → 4d4d9ba）
+
+- 代码版本：`0.4.0`（后端 `/healthz` 返回值；`v0.4.0` tag 已创建 → 4d4d9ba）。
+- 验收状态：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 已创建 → 4d4d9ba**。最终两用例真实运行 **202 passed / 0 failed / 0 skipped**（`status=complete`），台账新增 **11/16**；QA gate 与零计费全绿。真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受该风险；QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
 - 最终证据：`qa/v04/evidence/results-final-real-v04.json`、`final-real-v04-final8.log`、`run-all-final.log`、`METRICS_RAW_v04.json`。落盘目录 `qa/v04/evidence/` 含真实 UGC 原文与截图，按 `.gitignore` 有意不入库。
 - 上一个已签收版本：`v0.3.0`（tag `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.2 报告保留在下方历史区。
 
@@ -78,9 +158,9 @@
 | 零计费套件 / web 套件 | 246/0；check_static 322/0、smoke 272/0（2026-12-06 复跑） |
 | 安全状态 | **P0 ACCEPTED RISK / NOT ROTATED（owner）**：P1 + Q-1 已修复并覆盖测试；现有 key 继续使用；未独立验证凭据状态 |
 | 结论 | **QA PASS（202/0）；P0 ACCEPTED RISK（owner 未轮换）** |
-| `v0.4.0` tag | **随本次文档提交**（owner 维护） |
+| `v0.4.0` tag | **已创建 → `4d4d9ba`**（owner 维护） |
 
-**最终结论：QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）。** 发布说明必须保留该接受风险项；`v0.4.0` tag 随本次文档提交。
+**最终结论：QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）。** 发布说明必须保留该接受风险项；`v0.4.0` tag 已创建 → 4d4d9ba。
 
 ### 文档审计发现（不计入验收，交 owner 处理）
 
@@ -88,7 +168,7 @@
 |---|---|---|
 | `internal/engine/search.go` L69 | 注释仍写 “v0.3 strict 3-card funnel” | 仅注释 stale，行为已走 v0.4 funnel |
 | `internal/engine/cards.go` L25–26 | 仍保留 v0.3 “最多 3 张 / 引用 1..3”旧 prompt | 仅旧 selection 路径/死代码，v0.4 走 generator + verifier |
-| 已关闭：`docs/api_contract.md` §11 | 已同步为 QA PASS（202/202）/ P0 接受风险 / tag 随本次文档提交 | 已关闭 |
+| 已关闭：`docs/api_contract.md` §11 | 已同步为 QA PASS（202/202）/ P0 接受风险 / tag 已创建 → `4d4d9ba` | 已关闭 |
 | 未跟踪的 harness transcript | 安全审计发现 P0 凭据 | **ACCEPTED RISK（owner）**：2026-12-06 决定沿用现有凭据、不轮换；QA 未独立验证凭据状态 |
 | 已关闭：`qa/v04` 文档 22:40 旧状态 | README / ASSESSMENT 已按 final8 刷新 | 已关闭 |
 | 已关闭：`buildMetricsRaw` buy `cost_columns=0` | `METRICS_RAW_v04.json` 现为 GPU 6 / vacuum 3 | 已关闭 |
@@ -97,7 +177,7 @@
 
 已关闭的旧审计项（代码已变化）：`handlers_search.go` 的 “3-round” 注释、`fallbackClarifyQuestions` 的旧“退出成本”口径、`finalizeBuild` 先建卡后截点、`web/tests/smoke.mjs` 固定 3 卡断言。
 
-> **本节是 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED。** 文档不记录密钥，也不宣称 QA 验证过凭据状态；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据并接受风险，发布说明必须保留此 caveat。`v0.4.0` tag 随本次文档提交。
+> **本节是 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED。** 文档不记录密钥，也不宣称 QA 验证过凭据状态；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据并接受风险，发布说明必须保留此 caveat。`v0.4.0` tag 已创建 → 4d4d9ba。
 
 ---
 
