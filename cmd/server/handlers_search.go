@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -108,6 +109,29 @@ func (s *Server) handleSearch(c *gin.Context) {
 	d, ok := s.getDecisionFor(c, ident)
 	if !ok {
 		return
+	}
+	// v0.6.1 BYOK abuse guard. This must run before the first SSE byte and
+	// before any engine/Zhihu/DeepSeek call: BYOK is not free search, it only
+	// replaces the DeepSeek key. Identity limit 25 and IP limit 50 are separate
+	// UTC-day counters; anonymous free searches never enter this branch.
+	if byok && s.quota != nil {
+		allowed, code, _, limit, qerr := s.quota.AllowByokSearch(ctx, ident.UserKey, c.ClientIP(), s.cfg.ByokDailySearchLimit, s.cfg.ByokDailyIPLimit)
+		if qerr != nil {
+			s.logger.Error("byok daily limit check failed", "error", qerr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "quota_unavailable", "message": "额度服务暂不可用"})
+			return
+		}
+		if !allowed {
+			scope := "身份"
+			if code == "byok_ip_limit" {
+				scope = "IP"
+			}
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"code":    code,
+				"message": fmt.Sprintf("今日 BYOK 搜索次数已达上限（%d 次/%s，UTC 日），请明日 00:00 UTC 后再试", limit, scope),
+			})
+			return
+		}
 	}
 
 	// v0.5 trace: the identity and decision are resolved, so the search trace

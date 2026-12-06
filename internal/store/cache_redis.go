@@ -182,6 +182,36 @@ func (c *RedisCache) IncrQuota(ctx context.Context, day, api string, limit int) 
 	return int(values[0]), nil
 }
 
+// AllowDaily atomically consumes one slot from a UTC-day counter. quotaScript
+// returns {used, incremented}; incremented=0 means the limit rejected the call.
+func (c *RedisCache) AllowDaily(ctx context.Context, day, api string, limit int) (bool, int, error) {
+	if err := c.ensureOpen(); err != nil {
+		return false, 0, err
+	}
+	if err := validateQuotaParts(day, api); err != nil {
+		return false, 0, err
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	ctx, cancel := withTimeout(ctx, opTimeout)
+	defer cancel()
+
+	raw, err := quotaScript.Run(ctx, c.client, []string{QuotaKey(day, api)},
+		limit, positiveSeconds(quotaTTL)).Result()
+	if err != nil {
+		return false, 0, fmt.Errorf("store: allow daily: %w", err)
+	}
+	values, err := scriptInts(raw)
+	if err != nil {
+		return false, 0, err
+	}
+	if len(values) < 2 {
+		return false, 0, fmt.Errorf("store: allow daily: unexpected script reply %v", raw)
+	}
+	return values[1] == 1, int(values[0]), nil
+}
+
 // GetQuota returns the current daily counter (0 when absent).
 func (c *RedisCache) GetQuota(ctx context.Context, day, api string) (int, error) {
 	if err := c.ensureOpen(); err != nil {

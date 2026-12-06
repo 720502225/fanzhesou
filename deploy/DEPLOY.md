@@ -25,11 +25,13 @@ hours.
 | Credentials | `DEEPSEEK_API_KEY`, `ZHIHU_ACCESS_SECRET`. For login: the Zhihu OAuth `AppID` / `AppKey` and the redirect URI registered in the Zhihu console. |
 | Credential state | The DeepSeek / Zhihu secrets used in this release are the **old, un-rotated** ones — see §12. Do not paste production-billed keys into a public demo host. |
 
-> **Status of this build.** Everything in this document is written against v0.6.0 source
-> (`cmd/server` reports version `0.6.0`). The binary produced during the v0.6.0 audit is a
-> **baseline build**: it was built from commit `5a927cd` **plus uncommitted working-tree
-> changes** (`vcs.modified=true` in `go version -m`), because the backend was still being
-> edited. Rebuild from the final tree before you call anything frozen.
+> **Status of this document.** It targets the **v0.6.1** release. The version a binary
+> reports is whatever `cmd/server` was compiled with — always read it from
+> `curl -s http://127.0.0.1:8080/api/v1/healthz | jq -r .version` instead of trusting this
+> page. The signed **v0.6.0** artifact was built from commit `e3d03c1` with
+> `vcs.modified=false`; the **v0.6.1** artifact must be rebuilt the same way from its own
+> frozen commit. Never ship a `vcs.modified=true` build and never reuse a previous version's
+> `sha256sum`.
 
 ---
 
@@ -117,7 +119,7 @@ curl -sI https://YOUR_DOMAIN/ | head -1
 sudo journalctl -u fanzhesou -n 30 --no-pager
 ```
 
-Expected: `version:"0.6.0"`, `storage:"mysql"`, `cache:"redis"`, `engine:"deepseek"`,
+Expected: `version` equal to the release you deployed (`0.6.1` after this upgrade), `storage:"mysql"`, `cache:"redis"`, `engine:"deepseek"`,
 `HTTP/2 200`. Anything else is covered in §11 before you touch the DNS again.
 
 ---
@@ -209,8 +211,19 @@ ZHIHU_OAUTH_REDIRECT_URI=https://fanzhesou.example.com/api/v1/auth/zhihu/callbac
 
 FREE_DECISION_QUOTA=2
 DAILY_FREE_GLOBAL_CAP=200
-ZHIHU_MAX_CALLS=4000
-GLOBAL_MAX_CALLS=4000
+
+# Site-owned Zhihu budget (v0.6.1 official values). Spent by EVERY search, anonymous
+# or logged in; a browser-supplied DeepSeek key (BYOK) does not add budget here.
+ZHIHU_MAX_CALLS=5000
+GLOBAL_MAX_CALLS=5000
+HOT_LIST_MAX_CALLS=100
+QUESTION_MAX_CALLS=100
+USER_DATA_MAX_CALLS=10000
+
+# BYOK is NOT unlimited (v0.6.1): it replaces DeepSeek only. These bound abuse.
+BYOK_DAILY_SEARCH_LIMIT=25
+BYOK_DAILY_IP_LIMIT=50
+CLARIFY_DAILY_IP_LIMIT=50
 
 TRACE_LOG_ENABLED=false
 TRACE_LOG_DIR=logs/traces
@@ -256,6 +269,28 @@ TRACE_LOG_DIR=logs/traces
   on stdout only. `FZS_ROOT` overrides the root the relative paths resolve against.
 - **`FREE_DECISION_QUOTA`** is capped at 100 and **`DAILY_FREE_GLOBAL_CAP`** at 10000;
   values above the cap are clamped, values `<= 0` fall back to the default.
+- **Quota model in v0.6.1 (read before sizing the host).** Three separate budgets:
+  1. **Site-owned Zhihu calls** – `ZHIHU_MAX_CALLS` / `GLOBAL_MAX_CALLS` /
+     `HOT_LIST_MAX_CALLS` / `QUESTION_MAX_CALLS` / `USER_DATA_MAX_CALLS`
+     (5000 / 5000 / 100 / 100 / 10000). Every search spends from this pool, **whether the
+     user is anonymous or logged in**; logging in does **not** switch to a personal Zhihu
+     credential for retrieval (the login token is only used for personal data such as
+     favourites).
+  2. **BYOK** – a browser-supplied DeepSeek key **only replaces the DeepSeek model calls**.
+     Retrieval still uses the site credential and the budget above. BYOK is therefore
+     **not unlimited**: `BYOK_DAILY_SEARCH_LIMIT=25` per identity per **UTC day** and
+     `BYOK_DAILY_IP_LIMIT=50` per client IP per UTC day;
+     `CLARIFY_DAILY_IP_LIMIT=50` caps clarify calls per IP per UTC day.
+     All three clamp to a hard maximum of 1000.
+  3. **Free tier** – `FREE_DECISION_QUOTA=2` decisions per anonymous browser,
+     `DAILY_FREE_GLOBAL_CAP=200` process-wide per day.
+  Over-limit responses: BYOK / clarify → **429** (`byok_daily_limit` / `byok_ip_limit` /
+  `clarify_daily_limit`, message ends with "请明日 00:00 UTC 后再试"); free tier →
+  **402** (`free_quota_exceeded`). The 0.6.1 402 copy no longer promises unlimited use
+  and does not state the 25/50 numbers.
+- **Version note.** A 0.6.0 binary clamps the five Zhihu caps to its older maxima
+  (4000 / 4000 / 80 / 80 / 5000) and has no BYOK/clarify daily limits; only the 0.6.1
+  build honours the values above.
 
 ---
 
@@ -369,7 +404,7 @@ are **not** content-hashed, so they get a short TTL instead of `immutable`.
 curl -s http://127.0.0.1:8080/api/v1/healthz | jq .
 ```
 
-Fields that matter: `version` (`0.6.0`), `storage` (`mysql`), `cache` (`redis`), `engine`
+Fields that matter: `version` (must equal the deployed release: `0.6.1` after this upgrade), `storage` (`mysql`), `cache` (`redis`), `engine`
 (`deepseek` when the key is loaded), `oauth_enabled`, `zhihu_configured`,
 `deepseek_server_key`.
 
@@ -444,13 +479,17 @@ that `web/` is served from disk: copy it too, and keep the short asset TTL in mi
 | Login redirects back with `oauth_state_invalid` | state cookie dropped | `COOKIE_SECURE` must match the public scheme; check the redirect URI matches the console byte for byte |
 | `mode:"demo"` answers with canned data | no DeepSeek key, or `ALLOW_DEMO_FALLBACK` swallowed a provider error | set `DEEPSEEK_API_KEY`, check `/healthz` `.engine`, inspect the log for `fallback` |
 | Every decision returns `402` | free quota / daily cap | raise `FREE_DECISION_QUOTA` / `DAILY_FREE_GLOBAL_CAP`, or sign in with Zhihu |
+| BYOK searches start failing after ~25 for one browser | `BYOK_DAILY_SEARCH_LIMIT` (25/identity/day) reached | raise the limit or wait for the daily reset; **BYOK is not unlimited in v0.6.1** |
+| BYOK searches fail across many browsers from one network | `BYOK_DAILY_IP_LIMIT` (50/IP/day) reached | raise it, or put the NAT/proxy users behind separate egress |
+| `clarify` returns `429` early | `CLARIFY_DAILY_IP_LIMIT` (50/IP/day) reached | raise it, or cache/CDN the clarify entry point |
+| Zhihu calls stop at 4000 / hot-list at 80 | running a **0.6.0** binary (older maxima) | deploy the 0.6.1 build; the new caps are 5000 / 5000 / 100 / 100 / 10000 |
 | `healthz` says Zhihu not configured | empty `ZHIHU_ACCESS_SECRET` | fill it; without it retrieval cannot run |
 | Pages 404 but API works | `web/index.html` missing at `WEB_DIR` | copy `web/` into `/opt/fanzhesou` |
 | `nginx -t` fails on `http2` | old standalone `http2 on;` directive | use `listen 443 ssl http2;` as shipped |
 
 ---
 
-## 12. Known gaps at v0.6.0 (read before a public launch)
+## 12. Known gaps (read before a public launch)
 
 - **Provider credentials are the old, un-rotated set.** The DeepSeek key and the Zhihu
   access secret used during v0.6.0 development were not rotated. Treat this as
@@ -463,9 +502,10 @@ that `web/` is served from disk: copy it too, and keep the short asset TTL in mi
   console in this release.
 - **No server has been provisioned, no DNS record created, no certificate issued.** §0 lists
   exactly what is missing; the runbook is ready but unexecuted against a real host.
-- **The v0.6.0 binaries are baseline builds** from a dirty tree (`vcs.modified=true`).
-  Rebuild from the final commit and re-record `sha256sum` before publishing a release
-  artifact.
+- **Binaries are built per release, not committed.** The signed v0.6.0 artifact was built
+  from commit `e3d03c1` with `vcs.modified=false`; the v0.6.1 artifact must be rebuilt the
+  same way from its own frozen commit and its `sha256sum` re-recorded before publishing.
+  Never ship a `vcs.modified=true` build, and never reuse a previous version's hash.
 - **The 120s write deadline is compiled in.** A decision run that streams for more than two
   minutes will be cut by the backend itself. `proxy_read_timeout 300s` only removes the
   *proxy* ceiling.

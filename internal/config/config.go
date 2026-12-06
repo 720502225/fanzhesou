@@ -44,7 +44,7 @@ const (
 	DefaultRedisAddr       = "127.0.0.1:16379"
 	DefaultDeepSeekBaseURL = "https://api.deepseek.com"
 	DefaultDeepSeekModel   = "deepseek-chat"
-	DefaultZhihuMaxCalls   = 4000
+	DefaultZhihuMaxCalls   = 5000
 	DefaultLogLevel        = "info"
 	DefaultSchemaFile      = "migrations/schema.sql"
 	DefaultWebDir          = "web"
@@ -53,15 +53,21 @@ const (
 	// DefaultTraceLogDir is where the non-invasive trace logger writes JSON dumps.
 	DefaultTraceLogDir = "logs/traces"
 
-	// New v2 per-API call budgets (see docs/TASK_BOARD.md §Budget).
-	DefaultGlobalMaxCalls   = 4000
-	DefaultHotListMaxCalls  = 80
-	DefaultQuestionMaxCalls = 80
-	DefaultUserDataMaxCalls = 5000
+	// Official v0.6.1 per-API daily budgets (site-owned credential). Each cap is
+	// a global UTC-day counter for that endpoint; BYOK does not add budget here.
+	DefaultGlobalMaxCalls   = 5000
+	DefaultHotListMaxCalls  = 100
+	DefaultQuestionMaxCalls = 100
+	DefaultUserDataMaxCalls = 10000
 
 	// Free users get two charged decisions, guarded by a global daily cap.
 	DefaultFreeDecisionQuota  = 2
 	DefaultDailyFreeGlobalCap = 200
+
+	// v0.6.1 BYOK/clarify abuse caps. These are UTC-day counters, not free quota.
+	DefaultByokDailySearchLimit = 25
+	DefaultByokDailyIPLimit     = 50
+	DefaultClarifyDailyIPLimit  = 50
 
 	// SessionCookieTTL is the lifetime of the opaque OAuth session in Redis.
 	DefaultSessionCookieTTL = 30 * 24 * time.Hour
@@ -82,13 +88,19 @@ const (
 // Hard ceilings. Environment values may only lower them; there is no way to raise
 // them through configuration.
 const (
-	MaxZhihuCalls         = 4000
-	MaxGlobalMaxCalls     = 4000
-	MaxHotListMaxCalls    = 80
-	MaxQuestionMaxCalls   = 80
-	MaxUserDataMaxCalls   = 5000
+	MaxZhihuCalls         = 5000
+	MaxGlobalMaxCalls     = 5000
+	MaxHotListMaxCalls    = 100
+	MaxQuestionMaxCalls   = 100
+	MaxUserDataMaxCalls   = 10000
 	MaxFreeDecisionQuota  = 100
 	MaxDailyFreeGlobalCap = 10000
+
+	// The BYOK/clarify caps are deliberately small abuse guards. The ceiling
+	// still allows an operator to raise them for a trusted deployment.
+	MaxByokDailySearchLimit = 1000
+	MaxByokDailyIPLimit     = 1000
+	MaxClarifyDailyIPLimit  = 1000
 )
 
 // Config is the fully validated runtime configuration. All fields are safe to use as-is.
@@ -115,13 +127,13 @@ type Config struct {
 	ZhihuAccessSecret string
 	// ZhihuMaxCalls is the local hard budget for zhihu_search, 1..MaxZhihuCalls.
 	ZhihuMaxCalls int
-	// GlobalMaxCalls is the local hard budget for global_search (default 4000).
+	// GlobalMaxCalls is the local hard budget for global_search (default 5000).
 	GlobalMaxCalls int
-	// HotListMaxCalls is the local hard budget for hot_list (default 80).
+	// HotListMaxCalls is the local hard budget for hot_list (default 100).
 	HotListMaxCalls int
-	// QuestionMaxCalls is the local hard budget for question answers (default 80).
+	// QuestionMaxCalls is the local hard budget for question discovery (default 100).
 	QuestionMaxCalls int
-	// UserDataMaxCalls is the local hard budget for favlists/collections (default 5000).
+	// UserDataMaxCalls is the local hard budget for favlists/collections (default 10000).
 	UserDataMaxCalls int
 	// OAuthAppID is the Zhihu open-platform app id; empty disables OAuth.
 	OAuthAppID string
@@ -133,6 +145,12 @@ type Config struct {
 	FreeDecisionQuota int
 	// DailyFreeGlobalCap caps charged free decisions across all users per day (200).
 	DailyFreeGlobalCap int
+	// ByokDailySearchLimit caps BYOK searches per identity per UTC day (25).
+	ByokDailySearchLimit int
+	// ByokDailyIPLimit caps BYOK searches per client IP per UTC day (50).
+	ByokDailyIPLimit int
+	// ClarifyDailyIPLimit caps clarify calls per client IP per UTC day (50).
+	ClarifyDailyIPLimit int
 	// SessionCookieTTL is the OAuth session lifetime in Redis (default 30 days).
 	SessionCookieTTL time.Duration
 	// UIDCookieTTL is the anonymous identity cookie lifetime (default 1 year).
@@ -231,6 +249,18 @@ func Load(root string) (Config, error) {
 		return Config{}, err
 	}
 	cfg.DailyFreeGlobalCap, err = normalizeQuota("DAILY_FREE_GLOBAL_CAP", envOr("DAILY_FREE_GLOBAL_CAP", strconv.Itoa(DefaultDailyFreeGlobalCap)), DefaultDailyFreeGlobalCap, MaxDailyFreeGlobalCap)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ByokDailySearchLimit, err = normalizeQuota("BYOK_DAILY_SEARCH_LIMIT", envOr("BYOK_DAILY_SEARCH_LIMIT", strconv.Itoa(DefaultByokDailySearchLimit)), DefaultByokDailySearchLimit, MaxByokDailySearchLimit)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ByokDailyIPLimit, err = normalizeQuota("BYOK_DAILY_IP_LIMIT", envOr("BYOK_DAILY_IP_LIMIT", strconv.Itoa(DefaultByokDailyIPLimit)), DefaultByokDailyIPLimit, MaxByokDailyIPLimit)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.ClarifyDailyIPLimit, err = normalizeQuota("CLARIFY_DAILY_IP_LIMIT", envOr("CLARIFY_DAILY_IP_LIMIT", strconv.Itoa(DefaultClarifyDailyIPLimit)), DefaultClarifyDailyIPLimit, MaxClarifyDailyIPLimit)
 	if err != nil {
 		return Config{}, err
 	}
@@ -351,6 +381,9 @@ func (c Config) orderedFields() []field {
 		{"hot_list_max_calls", strconv.Itoa(c.HotListMaxCalls)},
 		{"question_max_calls", strconv.Itoa(c.QuestionMaxCalls)},
 		{"user_data_max_calls", strconv.Itoa(c.UserDataMaxCalls)},
+		{"byok_daily_search_limit", strconv.Itoa(c.ByokDailySearchLimit)},
+		{"byok_daily_ip_limit", strconv.Itoa(c.ByokDailyIPLimit)},
+		{"clarify_daily_ip_limit", strconv.Itoa(c.ClarifyDailyIPLimit)},
 		{"oauth_app_id", RedactSecret(c.OAuthAppID)},
 		{"oauth_app_key", RedactSecret(c.OAuthAppKey)},
 		{"oauth_redirect_uri", c.OAuthRedirectURI},

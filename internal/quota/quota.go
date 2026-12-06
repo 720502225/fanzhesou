@@ -70,6 +70,13 @@ type Manager struct {
 	globalCap int
 	now       func() time.Time
 	mu        sync.Mutex // serializes the charge sequence inside this process
+	dailyMu   sync.Mutex // serializes the fallback daily-allow sequence
+}
+
+// dailyLimiter is optionally implemented by store caches so one UTC-day counter
+// can be consumed atomically without changing the shared model.Cache interface.
+type dailyLimiter interface {
+	AllowDaily(ctx context.Context, day, api string, limit int) (bool, int, error)
 }
 
 // New builds a Manager. Invalid limits fall back to the product defaults.
@@ -118,8 +125,9 @@ func (m *Manager) Status(ctx context.Context, userKey string) (model.QuotaState,
 	return state, nil
 }
 
-// StatusFor renders the state for either mode. BYOK is unlimited: the free counters
-// are reported untouched.
+// StatusFor renders the state for either mode. BYOK does not consume the free
+// decision counters, but it is bounded separately by the per-identity and
+// per-IP UTC-day abuse limits enforced before search starts.
 func (m *Manager) StatusFor(ctx context.Context, userKey string, byok bool) (model.QuotaState, error) {
 	state, err := m.Status(ctx, userKey)
 	if err != nil {
@@ -246,6 +254,91 @@ func (m *Manager) AlreadyCharged(ctx context.Context, decisionID string) (bool, 
 		return false, nil
 	}
 	return charged, nil
+}
+
+// Daily abuse-limit scopes used by the HTTP layer. The identity/IP subjects are
+// hashed before they become cache keys, so raw cookies/IPs never enter Redis.
+const (
+	scopeByokUser  = "byok_user"
+	scopeByokIP    = "byok_ip"
+	scopeClarifyIP = "clarify_ip"
+	codeByokUser   = "byok_daily_limit"
+	codeByokIP     = "byok_ip_limit"
+	codeClarifyIP  = "clarify_daily_limit"
+	dailyAPIPrefix = "daily_"
+)
+
+// AllowDaily consumes one slot in one UTC-day counter. It returns (allowed, used,
+// error); used is the count after a successful increment or the current count
+// when the limit rejected the request. A nil cache is a no-op demo mode.
+func (m *Manager) AllowDaily(ctx context.Context, scope, subject string, limit int) (bool, int, error) {
+	if limit <= 0 || m.cache == nil {
+		return true, 0, nil
+	}
+	day := m.day()
+	api := dailyAPI(scope, subject)
+	if limiter, ok := m.cache.(dailyLimiter); ok {
+		return limiter.AllowDaily(ctx, day, api, limit)
+	}
+	// Fallback for test doubles or third-party caches: serialize check-then-incr
+	// inside this process. Production MemoryCache/RedisCache take the atomic path.
+	m.dailyMu.Lock()
+	defer m.dailyMu.Unlock()
+	before, err := m.cache.GetQuota(ctx, day, api)
+	if err != nil {
+		return false, 0, fmt.Errorf("quota: read daily counter: %w", err)
+	}
+	if before >= limit {
+		return false, before, nil
+	}
+	after, err := m.cache.IncrQuota(ctx, day, api, limit)
+	if err != nil {
+		return false, before, fmt.Errorf("quota: increment daily counter: %w", err)
+	}
+	if after <= before {
+		return false, after, nil
+	}
+	return true, after, nil
+}
+
+// AllowByokSearch enforces the v0.6.1 BYOK abuse caps before any external call:
+// per identity (25) then per client IP (50), both per UTC day. It returns one of
+// the stable codes above so the handler can emit the exact 429 body.
+func (m *Manager) AllowByokSearch(ctx context.Context, userKey, ip string, identityLimit, ipLimit int) (bool, string, int, int, error) {
+	ok, used, err := m.AllowDaily(ctx, scopeByokUser, userKey, identityLimit)
+	if err != nil {
+		return false, "", used, identityLimit, err
+	}
+	if !ok {
+		return false, codeByokUser, used, identityLimit, nil
+	}
+	ok, used, err = m.AllowDaily(ctx, scopeByokIP, normalizedIP(ip), ipLimit)
+	if err != nil {
+		return false, "", used, ipLimit, err
+	}
+	if !ok {
+		return false, codeByokIP, used, ipLimit, nil
+	}
+	return true, "", 0, 0, nil
+}
+
+// AllowClarifyIP enforces the per-IP UTC-day clarify cap. It applies to BYOK and
+// service-key clarify alike: both can spend the server's upstream budget.
+func (m *Manager) AllowClarifyIP(ctx context.Context, ip string, limit int) (bool, int, error) {
+	return m.AllowDaily(ctx, scopeClarifyIP, normalizedIP(ip), limit)
+}
+
+func dailyAPI(scope, subject string) string {
+	sum := sha256.Sum256([]byte("fzs-daily\x00" + strings.TrimSpace(scope) + "\x00" + strings.TrimSpace(subject)))
+	return dailyAPIPrefix + strings.TrimSpace(scope) + "_" + hex.EncodeToString(sum[:8])
+}
+
+func normalizedIP(ip string) string {
+	ip = strings.TrimSpace(ip)
+	if ip == "" {
+		return "unknown"
+	}
+	return ip
 }
 
 // GlobalRemaining returns today's remaining global free slots.

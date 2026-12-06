@@ -31,24 +31,29 @@ import (
 )
 
 type fakeEngine struct {
-	mu          sync.Mutex
-	clarify     []model.ClarifyQuestion
-	clarifyErr  error
-	clarifyMeta engine.ClarifyMeta
-	result      model.SearchResult
-	searchErr   error
-	reply       string
-	citations   []int
-	simErr      error
-	simMeta     engine.SimulateMeta
-	lastByok    string
-	lastAnswers []model.ClarifyAnswer
-	lastBranch  string
-	lastRound   int
-	simCalls    int
+	mu              sync.Mutex
+	clarify         []model.ClarifyQuestion
+	clarifyErr      error
+	clarifyMeta     engine.ClarifyMeta
+	result          model.SearchResult
+	searchErr       error
+	reply           string
+	citations       []int
+	simErr          error
+	simMeta         engine.SimulateMeta
+	lastByok        string
+	lastClarifyByok string
+	clarifyCalls    int
+	lastAnswers     []model.ClarifyAnswer
+	lastBranch      string
+	lastRound       int
+	simCalls        int
 }
 
 func (f *fakeEngine) Clarify(context.Context, *model.Decision, string) ([]model.ClarifyQuestion, error) {
+	f.mu.Lock()
+	f.clarifyCalls++
+	f.mu.Unlock()
 	if f.clarifyErr != nil {
 		return nil, f.clarifyErr
 	}
@@ -103,6 +108,26 @@ func (f *fakeEngine) ClarifyWithMeta(ctx context.Context, decision *model.Decisi
 	return questions, meta, err
 }
 
+// ClarifyByok/ClarifyWithMetaByok let the clarify handler prove the browser key
+// is forwarded to the engine instead of silently using the server key.
+func (f *fakeEngine) ClarifyByok(ctx context.Context, decision *model.Decision, background string, byok string) ([]model.ClarifyQuestion, error) {
+	f.mu.Lock()
+	f.lastClarifyByok = byok
+	f.mu.Unlock()
+	return f.Clarify(ctx, decision, background)
+}
+
+func (f *fakeEngine) ClarifyWithMetaByok(ctx context.Context, decision *model.Decision, background string, byok string) ([]model.ClarifyQuestion, engine.ClarifyMeta, error) {
+	f.mu.Lock()
+	f.lastClarifyByok = byok
+	f.mu.Unlock()
+	questions, err := f.Clarify(ctx, decision, background)
+	f.mu.Lock()
+	meta := f.clarifyMeta
+	f.mu.Unlock()
+	return questions, meta, err
+}
+
 // SimulateWithMeta mirrors engine.Service's raw/retry/final observation hook.
 func (f *fakeEngine) SimulateWithMeta(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byok string) (engine.SimulateMeta, []int, []string, error) {
 	reply, citations, suggestions, err := f.Simulate(ctx, decision, result, branch, message, round, byok)
@@ -128,18 +153,26 @@ type testEnv struct {
 
 func testConfig() config.Config {
 	return config.Config{
-		Root:               filepath.Join(".", "test-root"),
-		Env:                "test",
-		Addr:               "127.0.0.1:0",
-		DeepSeekModel:      "deepseek-chat",
-		FreeDecisionQuota:  2,
-		DailyFreeGlobalCap: 200,
-		OAuthRedirectURI:   config.DefaultOAuthRedirectURI,
-		SessionCookieTTL:   time.Hour,
-		UIDCookieTTL:       time.Hour,
-		OAuthStateTTL:      10 * time.Minute,
-		CORSOrigins:        []string{"http://127.0.0.1:8080"},
-		WebDir:             filepath.Join(".", "test-web-missing"),
+		Root:                 filepath.Join(".", "test-root"),
+		Env:                  "test",
+		Addr:                 "127.0.0.1:0",
+		DeepSeekModel:        "deepseek-chat",
+		FreeDecisionQuota:    2,
+		DailyFreeGlobalCap:   200,
+		ZhihuMaxCalls:        config.DefaultZhihuMaxCalls,
+		GlobalMaxCalls:       config.DefaultGlobalMaxCalls,
+		HotListMaxCalls:      config.DefaultHotListMaxCalls,
+		QuestionMaxCalls:     config.DefaultQuestionMaxCalls,
+		UserDataMaxCalls:     config.DefaultUserDataMaxCalls,
+		ByokDailySearchLimit: config.DefaultByokDailySearchLimit,
+		ByokDailyIPLimit:     config.DefaultByokDailyIPLimit,
+		ClarifyDailyIPLimit:  config.DefaultClarifyDailyIPLimit,
+		OAuthRedirectURI:     config.DefaultOAuthRedirectURI,
+		SessionCookieTTL:     time.Hour,
+		UIDCookieTTL:         time.Hour,
+		OAuthStateTTL:        10 * time.Minute,
+		CORSOrigins:          []string{"http://127.0.0.1:8080"},
+		WebDir:               filepath.Join(".", "test-web-missing"),
 	}
 }
 
@@ -465,7 +498,7 @@ func TestSearchChargesQuotaOnceAndBlocksThird(t *testing.T) {
 	if w.Code != http.StatusPaymentRequired {
 		t.Fatalf("third search status = %d body=%s, want 402", w.Code, w.Body.String())
 	}
-	wantBody := `{"code":"free_quota_exceeded","remaining":0,"message":"2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用"}`
+	wantBody := `{"code":"free_quota_exceeded","remaining":0,"message":"免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度"}`
 	if strings.TrimSpace(w.Body.String()) != wantBody {
 		t.Fatalf("402 body = %s", w.Body.String())
 	}
@@ -508,6 +541,149 @@ func TestByokBypassesQuotaAndNeverLeaks(t *testing.T) {
 	}
 	if strings.Contains(env.logs.String(), key) {
 		t.Fatal("logs contain the BYOK key")
+	}
+}
+
+func TestBYOKSearchIdentityDailyLimit25(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	d, cookies := env.createDecision()
+	const key = "sk-test-byok-identity-limit-123456"
+	headers := map[string]string{"X-DeepSeek-Key": key}
+	for i := 0; i < config.DefaultByokDailySearchLimit; i++ {
+		if w := env.search(d, cookies, headers); w.Code != http.StatusOK {
+			t.Fatalf("BYOK search %d status = %d body=%s", i+1, w.Code, w.Body.String())
+		}
+	}
+	w := env.search(d, cookies, headers)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("26th BYOK search status = %d body=%s, want 429", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"byok_daily_limit"`) {
+		t.Fatalf("26th BYOK body = %s, want byok_daily_limit", w.Body.String())
+	}
+	if got := w.Header().Get("Content-Type"); !strings.Contains(got, "application/json") {
+		t.Fatalf("26th BYOK content-type = %q, want JSON (no SSE)", got)
+	}
+	// BYOK searches never consumed the free ledger.
+	q := env.do(httpRequest{method: http.MethodGet, path: "/api/v1/quota/me", cookies: cookies, headers: headers})
+	var state model.QuotaState
+	_ = json.Unmarshal(q.Body.Bytes(), &state)
+	if state.Remaining != config.DefaultFreeDecisionQuota {
+		t.Fatalf("BYOK consumed free quota: %+v", state)
+	}
+	// A normal free search still works after the BYOK identity cap is reached.
+	dFree, freeCookies := env.createDecisionAs(cookies)
+	if w := env.search(dFree, freeCookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("free search after BYOK cap = %d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestBYOKSearchIPDailyLimit50(t *testing.T) {
+	env := newTestEnv(t, func(cfg *config.Config) {
+		cfg.ByokDailySearchLimit = 100 // keep identity cap out of the way
+		cfg.ByokDailyIPLimit = 50
+	}, nil)
+	d, cookies := env.createDecision()
+	const key = "sk-test-byok-ip-limit-1234567890"
+	headers := map[string]string{"X-DeepSeek-Key": key}
+	for i := 0; i < 50; i++ {
+		if w := env.search(d, cookies, headers); w.Code != http.StatusOK {
+			t.Fatalf("BYOK IP search %d status = %d body=%s", i+1, w.Code, w.Body.String())
+		}
+	}
+	w := env.search(d, cookies, headers)
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("51st BYOK IP search status = %d body=%s, want 429", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"byok_ip_limit"`) {
+		t.Fatalf("51st BYOK IP body = %s, want byok_ip_limit", w.Body.String())
+	}
+}
+
+func TestClarifyBYOKUsesUserKey(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	const key = "sk-test-clarify-byok-1234567890"
+	w := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/clarify",
+		body:    `{"decision_text":"要不要买一台扫地机器人","source":"manual"}`,
+		headers: map[string]string{"X-DeepSeek-Key": key},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("BYOK clarify status = %d body=%s", w.Code, w.Body.String())
+	}
+	env.engine.mu.Lock()
+	got := env.engine.lastClarifyByok
+	env.engine.mu.Unlock()
+	if got != key {
+		t.Fatalf("clarify engine byok key = %q, want the browser key", got)
+	}
+}
+
+func TestClarifyIPDailyLimit50(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	const key = "sk-test-clarify-ip-limit-123456"
+	for i := 0; i < config.DefaultClarifyDailyIPLimit; i++ {
+		w := env.do(httpRequest{
+			method: http.MethodPost, path: "/api/v1/decisions/clarify",
+			body:    `{"decision_text":"要不要买一台扫地机器人","source":"manual"}`,
+			headers: map[string]string{"X-DeepSeek-Key": key},
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("clarify %d status = %d body=%s", i+1, w.Code, w.Body.String())
+		}
+	}
+	w := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/clarify",
+		body:    `{"decision_text":"要不要买一台扫地机器人","source":"manual"}`,
+		headers: map[string]string{"X-DeepSeek-Key": key},
+	})
+	if w.Code != http.StatusTooManyRequests {
+		t.Fatalf("51st clarify status = %d body=%s, want 429", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"code":"clarify_daily_limit"`) {
+		t.Fatalf("51st clarify body = %s, want clarify_daily_limit", w.Body.String())
+	}
+	env.engine.mu.Lock()
+	calls := env.engine.clarifyCalls
+	env.engine.mu.Unlock()
+	if calls != config.DefaultClarifyDailyIPLimit {
+		t.Fatalf("clarify engine calls = %d, want %d (51st blocked before engine)", calls, config.DefaultClarifyDailyIPLimit)
+	}
+}
+
+func TestHealthzExposesOfficialCapNumbers(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	w := env.do(httpRequest{method: http.MethodGet, path: "/api/v1/healthz"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("healthz status = %d body=%s", w.Code, w.Body.String())
+	}
+	var body struct {
+		Version string         `json:"version"`
+		Limits  map[string]int `json:"limits"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("healthz json: %v", err)
+	}
+	if body.Version != "test" {
+		t.Fatalf("healthz version = %q, want test env label", body.Version)
+	}
+	want := map[string]int{
+		"zhihu_max_calls":         5000,
+		"global_max_calls":        5000,
+		"hot_list_max_calls":      100,
+		"question_max_calls":      100,
+		"user_data_max_calls":     10000,
+		"byok_daily_search_limit": 25,
+		"byok_daily_ip_limit":     50,
+		"clarify_daily_ip_limit":  50,
+	}
+	for key, wantValue := range want {
+		if got := body.Limits[key]; got != wantValue {
+			t.Errorf("healthz limits[%s] = %d, want %d", key, got, wantValue)
+		}
+	}
+	if version != "0.6.1" {
+		t.Fatalf("server version = %q, want 0.6.1", version)
 	}
 }
 

@@ -180,6 +180,45 @@ func (c *MemoryCache) GetQuota(ctx context.Context, day, api string) (int, error
 	return entry.count, nil
 }
 
+// AllowDaily atomically consumes one slot from a UTC-day counter and reports
+// whether the request is within limit. It never increments past the limit.
+func (c *MemoryCache) AllowDaily(ctx context.Context, day, api string, limit int) (bool, int, error) {
+	if err := checkCtx(ctx); err != nil {
+		return false, 0, err
+	}
+	if err := validateQuotaParts(day, api); err != nil {
+		return false, 0, err
+	}
+	k := QuotaKey(day, api)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ensureOpenLocked(); err != nil {
+		return false, 0, err
+	}
+	c.ops++
+	c.sweepLocked()
+
+	now := c.now()
+	entry, ok := c.quotas[k]
+	if ok && isExpired(now, entry.expiresAt) {
+		ok = false
+		delete(c.quotas, k)
+	}
+	if !ok {
+		entry = memCounter{}
+	}
+	if limit > 0 && entry.count >= limit {
+		entry.expiresAt = now.Add(quotaTTL)
+		c.quotas[k] = entry
+		return false, entry.count, nil
+	}
+	entry.count++
+	entry.expiresAt = now.Add(quotaTTL)
+	c.quotas[k] = entry
+	return true, entry.count, nil
+}
+
 // AllowIP applies the same fixed-window per-IP limit as RedisCache.
 func (c *MemoryCache) AllowIP(ctx context.Context, ip string, limit int, window time.Duration) (bool, int, error) {
 	if err := checkCtx(ctx); err != nil {

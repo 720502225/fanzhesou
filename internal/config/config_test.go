@@ -32,6 +32,9 @@ var configEnvKeys = []string{
 	"USER_DATA_MAX_CALLS",
 	"FREE_DECISION_QUOTA",
 	"DAILY_FREE_GLOBAL_CAP",
+	"BYOK_DAILY_SEARCH_LIMIT",
+	"BYOK_DAILY_IP_LIMIT",
+	"CLARIFY_DAILY_IP_LIMIT",
 	"ZHIHU_OAUTH_APP_ID",
 	"ZHIHU_OAUTH_APP_KEY",
 	"ZHIHU_OAUTH_REDIRECT_URI",
@@ -296,8 +299,9 @@ func TestQuotaNormalization(t *testing.T) {
 		{"12", 12, false},
 		{"100", 100, false},
 		{"3999", 3999, false},
-		{"4000", MaxZhihuCalls, false},
-		{"4001", MaxZhihuCalls, false}, // v2 contract: capped at 4000, never rejected
+		{"4000", 4000, false},
+		{"5000", MaxZhihuCalls, false},
+		{"5001", MaxZhihuCalls, false}, // v0.6.1 contract: capped at 5000, never rejected
 		{"100000", MaxZhihuCalls, false},
 		{"0", DefaultZhihuMaxCalls, false},
 		{"-5", DefaultZhihuMaxCalls, false},
@@ -377,6 +381,68 @@ func TestPerAPICallCaps(t *testing.T) {
 				t.Errorf("lowered = %d, want 3", got)
 			}
 		})
+	}
+}
+
+// TestOfficialV061QuotaValues pins the exact v0.6.1 official values and the
+// BYOK/clarify defaults, so .env.example and config cannot drift apart.
+func TestOfficialV061QuotaValues(t *testing.T) {
+	clearConfigEnv(t)
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, check := range []struct {
+		name string
+		got  int
+		want int
+	}{
+		{"ZHIHU_MAX_CALLS", cfg.ZhihuMaxCalls, 5000},
+		{"GLOBAL_MAX_CALLS", cfg.GlobalMaxCalls, 5000},
+		{"HOT_LIST_MAX_CALLS", cfg.HotListMaxCalls, 100},
+		{"QUESTION_MAX_CALLS", cfg.QuestionMaxCalls, 100},
+		{"USER_DATA_MAX_CALLS", cfg.UserDataMaxCalls, 10000},
+		{"BYOK_DAILY_SEARCH_LIMIT", cfg.ByokDailySearchLimit, 25},
+		{"BYOK_DAILY_IP_LIMIT", cfg.ByokDailyIPLimit, 50},
+		{"CLARIFY_DAILY_IP_LIMIT", cfg.ClarifyDailyIPLimit, 50},
+	} {
+		if check.got != check.want {
+			t.Errorf("%s = %d, want %d", check.name, check.got, check.want)
+		}
+	}
+	// The startup slog config group is the operator-visible proof that the .env
+	// values loaded; it must include all eight numeric caps.
+	logFields := cfg.LogFields()
+	for key, want := range map[string]string{
+		"zhihu_max_calls":         "5000",
+		"global_max_calls":        "5000",
+		"hot_list_max_calls":      "100",
+		"question_max_calls":      "100",
+		"user_data_max_calls":     "10000",
+		"byok_daily_search_limit": "25",
+		"byok_daily_ip_limit":     "50",
+		"clarify_daily_ip_limit":  "50",
+	} {
+		if got := logFields[key]; got != want {
+			t.Errorf("LogFields[%s] = %q, want %q", key, got, want)
+		}
+	}
+	// Explicit env overrides are loaded and clamped.
+	t.Setenv("BYOK_DAILY_SEARCH_LIMIT", "99999")
+	t.Setenv("BYOK_DAILY_IP_LIMIT", "0")
+	t.Setenv("CLARIFY_DAILY_IP_LIMIT", "7")
+	cfg, err = Load(t.TempDir())
+	if err != nil {
+		t.Fatalf("Load overrides: %v", err)
+	}
+	if cfg.ByokDailySearchLimit != MaxByokDailySearchLimit {
+		t.Errorf("BYOK cap = %d, want ceiling %d", cfg.ByokDailySearchLimit, MaxByokDailySearchLimit)
+	}
+	if cfg.ByokDailyIPLimit != DefaultByokDailyIPLimit {
+		t.Errorf("zero BYOK IP cap = %d, want default %d", cfg.ByokDailyIPLimit, DefaultByokDailyIPLimit)
+	}
+	if cfg.ClarifyDailyIPLimit != 7 {
+		t.Errorf("clarify cap = %d, want 7", cfg.ClarifyDailyIPLimit)
 	}
 }
 

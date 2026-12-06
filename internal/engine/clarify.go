@@ -139,10 +139,29 @@ func (s *Service) Clarify(ctx context.Context, decision *model.Decision, backgro
 	return questions, err
 }
 
+// ClarifyByok is the BYOK variant of Clarify. The browser-supplied DeepSeek key
+// is used for the single heuristic clarify call; an empty key falls back to the
+// server key exactly like Clarify.
+func (s *Service) ClarifyByok(ctx context.Context, decision *model.Decision, background string, byokKey string) ([]model.ClarifyQuestion, error) {
+	questions, _, err := s.clarifyWithMeta(ctx, decision, background, byokKey)
+	return questions, err
+}
+
 // ClarifyWithMeta is Clarify plus observation metadata (plan topic, fallback
 // flag) so the HTTP layer can report degraded=true without changing the
 // long-standing Clarify interface.
 func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, ClarifyMeta, error) {
+	return s.clarifyWithMeta(ctx, decision, background, "")
+}
+
+// ClarifyWithMetaByok is ClarifyWithMeta with a browser-supplied DeepSeek key.
+func (s *Service) ClarifyWithMetaByok(ctx context.Context, decision *model.Decision, background string, byokKey string) ([]model.ClarifyQuestion, ClarifyMeta, error) {
+	return s.clarifyWithMeta(ctx, decision, background, byokKey)
+}
+
+// clarifyWithMeta is the shared clarify implementation. byokKey only selects the
+// DeepSeek credential; the clarify cache key and fallback behavior are unchanged.
+func (s *Service) clarifyWithMeta(ctx context.Context, decision *model.Decision, background string, byokKey string) ([]model.ClarifyQuestion, ClarifyMeta, error) {
 	meta := ClarifyMeta{}
 	if !validDecision(decision) {
 		return nil, meta, ErrInvalidDecision
@@ -153,7 +172,7 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 	decisionText := strings.TrimSpace(decision.DecisionText)
 	background = strings.TrimSpace(background)
 
-	if !s.llmConfigured("") && !s.demoFallbackAllowed() {
+	if !s.llmConfigured(byokKey) && !s.demoFallbackAllowed() {
 		return nil, meta, ErrLLMUnavailable
 	}
 
@@ -180,8 +199,8 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 
 	var raw string
 	var err error
-	if s.llmConfigured("") {
-		raw, _, err = s.analyze(ctx, "", clarifySystemPrompt, buildClarifyUserPrompt(decisionText, background, plan))
+	if s.llmConfigured(byokKey) {
+		raw, _, err = s.analyze(ctx, byokKey, clarifySystemPrompt, buildClarifyUserPrompt(decisionText, background, plan))
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, meta, ctx.Err()

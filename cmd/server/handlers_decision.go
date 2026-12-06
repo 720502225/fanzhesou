@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
@@ -16,6 +17,13 @@ import (
 	"fanzhesou/internal/quota"
 	"fanzhesou/internal/trace"
 )
+
+// clarifyByokEngine lets a real engine use the browser-supplied DeepSeek key for
+// the one heuristic clarify call. It is optional so old fakes/tests keep working.
+type clarifyByokEngine interface {
+	ClarifyByok(ctx context.Context, decision *model.Decision, background string, byokKey string) ([]model.ClarifyQuestion, error)
+	ClarifyWithMetaByok(ctx context.Context, decision *model.Decision, background string, byokKey string) ([]model.ClarifyQuestion, engine.ClarifyMeta, error)
+}
 
 // clarifyMetaEngine is the observation-only extension engine.Service already
 // implements. The base Engine contract stays unchanged, so a test fake without
@@ -55,6 +63,27 @@ func (s *Server) handleClarify(c *gin.Context) {
 		return
 	}
 
+	// v0.6.1 abuse guard: count clarify per client IP per UTC day before any
+	// Zhihu question fetch or DeepSeek call. It protects both anonymous
+	// server-key use and BYOK (BYOK only replaces DeepSeek, not the retrieval
+	// budget or the clarify call itself).
+	if s.quota != nil {
+		allowed, _, qerr := s.quota.AllowClarifyIP(ctx, c.ClientIP(), s.cfg.ClarifyDailyIPLimit)
+		if qerr != nil {
+			s.logger.Error("clarify daily limit check failed", "error", qerr)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": "quota_unavailable", "message": "额度服务暂不可用"})
+			return
+		}
+		if !allowed {
+			c.JSON(http.StatusTooManyRequests, gin.H{
+				"code":    "clarify_daily_limit",
+				"message": fmt.Sprintf("今日 Clarify 次数已达上限（%d 次/IP，UTC 日），请明日 00:00 UTC 后再试", s.cfg.ClarifyDailyIPLimit),
+			})
+			return
+		}
+	}
+	key, byok := byokKey(c)
+
 	ident := s.currentIdentity(c)
 	decision := &model.Decision{
 		UserKey:      ident.UserKey,
@@ -90,10 +119,21 @@ func (s *Server) handleClarify(c *gin.Context) {
 	var clarifyMeta engine.ClarifyMeta
 	var questions []model.ClarifyQuestion
 	var err error
-	if metaEngine, ok := s.engine.(clarifyMetaEngine); ok {
-		questions, clarifyMeta, err = metaEngine.ClarifyWithMeta(ctx, decision, background)
-	} else {
-		questions, err = s.engine.Clarify(ctx, decision, background)
+	switch {
+	case byok:
+		if byokEngine, ok := s.engine.(clarifyByokEngine); ok {
+			questions, clarifyMeta, err = byokEngine.ClarifyWithMetaByok(ctx, decision, background, key)
+		} else if metaEngine, ok := s.engine.(clarifyMetaEngine); ok {
+			questions, clarifyMeta, err = metaEngine.ClarifyWithMeta(ctx, decision, background)
+		} else {
+			questions, err = s.engine.Clarify(ctx, decision, background)
+		}
+	default:
+		if metaEngine, ok := s.engine.(clarifyMetaEngine); ok {
+			questions, clarifyMeta, err = metaEngine.ClarifyWithMeta(ctx, decision, background)
+		} else {
+			questions, err = s.engine.Clarify(ctx, decision, background)
+		}
 	}
 	handlerFallback := false
 	rawQuestionCount := len(questions)
@@ -327,7 +367,7 @@ type quotaExceededBody struct {
 	Message   string `json:"message"`
 }
 
-const freeQuotaMessage = "2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用"
+const freeQuotaMessage = "免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度"
 
 func (s *Server) writeFreeQuotaExceeded(c *gin.Context) {
 	c.JSON(http.StatusPaymentRequired, quotaExceededBody{
