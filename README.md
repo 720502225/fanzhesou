@@ -10,7 +10,7 @@ FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市�
 
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
-- 当前开发版本：`v0.6.1`（成本与文案收口，进行中；已签收版本为 `v0.6.0` @ commit `e3d03c1721a079bd96c4d49b10423161a419de89`）
+- 当前版本：`v0.6.1`（成本与文案收口，**已封版**；上一签收版本 `v0.6.0` @ commit `e3d03c1721a079bd96c4d49b10423161a419de89`）
 - **v0.6.0：QA PASS**（三个真实用例 **35/35** 断言、合计 **13/16** 次 data API；`status=PASS`、`counts.fail=0`；annotated `v0.6.0` 已创建，指向最终 docs commit）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段与 `qa/v06/FINAL_QA.md`、指标见 `docs/METRICS_REPORT.md` v0.6.0 段、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
 - **v0.5.0：QA PASS**（2026-12-06 冷跑两用例 341/341、合计新增 7/12）；`v0.5.0` tag **由 parent 在本 docs commit 后创建**；契约见下文与 `docs/api_contract.md` §v0.5，证据见 `docs/ACCEPTANCE_REPORT.md` v0.5 章节
 - v0.5 最终证据：compare **196/196**（真实冷跑，4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支）；buy **138/138**（真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default`）；合计 **341/341**、**7/12**。零计费 static **161/0/0**、selftest **71/0**、browser **329/0**、DOM **14/0**；web 350/0、smoke 536/0
@@ -108,8 +108,8 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 > - **P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。**
 > - **v0.6.0 的 5 条 P1 内容质量残余在 v0.6.1 仍然存在**（N 卡第 4 卡极性反了、Case1 首卡条件句、
 >   Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须继续披露。
-> - **新增 1 条 P1（v0.6.1）**：429 的中文 `message` **没有整 body 的运行时断言** —— 目前只有
->   静态模板 + status/code 的运行时断言；发布说明需注明该文案未经端到端 body 级校验。
+> - **新增 1 条 P1（v0.6.1）**：仓库内缺 HTTP body 级 429 断言（仅 status/code + 静态模板）；外部真 Chrome 已对 UI 文案做过 **54/54** 断言；429 无专用额度弹窗 / 无 `Retry-After` 提示。
+> - **额度口径（与 UI 原文一致）**：匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。
 > - **tag**：annotated `v0.6.1` 指向本 docs commit。
 > - 部署口径见 `deploy/DEPLOY.md` §4「Quota model in v0.6.1」；变量见 `.env.example`。
 

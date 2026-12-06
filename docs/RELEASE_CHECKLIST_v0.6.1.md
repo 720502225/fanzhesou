@@ -1,7 +1,7 @@
 # FanZheSou v0.6.1 发布清单（QA 门禁全绿；annotated v0.6.1 指向本 docs commit）
 
-> **状态：QA 门禁全绿，等待最终构建与签收。** 本清单只给 parent / Release executor 执行；
-> commit / tag 由 Release executor 在获授权后执行一次，**不 push**。
+> **状态：已封版（annotated v0.6.1 指向本 docs commit）。** 本清单只给 parent / Release executor 执行；
+> commit / tag 已由 Release executor 执行一次，**不 push**。
 
 ## 1. 范围
 
@@ -58,9 +58,10 @@ CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o b
 
 ## 7. 必须披露（发布说明逐字保留）
 
+- **额度口径（UI 原文披露）**：匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。
 - **P0 = ACCEPTED RISK / NOT ROTATED**：旧 DeepSeek / 知乎凭据未轮换，风险由 owner 接受，**不是安全 PASS**。
 - **P1（v0.6.0 遗留 5 条，v0.6.1 未修）**：N 卡第 4 卡极性反了；Case1 首卡是条件句；Case3 第 4 点是列表碎片；A 卡摘要 overclaim（池内 0 条掉驱动）；A 侧召回弱（1 卡 1 点 vs N 侧 3/3）。
-- **P1（v0.6.1 新增 1 条）**：**429 的中文 `message` 没有整 body 的运行时断言** —— 现有断言只覆盖静态模板 + status/code。
+- **P1（v0.6.1 新增 1 条）**：仓库内缺 HTTP body 级 429 断言（仅 status/code + 静态模板）；外部真 Chrome 已对 UI 文案做过 **54/54** 断言；429 无专用额度弹窗 / 无 `Retry-After` 提示。
 - v0.6.1 **未重跑真实三用例**；真实检索/预算证据仍以 v0.6.0 那轮为准。
 - 部署未落地：无服务器 / 无 DNS / 无证书 / OAuth 未申请。
 

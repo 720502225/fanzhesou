@@ -657,12 +657,11 @@ P1 质量残余 5 条（§4）随发布说明一并披露。
 - **超限语义（UTC 日）**：BYOK / clarify 超限 → **429**，code 为 `byok_daily_limit`（25/身份）、
   `byok_ip_limit`（50/IP）、`clarify_daily_limit`（50/IP），文案含「请明日 00:00 UTC 后再试」；
   **免费额度耗尽才是 402** `free_quota_exceeded`。三个新变量硬上限 **1000**，`.env` 超值会被钳制。
-- **402 文案（v0.6.1 实际）**：`免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用
-  由你的账户承担，知乎检索仍使用站方额度` —— 不再承诺"无限"，也不写 25/50 数字（细节在 429 里）。
+- **402 文案（v0.6.1 实际，单一整行串，不得换行）**：`免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度` —— 不再承诺"无限"，也不写 25/50 数字（细节在 429 里）。
 - **P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED**，不是安全 PASS；v0.6.1 不改变该状态。
 - **v0.6.0 的 5 条 P1 内容质量残余在 v0.6.1 仍然存在**（见 §4：N 卡第 4 卡极性反了、Case1 首卡条件句、
   Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须继续披露。
-- **新增 1 条 P1（v0.6.1）**：429 的中文 `message` **没有整 body 的运行时断言**（现有断言只覆盖
-  静态模板 + status/code）；发布说明需注明该文案未经端到端 body 级校验。
-- **tag**：annotated `v0.6.1` 指向本 docs commit；本段不替代 tag 操作本身。
+- **新增 1 条 P1（v0.6.1）**：仓库内缺 HTTP body 级 429 断言（仅 status/code + 静态模板）；外部真 Chrome 已对 UI 文案做过 **54/54** 断言；429 无专用额度弹窗 / 无 `Retry-After` 提示。
+- **额度口径（与 UI 原文一致）**：匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。
+- **tag**：annotated `v0.6.1` 指向本 docs commit。
 - 部署口径见 `deploy/DEPLOY.md` §4「Quota model in v0.6.1」；变量见 `.env.example`。
