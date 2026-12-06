@@ -515,3 +515,83 @@ v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准
 - **残余 R-1**：真实归档 GPU card 3 的 quote 在旧 1600 字 `content_text` 前缀之外，阅读器走“摘录原句”+闪烁 fallback；`cardContentWindow` 修复后新搜索内联。已归档卡无预算复跑（38→42 会超 40），作为发布说明限制。
 - **零计费**：static-unit 59/59、mock-api 58/58、browser 54/54、late-quote-ui 10/10、metrics 22/22；`go vet` + `go test -race ./...` PASS；web static 277/277 + smoke 174；secret scan 14/14。
 - **tag**：`v0.3.0` 指向 v0.3 closeout commit（`v0.2.0-rc1` 仍指向 `83fa3f0`）。
+
+---
+
+## v0.6.0 验收（代码完成；真实三用例待运行；本段所有数字为 PENDING）
+
+> **状态：PENDING。** 本段只声明 v0.6.0 **将要测什么、怎么测、证据落在哪**，**不预填任何结果**。
+> 三个真实用例（真实知乎 + 真实 DeepSeek，合计 **≤16** 次 data API 调用）由 release lead
+> 在本机后端上跑一次 `node qa/v06/tests/three-cases.mjs`，然后把下表的 `PENDING`
+> 逐项替换成 `qa/v06/evidence/results-v06.json` 里的真实值。
+> **在回填之前，v0.6.0 不能签 PASS、不能打 `v0.6.0` tag。**
+> v0.5 的 341/341、7/12、161/0/0、329/0、14/0、350/0、536/0 都是 v0.5 证据，
+> **不得**当成 v0.6 结果；v0.4 及更早的数字同理。
+
+### 1. 验收方式（唯一口径）
+
+| 项 | 值 |
+|---|---|
+| harness | `qa/v06/tests/three-cases.mjs`（Node ≥20 ESM，零依赖，`fetch` + SSE） |
+| 一键脚本 | `qa/v06/run-all.ps1 -Billable`（Go vet/test → node --check → 三用例 → 汇总表） |
+| 用例 | ① `我要买一个最新款的小米SU7，怎么说`（buy_or_not，大额）② `我买显卡a卡还是n卡`（compare）③ `我要不要买一个扫地机器人`（buy_or_not，小额） |
+| 身份 | 每个用例一个全新匿名 `fzs_uid`（免费额度 2 次/身份，复用会让用例 3 直接 402） |
+| 预算 | 三用例 data API 合计 ≤ **16**（基础 13：compare 4+1、两个 buy 各 3+1；最坏 +2 补搜 +1 GitHub） |
+| 计数口径 | 每用例 `done.zhihu_calls` + trace `raw_retrieval[]` 里 `source=global` 或 `source=github` 的条目（`done.zhihu_calls` **不含** global_search） |
+| 证据 | `qa/v06/evidence/results-v06.json` + `.log`；每次 search 的 trace 落 `logs/traces/*_search_<decision_id>.json`，sha256 记入结果 JSON 并复制到 `qa/v06/evidence/traces/` 留存 |
+| 产物入库 | `qa/v06/evidence/` 已 gitignore，**不入库**（含真实 UGC 引文与 trace） |
+
+### 2. 逐项验收（全部 PENDING）
+
+| # | 验收项 | 判据 | 结果 | 证据字段 |
+|---|---|---|---|---|
+| A1 | Clarify 问题数 | 每个用例恰好 3 题 | **PENDING** | `cases[].clarify_questions` / `question_count` |
+| A2 | 问题/选项正确性 | 三题都不含 `什么时候买`、`等新款`、`买哪款`、`为什么` | **PENDING** | `asserts[].question_no_timing` |
+| A3 | 大额消费提问维度 | 用例 1 ≥1 题问财务能力（全款/分期/积蓄/这笔钱…）且 ≥1 题问品类硬约束（充电/充电桩/车位/小区/空间…） | **PENDING** | `asserts[].large_ticket` |
+| A4 | compare 不对称轴 | 用例 2 A卡、N卡都出现，且各自命中专属硬伤轴（掉驱动/光追 vs 显存/供电/返厂） | **PENDING** | `asserts[].compare_asymmetric` |
+| A5 | 小额消费提问维度 | 用例 3 ≥1 题问闲置/维护/耗材 | **PENDING** | `asserts[].small_consumer` |
+| A6 | planner 负面词 | 查询含 ≥1 个 `后悔/劝退/吃灰/闲置/返厂/退货/换回/吐槽`，且 0 个 `避坑/踩坑/攻略/实录/值得买` | **PENDING** | `trace_summary.planner_queries`、trace `planner.plan.*` |
+| A7 | **批量 stance gate** | 每批 `sentence_count ≤ 35`、`article_ids.length ≤ 3`，批次非空 | **PENDING** | trace `stance_gate.batches[]` |
+| A8 | **`missing_count = 0`** | `stance_gate.missing_count` 与 `stats.missing_count` 都为 0 | **PENDING** | trace `stance_gate.missing_count` / `.stats.missing_count` |
+| A9 | 每篇一卡 | `distinct_articles ≥ 3` 时每篇 ≤1 卡；`<3` 时 ≤2 卡 | **PENDING** | `cases[].per_article`、trace `final_output.cards[].source_key` |
+| A10 | **摘要多样性** | 顶部摘要非空、≠ 卡 1 的 summary/title、不匹配 `选…最可能后悔：` | **PENDING** | `cases[].top_summary`、`asserts[].top_summary_diverse` |
+| A11 | compare 每选项一条摘要 | `option_regrets[].summary` 覆盖所有选项、非空、互不相同 | **PENDING** | `cases[].option_summaries` |
+| A12 | **候选排序** | Answer(0) → Article/专栏(1) → `zhihu_comment`(2) 单调不减；救回评论 `votes=0`；global 在 zhihu 之后 | **PENDING** | trace `filter_funnel.surviving_candidates[]` |
+| A13 | mode 判定 | 用例 1/3 = `buy_or_not`，用例 2 = `compare` | **PENDING** | `cases[].mode` / `asserts[].mode_correct` |
+| A14 | 卡片与后悔点 | 卡 ≥1、点 ≥1；compare 每个选项至少 1 卡 1 点 | **PENDING** | `cases[].cards` / `.points` |
+| A15 | **调用预算** | 三用例 data API 合计 **≤16** | **PENDING** | `budget.data_api_calls`、日志 `zhihu_calls=<n>/16` |
+| A16 | 延迟 | 每个用例 `elapsed_ms`（后端自报）与 harness 墙钟 | **PENDING** | `cases[].elapsed_ms` / `.elapsed_wall_ms` |
+| A17 | `gap_search_used` | 记录是否触发补搜（不要求为 false，要求如实记录） | **PENDING** | `cases[].gap_search_used` |
+| A18 | 每次 search 的 trace | 三份 trace 的 sha256 都在结果 JSON 里，文件已复制到 `qa/v06/evidence/traces/` | **PENDING** | `cases[].trace_file` / `.trace_sha256` |
+
+### 3. 验收门（全部 PENDING，真实跑后逐条判定）
+
+| # | 门 | 状态 | 判据 |
+|---|---|---|---|
+| G1 | Go 静态与竞态 | **PENDING** | `wsl -e bash -lc "cd /mnt/d/projects/fanzhesou && /home/chihaya/.local/go/bin/go vet ./... && /home/chihaya/.local/go/bin/go test -race ./..."` clean exit（含 `cmd/server/cookies_test.go`、`semantic_gate_batch_test.go`、`summary_v06_test.go`、`candidates_test.go`） |
+| G2 | harness 语法/自检 | **PENDING** | `node --check` 通过；`--self-test` = 5 passed / 0 failed；`--dry-run` 0 次 HTTP |
+| G3 | 三个真实用例 | **PENDING** | `results-v06.json` `status=PASS`、`counts.fail=0`，A1–A18 全部 PASS |
+| G4 | 预算 | **PENDING** | `budget.data_api_calls ≤16`，日志 `zhihu_calls=<n>/16` |
+| G5 | trace 保存 | **PENDING** | 三份 `stance_gate` 可核对（U 盘/仓库外保留），sha256 与结果 JSON 一致 |
+| G6 | 零成本前端/UI | **PENDING** | `node web\tests\check_static.mjs` 380/0、`node web\tests\smoke.mjs` 617/0、`node qa\v06\browser\browser-v06.mjs` PASS（全部 mock，无外部调用） |
+| G7 | 文档回填 | **PENDING** | 本文件与 `docs/METRICS_REPORT.md` 的 v0.6.0 段落无 `PENDING` 残留，数字与结果 JSON 一致 |
+| G8 | `v0.6.0` tag | **PENDING** | 由 parent 在**最终 docs commit 之后**创建（annotated tag），指向包含最终数字的 commit |
+
+### 4. 不预填、不挪用的声明
+
+- 本段**没有任何 v0.6 真实结果**。A1–A18、G1–G8 全部为 `PENDING`；`results-v06.json`
+  在真实跑之前不存在，任何声称"已通过"的引用都是伪造证据。
+- harness 自身已经过的验证**不是 v0.6 产品验收**：`--self-test` 5/5（合成 fixture）、
+  `--dry-run` 0 次 HTTP、以及在本地 mock 后端上的端到端 35 条断言 PASS，只能证明
+  **harness 会正确判定**，不能证明 v0.6 的产品行为。
+- 复核命令（真实跑之前不要签收）：
+
+```powershell
+cd D:\projects\fanzhesou
+node qa\v06\tests\three-cases.mjs --self-test
+node qa\v06\tests\three-cases.mjs --dry-run
+# 真实三用例（计费，≤16 次 data API）：
+node qa\v06\tests\three-cases.mjs
+# 或一键（含 go vet + go test -race + 汇总表）：
+powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
+```

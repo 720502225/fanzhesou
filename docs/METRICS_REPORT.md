@@ -503,3 +503,118 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 | `web/_evidence/check_static.log` / `smoke-v05d.log` | web 350/0、536/0 | ignored |
 
 > v0.5 已 **QA PASS**；`v0.5.0` tag 由 parent 在本 docs commit 后创建。P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
+
+---
+
+## v0.6.0 指标（代码完成；真实三用例待运行；全部 PENDING）
+
+> **状态：PENDING。** v0.6.0 只跑**一次**真实三用例（真实知乎 + 真实 DeepSeek，合计
+> **≤16** 次 data API 调用）：`node qa/v06/tests/three-cases.mjs`。本段给出**要引用的
+> 确切字段**，数值一律 `PENDING`，由 release lead 跑完后从
+> `qa/v06/evidence/results-v06.json` 与 `logs/traces/*_search_<decision_id>.json`
+> 逐项回填。**回填前不得写任何 v0.6 数字，也不得把 v0.5 的 7/12、341/341 当成 v0.6。**
+>
+> 三个用例：① `我要买一个最新款的小米SU7，怎么说`（buy_or_not，大额）；
+> ② `我买显卡a卡还是n卡`（compare）；③ `我要不要买一个扫地机器人`（buy_or_not，小额）。
+> 每个用例使用独立匿名 `fzs_uid`（免费额度 2 次/身份）。
+
+### 1. 真实 API 台账（PENDING）
+
+| 用例 | `zhihu_search` | `global_search` | GitHub | 补搜 | 小计 | 来源字段 |
+|---|---:|---:|---:|---:|---:|---|
+| ① 小米SU7（buy） | PENDING | PENDING | 0（非技术决策） | PENDING | PENDING | `cases[0].zhihu_calls` + trace `raw_retrieval[].source` |
+| ② A卡 vs N卡（compare） | PENDING | PENDING | 0（compare 不发） | PENDING | PENDING | `cases[1].zhihu_calls` + trace |
+| ③ 扫地机器人（buy） | PENDING | PENDING | 0（非技术决策） | PENDING | PENDING | `cases[2].zhihu_calls` + trace |
+| **合计** | PENDING | PENDING | PENDING | PENDING | **PENDING / 16** | `budget.data_api_calls`、日志 `zhihu_calls=<n>/16` |
+
+计数口径：每用例 `done.zhihu_calls`（后端自报的 `zhihu_search` 次数，**不含**
+`global_search`）加上 trace `raw_retrieval[]` 里 `source=global|github` 的条目。
+补搜（gap）次数已经包含在 `done.zhihu_calls` 里，**不要**在 trace 里重复计 `source=gap`。
+预算数学：compare 4+1、两个 buy 各 3+1 = 13；最坏 +2（1 轮补搜）+1（技术类 GitHub）= **16**。
+
+### 2. stance gate 指标（v0.6 的核心，PENDING）
+
+| 指标 | 定义 | 来源字段 | 三用例值 |
+|---|---|---|---|
+| 批次数 | 本次 search 发出几次 DeepSeek 判定调用（含失败重试算 1 批） | `stance_gate.stats.batches`、`stance_gate.batches.length` | **PENDING** |
+| 每批句数 | 单次调用携带的候选句数，**上限 35** | `stance_gate.batches[].sentence_count` | **PENDING** |
+| 每批文章数 | 单次调用携带的来源文章数，**上限 3** | `stance_gate.batches[].article_ids.length` | **PENDING** |
+| 每批 picked | 该批模型选中的句 id 列表（合并前） | `stance_gate.batches[].picked` | **PENDING** |
+| 截断/重试 | 是否撞 `max_tokens`、调用了几次 | `stance_gate.batches[].truncated` / `.attempts` | **PENDING** |
+| 已判定句数 | 成功批覆盖的池内句子数 | `stance_gate.stats.judged` | **PENDING** |
+| **漏判数** | 重试后仍失败的批所含句数，**必须为 0** | `stance_gate.missing_count` / `.stats.missing_count` | **PENDING（必须 0）** |
+| 保留句数 | 合并后实际进生成器的句数（REGRET 优先，每篇 ≤1，`<3` 篇时 ≤2） | `stance_gate.stats.regret` + `.negative`、`stance_gate.kept_by_source` | **PENDING** |
+| 池子总量 | 进 gate 前的候选句总数（v0.5 的 197/154 就在这里） | `atomic_pool.sentences.length`、`atomic_pool.raw_count` | **PENDING** |
+| 成卡篇数 | 最终卡片覆盖的不同文章数 | `final_output.cards[].source_key` 去重 | **PENDING** |
+
+> **读法**：`missing_count > 0` 说明仍有句子没有判定结果，"完整判定"不成立，验收
+> FAIL；`batches[].truncated=true` 或 `attempts=2` 必须在报告里披露。v0.5 的失败模式
+> （197/154 句一次送审、只判 52/48 句）在 v0.6 的 trace 里应表现为"多批、每批 ≤35 句、
+> missing_count=0"。
+
+### 3. Clarify / planner 指标（PENDING）
+
+| 指标 | 定义 | 来源字段 | 值 |
+|---|---|---|---|
+| 问题数 | 每个用例的澄清问题数，必须 3 | `cases[].question_count` | **PENDING** |
+| 问题文本 | 三题原文（签发时贴原文） | `cases[].clarify_questions[].text` | **PENDING** |
+| 禁用词命中 | `什么时候买/等新款/买哪款/为什么` 命中数 | `asserts[].question_no_timing` | **PENDING（必须 0）** |
+| 财务能力/品类约束 | 用例 ① 两类维度是否都问到 | `asserts[].large_ticket` | **PENDING** |
+| 不对称轴 | 用例 ② A/B 专属硬伤轴命中 | `asserts[].compare_asymmetric` | **PENDING** |
+| 闲置/维护 | 用例 ③ 是否问到 | `asserts[].small_consumer` | **PENDING** |
+| planner 查询 | 全部查询原文（含 global） | trace `planner.plan.buy_queries` / `options[].queries` / `global_query` | **PENDING** |
+| 负面词命中 | `后悔/劝退/吃灰/闲置/返厂/退货/换回/吐槽` 命中 | 同上 | **PENDING（≥1）** |
+| 攻略词命中 | `避坑/踩坑/攻略/实录/值得买` 命中 | 同上 | **PENDING（必须 0）** |
+
+### 4. 结果、摘要与候选排序（PENDING）
+
+| 指标 | 定义 | 来源字段 | 值 |
+|---|---|---|---|
+| 卡片数 | `result.evidence.length` | `cases[].cards` | **PENDING** |
+| 每篇卡数 | 每文章几张卡，常规 ≤1 | `cases[].per_article` | **PENDING** |
+| 后悔点数 | buy 顶层 / compare 各选项求和 | `cases[].points` | **PENDING** |
+| 顶部摘要 | 全文（签发时贴原文） | `cases[].top_summary` | **PENDING** |
+| 摘要模板命中 | `选…最可能后悔：` 是否出现 | `asserts[].top_summary_diverse` | **PENDING（必须 0）** |
+| compare 每选项摘要 | 每个 option 一条、互不相同 | `cases[].option_summaries` | **PENDING** |
+| 候选排序 rank | Answer 0 / Article 1 / 评论 2，单调不减 | trace `filter_funnel.surviving_candidates[].source_kind` + `.content_type` | **PENDING** |
+| 救回评论 votes | 必须 0（不继承被排除软文的赞数） | trace `surviving_candidates[].votes` | **PENDING（必须 0）** |
+| global 位置 | 是否排在 zhihu 候选之后 | 同上 | **PENDING** |
+
+### 5. 调用与延迟（PENDING）
+
+| 指标 | 定义 | 来源字段 | 值 |
+|---|---|---|---|
+| `zhihu_calls` | 每个用例后端自报次数 | `cases[].zhihu_calls`、`done.zhihu_calls` | **PENDING** |
+| `llm_calls` | 每个用例 LLM 次数（planner + gate 批 + generator + verifier + 补搜） | `cases[].llm_calls`、`done.llm_calls` | **PENDING** |
+| `gap_search_used` | 是否触发并贡献了补搜 | `cases[].gap_search_used` | **PENDING** |
+| `elapsed_ms` | 后端自报搜索耗时 | `cases[].elapsed_ms`、`done.elapsed_ms` | **PENDING** |
+| 墙钟 | harness 侧 search 往返 | `cases[].elapsed_wall_ms` | **PENDING** |
+| 分阶段耗时 | planner/retrieval/filter/stance_gate/generator/verifier/gap/total | trace `final_output.timings_ms` | **PENDING** |
+
+### 6. 与 v0.5 口径差异
+
+| 维度 | v0.5（历史，2026-12-06 冷跑） | v0.6（当前，待跑） |
+|---|---|---|
+| 真实用例 | 2（compare + buy） | **3**（大额 buy + compare + 小额 buy） |
+| 真实预算 | ≤12，实花 **7** | **≤16**（基础 13，最坏 16） |
+| stance gate | **整池一次调用**（197/154 句 → 只判 52/48） | **2–3 篇/批、≤35 句/批、≤4 并发**，只返回 picked |
+| 漏判 | 无 `missing_count` 字段，无法核对 | `missing_count` **必须为 0** |
+| 成卡 | 每选项 ≥1 卡，卡可跨篇 | **每篇 ≤1 卡**（存活 <3 篇时 ≤2） |
+| Clarify | 3 题 + 知乎 preprobe（会盲搜） | **一次 LLM、3 题、不碰知乎**；大额问钱+品类约束；compare 问不对称轴 |
+| 顶部摘要 | 每选项一张摘要卡（v0.5 引入） | **必须综合多篇**、不复述卡 1、无模板；compare 每选项一条摘要 |
+| 候选排序 | 赞数优先（救回评论可能反超） | **Answer > Article > 评论**；救回评论 `votes=0` |
+| 标签 | `REGRET/NEGATIVE/REJECT` 三分类 | **`REGRET/MAJOR_NEG`**（旧值归一化，不再要求 REJECT 行） |
+
+### 7. v0.6 证据索引（真实跑后填写）
+
+| 文件 | 内容 | 状态 |
+|---|---|---|
+| `qa/v06/evidence/results-v06.json` | 三用例断言明细、`budget`、`trace_sha256` | **PENDING（尚未生成）** |
+| `qa/v06/evidence/results-v06.log` | 人类可读日志（含 `zhihu_calls=<n>/16`） | **PENDING** |
+| `qa/v06/evidence/run-all-v06.log` | `run-all.ps1 -Billable` 汇总日志 | **PENDING** |
+| `qa/v06/evidence/traces/*_search_*.json` | 三份 search trace（从 `logs/traces/` 复制） | **PENDING** |
+| `logs/traces/*_search_<decision_id>.json` | 原始 trace（gitignore，保留 50 个轮转） | **PENDING** |
+
+> v0.6 尚未验收；**本段没有任何真实数字**。回填完成后，把上面的 `PENDING` 全部替换成
+> `results-v06.json` / trace 里的真实值，并在发布说明里同时保留
+> **P0 = ACCEPTED RISK / NOT ROTATED** 的 caveat。
