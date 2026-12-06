@@ -3885,6 +3885,10 @@ function textFragmentSnippet(quote) {
   // punctuation-stripped concatenation.
   const runes = Array.from(cleaned);
   if (runes.length < 10) return '';
+  // All-punctuation / all-whitespace slices (e.g. a row of "……", "——" or a
+  // link made only of symbols) would match anywhere on a long page, so they
+  // degrade to a plain URL instead of highlighting the wrong paragraph.
+  if (!/[\p{L}\p{N}]/u.test(runes.slice(0, 24).join(''))) return '';
   return runes.slice(0, 24).join('');
 }
 
@@ -3897,7 +3901,24 @@ function buildTextFragmentUrl(rawUrl, quote) {
   if (!snippet) return clean;
   const url = new URL(clean);
   url.hash = '';
-  return url.href + '#:~:text=' + encodeURIComponent(snippet);
+  // The scroll-to-text-fragment standard requires every directive value to be
+  // percent-encoded, including the URL-safe dash, because Chromium splits the
+  // directive on commas and hyphens. encodeURIComponent already escapes
+  // commas/&/= but leaves `-` and `!'()*~` bare, so escape them too: a snippet
+  // that kept native punctuation must never be re-parsed as a delimiter.
+  let encoded = '';
+  try {
+    encoded = encodeURIComponent(snippet).replace(
+      /[!'()*~,-]/g,
+      (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  } catch {
+    // A malformed string (lone surrogate from a bad payload) cannot be
+    // URL-encoded: degrade to the plain original URL instead of throwing inside
+    // the sidecar click handler.
+    return clean;
+  }
+  return url.href + '#:~:text=' + encoded;
 }
 
 function sidecarFeatures() {

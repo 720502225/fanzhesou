@@ -1,9 +1,16 @@
 # FanZheSou v0.6 systemd unit.
 # Install:
+#   sudo mkdir -p /opt/fanzhesou/logs        # ReadWritePaths= below needs it to exist
 #   sudo install -m 0644 deploy/fanzhesou.service /etc/systemd/system/fanzhesou.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now fanzhesou
 # The binary reads /opt/fanzhesou/.env itself; EnvironmentFile is a belt-and-braces
 # copy so `systemctl show` and manual restarts behave consistently.
+#
+# .env FORMAT: systemd's EnvironmentFile keeps an inline comment as part of the value
+# ("APP_ADDR=127.0.0.1:8080  # note" becomes the whole string), while the binary then
+# fails config validation. Comments in .env must be on their own line. Also note that
+# EnvironmentFile variables win over the values parsed by the binary itself, so a typo
+# here is not corrected by .env.
 [Unit]
 Description=FanZheSou decision engine
 After=network-online.target
@@ -15,6 +22,7 @@ User=fanzhesou
 Group=fanzhesou
 WorkingDirectory=/opt/fanzhesou
 ExecStart=/opt/fanzhesou/fanzhesou-linux
+# '-' makes the file optional; drop it if .env must be mandatory.
 EnvironmentFile=-/opt/fanzhesou/.env
 Restart=on-failure
 RestartSec=3
@@ -24,6 +32,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
 ProtectHome=true
+# ProtectSystem=full makes /opt read-only; this is the only writable path, and it is
+# where the runtime log and traces go. It must exist before the first start.
 ReadWritePaths=/opt/fanzhesou/logs
 StandardOutput=journal
 StandardError=journal

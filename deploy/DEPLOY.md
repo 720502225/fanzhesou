@@ -1,56 +1,150 @@
 # FanZheSou v0.6 — Linux deployment guide
 
-This document covers a single-host deployment: one Go binary behind nginx, with MySQL 8
-and Redis 7 either on the same host or reachable over the local network.
+Single host: one Go binary behind nginx, with MySQL 8 and Redis 7 either on the same
+host or reachable over the local network. The binary serves both the API (`/api/v1/...`)
+and the frontend (`/`), so there is no separate static root and no Node runtime.
 
-For local Windows development see `README.md` and `scripts/start.ps1`; this guide is the
-production path.
+For local Windows development see `README.md` and `scripts/start.ps1`; this guide is
+the production path.
 
 ---
 
-## 1. What you deploy
+## 0. What you need before the 10-minute clock starts
+
+The runbook below takes ~10 minutes **only if this list is already in place**. Provision
+it first; chasing DNS or a missing credential mid-run is what turns 10 minutes into two
+hours.
+
+| Requirement | Detail |
+| --- | --- |
+| Host | Ubuntu 22.04/24.04 (or any distro with systemd), 2 vCPU / 2 GB RAM / 20 GB disk. `fanzhesou-linux` is a static amd64 binary — no Go, no libc deps on the server. |
+| Packages | `nginx`, `mysql-server` (8.0+) or `docker.io` + `docker-compose`, `redis-server` (7+) or the same compose file, `certbot` + `python3-certbot-nginx`, `curl`, `jq`. |
+| DNS | An `A` (and `AAAA` if you have one) record for your domain already resolving to the host **before** you request a certificate. |
+| TLS | Ports 80 and 443 reachable from the internet if using Let's Encrypt HTTP-01. Otherwise a certificate + key you place on disk. |
+| Domain | One hostname, used in `server_name`, `ZHIHU_OAUTH_REDIRECT_URI` and the certificate. No path prefix. |
+| Credentials | `DEEPSEEK_API_KEY`, `ZHIHU_ACCESS_SECRET`. For login: the Zhihu OAuth `AppID` / `AppKey` and the redirect URI registered in the Zhihu console. |
+| Credential state | The DeepSeek / Zhihu secrets used in this release are the **old, un-rotated** ones — see §12. Do not paste production-billed keys into a public demo host. |
+
+> **Status of this build.** Everything in this document is written against v0.6.0 source
+> (`cmd/server` reports version `0.6.0`). The binary produced during the v0.6.0 audit is a
+> **baseline build**: it was built from commit `5a927cd` **plus uncommitted working-tree
+> changes** (`vcs.modified=true` in `go version -m`), because the backend was still being
+> edited. Rebuild from the final tree before you call anything frozen.
+
+---
+
+## 1. The 10-minute runbook
+
+Replace `fanzhesou.example.com` and `203.0.113.10` with your own values. Commands are
+copy-pasteable on Ubuntu; run the laptop steps where you built the binary.
+
+**A. Laptop — build and ship (2 min)**
+
+```powershell
+# Windows PowerShell, from the repository root
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Target linux -Vet
+# -> bin/fanzhesou-linux + printed sha256
+```
+
+```powershell
+# Copy the deployment payload (never .env, bin/ or logs/)
+scp bin\fanzhesou-linux deploy\fanzhesou.service deploy\nginx.conf.example root@203.0.113.10:/tmp/
+scp -r web migrations root@203.0.113.10:/tmp/
+scp .env.example root@203.0.113.10:/tmp/
+```
+
+**B. Host — layout, accounts, database (3 min)**
+
+```bash
+sudo mkdir -p /opt/fanzhesou/logs
+sudo cp -r /tmp/web /tmp/migrations /opt/fanzhesou/
+sudo install -m 0755 /tmp/fanzhesou-linux   /opt/fanzhesou/fanzhesou-linux
+sudo install -m 0644 /tmp/fanzhesou.service /etc/systemd/system/fanzhesou.service
+sudo useradd --system --home /opt/fanzhesou --shell /usr/sbin/nologin fanzhesou || true
+
+# Database + user (choose your own password; it must match MYSQL_DSN)
+sudo mysql -e "CREATE DATABASE IF NOT EXISTS fanzhesou DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+sudo mysql -e "CREATE USER IF NOT EXISTS 'fanzhesou'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME';"
+sudo mysql -e "GRANT ALL PRIVILEGES ON fanzhesou.* TO 'fanzhesou'@'127.0.0.1'; FLUSH PRIVILEGES;"
+
+# Redis password (skip if Redis is private to the host and you accept that)
+sudo sed -i 's/^# requirepass .*/requirepass CHANGE_ME_REDIS/' /etc/redis/redis.conf
+sudo systemctl restart redis-server
+```
+
+**C. Host — .env (2 min)**
+
+```bash
+sudo cp /tmp/.env.example /opt/fanzhesou/.env
+sudo nano /opt/fanzhesou/.env      # set at least: secrets, DSN, REDIS_PASSWORD,
+                                   # COOKIE_SECURE=true, APP_ADDR=127.0.0.1:8080,
+                                   # ALLOW_DEMO_FALLBACK=false
+sudo chown root:fanzhesou /opt/fanzhesou/.env
+sudo chmod 0640 /opt/fanzhesou/.env
+```
+
+`sudo chown -R fanzhesou:fanzhesou /opt/fanzhesou` also works; just keep `.env` out of
+world-read (`0600`/`0640`). Never put an inline `#` comment after a value — see §4.
+
+**D. Host — certificate, nginx, start (3 min)**
+
+```bash
+# 1) Certificate FIRST, standalone: the TLS server block below references files that
+#    do not exist yet, so nginx cannot load it before certbot has run.
+sudo systemctl stop nginx 2>/dev/null || true      # port 80 must be free
+sudo certbot certonly --standalone -d YOUR_DOMAIN --non-interactive --agree-tos -m you@example.com
+
+# 2) Site config. The sed rewrites server_name AND both certificate paths.
+sudo cp /tmp/nginx.conf.example /etc/nginx/sites-available/fanzhesou
+sudo sed -i 's/fanzhesou\.example\.com/YOUR_DOMAIN/g' /etc/nginx/sites-available/fanzhesou
+sudo ln -sf /etc/nginx/sites-available/fanzhesou /etc/nginx/sites-enabled/fanzhesou
+sudo rm -f /etc/nginx/sites-enabled/default
+
+sudo nginx -t && sudo systemctl enable --now nginx
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now fanzhesou
+```
+
+Renewal afterwards: `sudo certbot renew --deploy-hook 'systemctl reload nginx'` (the
+`--dry-run` flag validates it without spending a rate limit).
+
+**E. Verify (immediately)**
+
+```bash
+curl -s http://127.0.0.1:8080/api/v1/healthz | jq '{version, storage, cache, engine, oauth_enabled, zhihu_configured, deepseek_server_key}'
+curl -sI https://YOUR_DOMAIN/ | head -1
+sudo journalctl -u fanzhesou -n 30 --no-pager
+```
+
+Expected: `version:"0.6.0"`, `storage:"mysql"`, `cache:"redis"`, `engine:"deepseek"`,
+`HTTP/2 200`. Anything else is covered in §11 before you touch the DNS again.
+
+---
+
+## 2. What you deploy
 
 | Piece | Where it comes from | Notes |
 | --- | --- | --- |
-| `fanzhesou-linux` | built from `./cmd/server` | single static binary, no runtime deps (CGO disabled) |
-| `web/` | repository | static frontend, served by the binary itself |
-| `migrations/schema.sql` | repository | applied by the binary at startup, idempotent |
+| `fanzhesou-linux` | built from `./cmd/server` | single static binary, `CGO_ENABLED=0`, ~11 MB, no runtime deps |
+| `web/` | repository | static frontend; the binary serves it itself. `web/index.html` must exist, otherwise the process still starts but serves the API only |
+| `migrations/schema.sql` | repository | applied by the binary at startup, idempotent, additive |
 | `.env` | you create it | secrets live only here; never committed |
-| MySQL 8.0 | your host or docker-compose | session/decision/feedback storage |
-| Redis 7 | your host or docker-compose | cache, quota counters, SSE fan-out |
+| MySQL 8.0 | your host or `docker-compose.yml` | decisions, feedback, sessions, quota ledger |
+| Redis 7 | your host or `docker-compose.yml` | cache, quota counters, rate limits, sessions |
 
-The binary serves both the API (`/api/v1/...`) and the frontend (`/`), so nginx only has to
-proxy — no separate static-file root is required.
-
----
-
-## 2. Build the Linux binary
-
-On a machine with Go 1.23+ (WSL is fine):
-
-```bash
-cd /path/to/fanzhesou
-mkdir -p bin
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o bin/fanzhesou-linux ./cmd/server
-sha256sum bin/fanzhesou-linux
-```
-
-Or from Windows PowerShell (wraps the same command and prints the hash):
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Target linux -Vet
-# -> bin\fanzhesou-linux
-```
-
-Copy the binary, `web/` and `migrations/` to the host. Example layout:
+Layout on the host (this is what the systemd unit — `WorkingDirectory=/opt/fanzhesou` —
+expects, because every relative path in `.env` resolves against it):
 
 ```
 /opt/fanzhesou/
-├── fanzhesou-linux        # the binary (chmod 0755, owned by fanzhesou)
-├── .env                   # chmod 0600, owned by fanzhesou
-├── web/                   # static frontend
+├── fanzhesou-linux        # 0755, owned by fanzhesou
+├── .env                   # 0600/0640, not world-readable
+├── web/                   # static frontend (index.html, app.js, styles.css, mock.js)
 ├── migrations/schema.sql
-└── logs/                  # created at runtime (runtime log + traces/)
+└── logs/                  # must exist before first start (see §6)
+    ├── server.log         # runtime log (stdout is mirrored to journald)
+    └── traces/            # only when TRACE_LOG_ENABLED=true
 ```
 
 > `bin/` and `.env` are gitignored. The binary is deliberately not committed — build it
@@ -58,123 +152,178 @@ Copy the binary, `web/` and `migrations/` to the host. Example layout:
 
 ---
 
-## 3. Configure `.env`
+## 3. Build and verify the binary
 
-Start from `.env.example` and change at least these values:
+On a machine with Go 1.23+ (WSL is fine):
+
+```bash
+cd /path/to/fanzhesou
+mkdir -p bin
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/fanzhesou-linux ./cmd/server
+file bin/fanzhesou-linux        # ELF 64-bit LSB executable, x86-64, statically linked, stripped
+sha256sum bin/fanzhesou-linux   # record this next to the release notes
+```
+
+Or from Windows PowerShell (wraps the same command, optionally runs `go vet`, prints the hash):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Target linux -Vet
+# -> bin\fanzhesou-linux
+```
+
+Provenance is embedded, so a deployed binary can be identified without a build number:
+
+```bash
+go version -m /opt/fanzhesou/fanzhesou-linux | grep -E 'go1|vcs\.|GOOS|GOARCH|CGO'
+```
+
+A binary built from a dirty tree reports `vcs.modified=true`. That is expected during
+development and must **not** be the artifact you ship as a release.
+
+For a local smoke test on Windows: `scripts\build.ps1` alone builds `bin\fanzhesou.exe`.
+
+---
+
+## 4. Configure `.env`
+
+Start from `.env.example`. Production values that differ from the template:
 
 ```ini
-APP_ADDR=127.0.0.1:8080          # bind loopback; nginx is the only public entry
-DEEPSEEK_API_KEY=sk-...
-ZHIHU_ACCESS_SECRET=...
+APP_ADDR=127.0.0.1:8080
+APP_ENV=production
+LOG_LEVEL=info
+
+DEEPSEEK_API_KEY=CHANGE_ME
+ZHIHU_ACCESS_SECRET=CHANGE_ME
 
 MYSQL_DSN=fanzhesou:CHANGE_ME@tcp(127.0.0.1:3306)/fanzhesou?parseTime=true&charset=utf8mb4&collation=utf8mb4_unicode_ci&timeout=3s&readTimeout=5s&writeTimeout=5s
 REDIS_ADDR=127.0.0.1:6379
 REDIS_PASSWORD=CHANGE_ME
 
-# REQUIRED when the site is served over HTTPS (nginx terminates TLS):
 COOKIE_SECURE=true
+ALLOW_DEMO_FALLBACK=false
 
-# Set these to the public HTTPS callback URL:
-ZHIHU_OAUTH_APP_ID=...
-ZHIHU_OAUTH_APP_KEY=...
+ZHIHU_OAUTH_APP_ID=CHANGE_ME
+ZHIHU_OAUTH_APP_KEY=CHANGE_ME
 ZHIHU_OAUTH_REDIRECT_URI=https://fanzhesou.example.com/api/v1/auth/zhihu/callback
 
-# Cost guards:
 FREE_DECISION_QUOTA=2
 DAILY_FREE_GLOBAL_CAP=200
 ZHIHU_MAX_CALLS=4000
 GLOBAL_MAX_CALLS=4000
 
-# Diagnostics (optional; one JSON file per request, credentials redacted):
-TRACE_LOG_ENABLED=true
+TRACE_LOG_ENABLED=false
 TRACE_LOG_DIR=logs/traces
 ```
 
-Notes:
+### Two rules that break deployments
+
+1. **No inline comments.** `APP_ADDR=127.0.0.1:8080   # behind nginx` keeps
+   `# behind nginx` inside the value once systemd loads the file through
+   `EnvironmentFile=` (which `deploy/fanzhesou.service` does), and the process exits with
+   `config: APP_ADDR must not be empty` / `invalid address`. A comment must be a whole line
+   starting with `#`.
+2. **`EnvironmentFile` wins over the file's own parsing.** `config.Load` reads `.env` with
+   godotenv and then applies real environment variables on top, and godotenv never
+   overwrites a variable that already exists. So whatever systemd exports is what the
+   binary uses; a typo in the unit file is not corrected by `.env`. Corollary: the same
+   `.env` must parse under **both** parsers, which is why the two rules above matter.
+
+3. **Save the file without a UTF-8 BOM.** A `.env` written by Windows PowerShell 5.1
+   (`Set-Content -Encoding utf8`) or an older Notepad starts with a BOM, and godotenv
+   refuses it: `load config: config: load /opt/fanzhesou/.env: unexpected character "\ufeff"
+   in variable name`. The file on the server should be plain UTF-8 (LF or CRLF, both fine).
+
+### Notes on individual values
 
 - `COOKIE_SECURE=true` makes the UID/session/OAuth-state cookies `Secure`, so the browser
   only sends them over HTTPS. Leave it `false` only for plain-HTTP localhost. Cookies are
   always `HttpOnly` and `SameSite=Lax` (the OAuth state cookie must survive the redirect
-  from Zhihu, which Lax allows).
-- With an empty `ZHIHU_OAUTH_APP_ID`/`APP_KEY` the login button renders disabled and
-  anonymous use remains fully functional. The guest path is the default free tier.
-- Without `DEEPSEEK_API_KEY` and `ZHIHU_ACCESS_SECRET` the server starts in offline demo
-  mode (`ALLOW_DEMO_FALLBACK=true`) instead of failing — useful for a smoke test, never
-  for real users.
-- Application logs: set `FZS_LOG_FILE=/opt/fanzhesou/logs/fanzhesou.log` if your unit
-  redirects stdout elsewhere, otherwise stdout/journald is used.
+  from Zhihu, which Lax allows). A mismatch here is the #1 cause of
+  `oauth_state_invalid` after login.
+- **OAuth is configuration-only.** With an empty `ZHIHU_OAUTH_APP_ID` / `ZHIHU_OAUTH_APP_KEY`
+  the login button renders disabled and anonymous use stays fully functional. To enable
+  login, put the three values into `.env`, make sure `ZHIHU_OAUTH_REDIRECT_URI` is the
+  public HTTPS callback and is registered in the Zhihu console, then
+  `sudo systemctl restart fanzhesou`. No code change, no rebuild.
+- **`ALLOW_DEMO_FALLBACK`** (default `true`): without a DeepSeek key the server answers from
+  the deterministic offline engine instead of failing. Set it to `false` in production — a
+  missing credential then shows up as `engine:"unavailable"` and runs fail loudly instead
+  of returning canned answers. `/healthz` exposes the resulting mode either way.
+- **Application log**: the binary *always* appends to `<root>/logs/server.log` **and**
+  mirrors to stdout (so journald gets it too). `FZS_LOG_FILE=/opt/fanzhesou/logs/fanzhesou.log`
+  overrides the path; if the file cannot be opened the process logs a warning and continues
+  on stdout only. `FZS_ROOT` overrides the root the relative paths resolve against.
+- **`FREE_DECISION_QUOTA`** is capped at 100 and **`DAILY_FREE_GLOBAL_CAP`** at 10000;
+  values above the cap are clamped, values `<= 0` fall back to the default.
 
 ---
 
-## 4. Database and cache
+## 5. Database and cache
 
-The binary applies `migrations/schema.sql` at startup (idempotent), so no separate
-migration step is required. The database and user must already exist:
+The binary applies `migrations/schema.sql` at startup (idempotent) and then ensures the
+few columns/indexes added since — so there is no separate migration step. The database and
+user must already exist (§1 B).
 
-```sql
-CREATE DATABASE IF NOT EXISTS fanzhesou DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER IF NOT EXISTS 'fanzhesou'@'127.0.0.1' IDENTIFIED BY 'CHANGE_ME';
-GRANT ALL PRIVILEGES ON fanzhesou.* TO 'fanzhesou'@'127.0.0.1';
-FLUSH PRIVILEGES;
-```
-
-Redis needs no schema; if it is remote, set `REDIS_PASSWORD` and restrict the network
-path. The app degrades gracefully if Redis is briefly unavailable, but a cold reply may
-re-bill a search, so treat Redis as required in production.
-
----
-
-## 5. systemd unit
-
-`/etc/systemd/system/fanzhesou.service`:
-
-```ini
-[Unit]
-Description=FanZheSou decision engine
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=fanzhesou
-Group=fanzhesou
-WorkingDirectory=/opt/fanzhesou
-ExecStart=/opt/fanzhesou/fanzhesou-linux
-EnvironmentFile=/opt/fanzhesou/.env
-# Belt and braces: the binary also reads .env itself.
-Restart=on-failure
-RestartSec=3
-TimeoutStopSec=20
-KillSignal=SIGTERM
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=full
-ProtectHome=true
-ReadWritePaths=/opt/fanzhesou/logs
-StandardOutput=journal
-StandardError=journal
-
-[Install]
-WantedBy=multi-user.target
-```
-
-Then:
+**Degraded mode can hide a broken database.** If MySQL is unreachable, the DSN is wrong,
+or the schema fails to apply, the server does **not** exit: it falls back to an in-memory
+store and keeps serving. Everything then looks healthy while decisions and feedback
+disappear on the next restart. Always confirm:
 
 ```bash
-sudo useradd --system --home /opt/fanzhesou --shell /usr/sbin/nologin fanzhesou || true
-sudo chown -R fanzhesou:fanzhesou /opt/fanzhesou
-sudo install -m 0644 deploy/fanzhesou.service /etc/systemd/system/fanzhesou.service  # optional copy
+curl -s http://127.0.0.1:8080/api/v1/healthz | jq -r .storage   # must print: mysql
+```
+
+`cache` should print `redis` for the same reason (an in-memory cache re-bills searches and
+resets rate limits on restart, and the app still answers).
+
+**MySQL specifics.** Feedback search uses a `FULLTEXT ... WITH PARSER ngram` index, so the
+server must be started with `--ngram-token-size=2` (the `docker-compose.yml` in this repo
+does that; a plain `apt install mysql-server` does not set it — add it to
+`/etc/mysql/mysql.conf.d/mysqld.cnf` under `[mysqld]` and restart if the feedback index
+fails to create). The ngram parser itself is built into MySQL 8.0. For a managed MySQL
+(RDS/Cloud SQL), verify ngram availability before launch.
+
+Redis needs no schema. If it is remote, set `REDIS_PASSWORD` and restrict the network path.
+
+---
+
+## 6. systemd
+
+The unit ships as `deploy/fanzhesou.service`; copy it rather than retyping:
+
+```bash
+sudo install -m 0644 deploy/fanzhesou.service /etc/systemd/system/fanzhesou.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now fanzhesou
 sudo systemctl status fanzhesou --no-pager
 ```
 
+What it does and why:
+
+```ini
+WorkingDirectory=/opt/fanzhesou        # so relative paths + logs/ resolve correctly
+ExecStart=/opt/fanzhesou/fanzhesou-linux
+EnvironmentFile=-/opt/fanzhesou/.env   # '-' = optional; the binary also reads .env itself
+Restart=on-failure
+RestartSec=3
+ProtectSystem=full                     # /opt/fanzhesou is read-only except logs/
+ReadWritePaths=/opt/fanzhesou/logs
+```
+
+Two consequences:
+
+- `/opt/fanzhesou/logs` **must exist before the first start** (the runbook creates it).
+  `ReadWritePaths=` pointing at a missing directory makes the unit fail at startup with a
+  namespacing error, not an application error.
+- With `ProtectSystem=full` the application cannot write anywhere else, so keep the log
+  file and traces under `/opt/fanzhesou/logs`.
+
 ---
 
-## 6. nginx
+## 7. nginx
 
-Copy `deploy/nginx.conf.example`, replace `fanzhesou.example.com` and the certificate
-paths, then enable it:
+Copy `deploy/nginx.conf.example`, replace `fanzhesou.example.com` and the TLS paths, then:
 
 ```bash
 sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/fanzhesou
@@ -182,79 +331,141 @@ sudo ln -sf /etc/nginx/sites-available/fanzhesou /etc/nginx/sites-enabled/fanzhe
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-The only non-obvious part is the SSE location for
-`POST /api/v1/decisions/{id}/search`:
+The file as shipped was syntax-checked with `nginx -t` on **nginx 1.24.0** (Ubuntu 24.04
+package, run from an extracted `.deb`, high ports for the bind check): `syntax is ok`,
+`test is successful`. It has **not** been run against your cert paths or your domain — run
+`nginx -t` on the host after editing them.
+
+The only non-obvious part is the SSE location for `POST /api/v1/decisions/{id}/search`:
 
 ```nginx
-proxy_buffering off;
-proxy_read_timeout 300s;
-gzip off;
+proxy_buffering     off;      # stream events as they are written
+proxy_cache         off;
+proxy_read_timeout  300s;
+proxy_send_timeout  300s;
+gzip off;                     # gzip also buffers; never compress SSE
 proxy_set_header X-Accel-Buffering no;
 ```
 
-Without `proxy_buffering off` the browser receives the whole stream only after the run
-finishes (the UI appears frozen and then dumps every event at once). With default 60s
-read timeouts the connection is cut mid-run. Both are silent failures — keep this block.
+Without `proxy_buffering off` the browser receives the whole run at the end (the UI looks
+frozen, then dumps every card at once). With the default 60s read timeout the connection is
+cut mid-run. Both fail silently. With this configuration a fake SSE upstream was observed
+arriving incrementally (events at 0.1s, 1.1s, 2.1s, 3.1s, 4.0s) and the response carried
+`content-type: text/event-stream` and `x-accel-buffering: no`.
+
+Other things the file already handles: `listen 443 ssl http2` (the portable form — the
+standalone `http2 on;` directive is a config error on nginx < 1.25.1, including the 1.18
+shipped with Ubuntu 22.04 and the 1.24 in 24.04), `X-Forwarded-For $remote_addr`
+(the app trusts proxy headers and rate-limits per IP, so a client-supplied chain must not
+be honoured), HSTS, and `Cache-Control: no-cache` on `index.html`. Assets under `/static/`
+are **not** content-hashed, so they get a short TTL instead of `immutable`.
 
 ---
 
-## 7. Verify the deployment
+## 8. Verify the deployment
 
 ```bash
-# Service is up and reports the version + which providers are configured (never the values)
+# Version + which providers are configured (booleans only, never values)
 curl -s http://127.0.0.1:8080/api/v1/healthz | jq .
+```
 
-# Frontend
-curl -sI https://fanzhesou.example.com/ | head -1
+Fields that matter: `version` (`0.6.0`), `storage` (`mysql`), `cache` (`redis`), `engine`
+(`deepseek` when the key is loaded), `oauth_enabled`, `zhihu_configured`,
+`deepseek_server_key`.
 
-# End-to-end decision (clarify -> search -> simulate) — this spends provider quota
+```bash
+# Frontend over TLS
+curl -sI https://fanzhesou.example.com/ | head -1        # HTTP/2 200
+
+# End to end: clarify then stream a search. This spends real provider quota.
 curl -s -X POST https://fanzhesou.example.com/api/v1/decisions/clarify \
   -H 'Content-Type: application/json' \
   -d '{"query":"我要不要买一个扫地机器人"}' | jq '{decision_id, mode, questions}'
+
+curl -sN -X POST https://fanzhesou.example.com/api/v1/decisions/<decision_id>/search \
+  -H 'Content-Type: application/json' -d '{}' | head -5
 ```
 
-`healthz` must show the expected `version` (v0.6.0 for this release). A `402` from a
-decision endpoint means the free quota is exhausted; `DAILY_FREE_GLOBAL_CAP` protects the
-global budget.
+The SSE command should print `event:` lines within a second or two, not after a minute. A
+`402` from a decision endpoint means the free quota is exhausted; `DAILY_FREE_GLOBAL_CAP`
+protects the global budget.
 
 ---
 
-## 8. Logs, traces and privacy
+## 9. Logs, traces and privacy
 
-- Runtime log: stdout/journald (or `FZS_LOG_FILE` when set). One line per request.
-- Traces: `TRACE_LOG_ENABLED=true` writes one JSON file per request under
-  `TRACE_LOG_DIR` (`logs/traces/`), including the search/plan/stance-gate decisions.
-  Credentials, cookies, OAuth codes and Zhihu tokens are redacted recursively before
-  writing; user content (quotes, article bodies) is still personal data — enable traces
-  only for diagnosis, and delete old files.
+- Runtime log: `<root>/logs/server.log` **and** stdout/journald (`FZS_LOG_FILE` overrides
+  the path). One line per request; health probes stay at debug.
+- Traces: `TRACE_LOG_ENABLED=true` writes one JSON file per request under `TRACE_LOG_DIR`
+  (`logs/traces/`), including plan/retrieval/stance-gate decisions. Credentials, cookies,
+  OAuth codes and Zhihu tokens are redacted recursively before writing; **user content
+  (quotes, article bodies) is still personal data** — enable traces only for diagnosis and
+  delete old files. The shipped default in `deploy/` production advice is `false`.
 - `logs/` is gitignored. Never copy traces into a public issue or commit.
 
 ---
 
-## 9. Upgrading a release
+## 10. Upgrade and rollback
 
 ```bash
+# Upgrade
 sudo systemctl stop fanzhesou
+sudo cp /opt/fanzhesou/fanzhesou-linux /opt/fanzhesou/fanzhesou-linux.bak   # keep the old one
 sudo install -m 0755 fanzhesou-linux.new /opt/fanzhesou/fanzhesou-linux
-# keep .env and logs; schema changes apply automatically at startup
 sudo systemctl start fanzhesou
-curl -s http://127.0.0.1:8080/api/v1/healthz | jq -r .version
+curl -s http://127.0.0.1:8080/api/v1/healthz | jq -r '.version + " " + .storage'
 ```
 
-Rollback is the same procedure with the previous binary; the schema is additive, so an
-older binary keeps working against a newer schema.
+```bash
+# Rollback: same procedure with the previous binary
+sudo systemctl stop fanzhesou
+sudo install -m 0755 /opt/fanzhesou/fanzhesou-linux.bak /opt/fanzhesou/fanzhesou-linux
+sudo systemctl start fanzhesou
+```
+
+The schema is additive, so an older binary keeps working against a newer schema. `.env`
+and `logs/` are untouched by an upgrade. If a release needs a frontend change, remember
+that `web/` is served from disk: copy it too, and keep the short asset TTL in mind.
 
 ---
 
-## 10. Troubleshooting
+## 11. Troubleshooting
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| Unit fails with a namespacing/`ReadWritePaths` error | `/opt/fanzhesou/logs` does not exist | `sudo mkdir -p /opt/fanzhesou/logs && sudo chown fanzhesou:fanzhesou /opt/fanzhesou/logs` |
+| Exits with `config: ...` on start | inline `#` comment in `.env`, bad DSN, or `COOKIE_SECURE=yes` style value | see §4; values are validated strictly, booleans accept `true/false/1/0/yes/no/on/off`. `invalid port "8080   # behind nginx"` is exactly an inline comment |
+| Exits with `unexpected character "\ufeff" in variable name` | `.env` saved with a UTF-8 BOM (PowerShell 5.1 / old Notepad on Windows) | re-save as UTF-8 without BOM, or create it on the server |
+| `/healthz` shows `storage:"memory"` | MySQL down, DSN wrong, or schema apply failed | fix MySQL; restart; data written meanwhile is gone |
+| `/healthz` shows `cache:"memory"` | Redis unreachable | check `REDIS_ADDR` / `REDIS_PASSWORD`; searches may re-bill |
 | UI shows cards only at the very end | nginx buffering the SSE stream | `proxy_buffering off` + `X-Accel-Buffering no` on the search location |
-| Search dies around 60–120s | default `proxy_read_timeout` | raise to `300s` on the SSE location |
-| Login redirects back with `oauth_state_invalid` | state cookie dropped | check `COOKIE_SECURE` matches the scheme (true behind HTTPS, false on plain HTTP) and that cookies are not stripped by another proxy |
-| Cookies not set at all | HTTPS in front, `COOKIE_SECURE=false` is fine, but `Secure` cookies over HTTP are ignored — the reverse | set `COOKIE_SECURE` to match the public scheme |
-| `mode:"demo"` answers with canned data | no DeepSeek key, or `ALLOW_DEMO_FALLBACK` swallowed a provider error | set `DEEPSEEK_API_KEY`, inspect the runtime log for `fallback` |
-| Every decision returns `402` | free quota / daily cap | raise `FREE_DECISION_QUOTA` / `DAILY_FREE_GLOBAL_CAP`, or sign in with a Zhihu account |
+| Stream dies around 60–120s | nginx default `proxy_read_timeout` (60s) **or the backend's own 120s `WriteTimeout`** | raise `proxy_read_timeout` to 300s; the app's 120s write deadline is compiled in, so a run longer than that is cut regardless of nginx |
+| SSE responses have two `Cache-Control` headers | someone re-added `add_header Cache-Control` next to the backend's own | let the backend set it; the shipped file has no such duplicate |
+| Login redirects back with `oauth_state_invalid` | state cookie dropped | `COOKIE_SECURE` must match the public scheme; check the redirect URI matches the console byte for byte |
+| `mode:"demo"` answers with canned data | no DeepSeek key, or `ALLOW_DEMO_FALLBACK` swallowed a provider error | set `DEEPSEEK_API_KEY`, check `/healthz` `.engine`, inspect the log for `fallback` |
+| Every decision returns `402` | free quota / daily cap | raise `FREE_DECISION_QUOTA` / `DAILY_FREE_GLOBAL_CAP`, or sign in with Zhihu |
 | `healthz` says Zhihu not configured | empty `ZHIHU_ACCESS_SECRET` | fill it; without it retrieval cannot run |
-| MySQL connection errors at startup | DSN/database missing | create DB/user per §4 and verify `MYSQL_DSN` |
+| Pages 404 but API works | `web/index.html` missing at `WEB_DIR` | copy `web/` into `/opt/fanzhesou` |
+| `nginx -t` fails on `http2` | old standalone `http2 on;` directive | use `listen 443 ssl http2;` as shipped |
+
+---
+
+## 12. Known gaps at v0.6.0 (read before a public launch)
+
+- **Provider credentials are the old, un-rotated set.** The DeepSeek key and the Zhihu
+  access secret used during v0.6.0 development were not rotated. Treat this as
+  **ACCEPTED RISK / NOT ROTATED** in the release notes: it is not a security PASS, and a
+  production host must be provisioned with freshly issued credentials, not the development
+  ones.
+- **Zhihu OAuth `AppID` / `AppKey` are not acquired yet.** Until they exist, the login
+  button stays disabled and only the anonymous free tier works. The switch is
+  configuration-only (§4), but it has not been exercised end to end against the real Zhihu
+  console in this release.
+- **No server has been provisioned, no DNS record created, no certificate issued.** §0 lists
+  exactly what is missing; the runbook is ready but unexecuted against a real host.
+- **The v0.6.0 binaries are baseline builds** from a dirty tree (`vcs.modified=true`).
+  Rebuild from the final commit and re-record `sha256sum` before publishing a release
+  artifact.
+- **The 120s write deadline is compiled in.** A decision run that streams for more than two
+  minutes will be cut by the backend itself. `proxy_read_timeout 300s` only removes the
+  *proxy* ceiling.
