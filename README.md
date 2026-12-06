@@ -4,14 +4,14 @@
 
 FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市定居等决定的 Web 应用。它不做种草总结，而是先判断这是“买不买”还是“二选一”，再问 2–3 个极速分流问题，然后双轨反搜：知乎找主观体验与暗坑，全网找参数、折价和政策。最后，你可以和“6 个月后已经后悔的自己”自由聊最多 10 轮，再决定劝退还是建档。
 
-> **v0.6.0 状态：QA PASS（2026-12-06 冷跑三用例 35/35 断言、合计 data API 13/16）。** 冻结点 `e3d03c1721a079bd96c4d49b10423161a419de89`（短 `e3d03c1`）；`results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`；三份 trace 的 `stance_gate.missing_count` 与 `gap_search.gate_stats.missing_count` 均为 **0**；零计费门禁 `go test -race`：**13 个有测试包 ok、3 个无测试文件、413 个顶层测试（409 PASS + 4 SKIP，0 FAIL）**、前端与 UI **380/0 + 617/0 + 418/0**、matrix **17/17** + security **13/13**、真实 UI cache probe（真 Chrome）**153/153**。双端二进制：linux `d36d566d…f2ffb`（11,157,656 B）、windows `15453194…4bd9a`（11,509,248 B），均 `vcs.modified=false`。**P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。** 真实内容质量有 5 条已披露的 P1 残余（见 `qa/v06/FINAL_QA.md` §8 第 12–16 条：N 卡第 4 卡极性反了、Case1 首卡条件句、Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须照写。`v0.6.0` tag 由 parent 在最终 docs commit 后创建。下方 v0.5 的 QA PASS 快照仍是上一个已签收版本。
+> **v0.6.0 状态：QA PASS（2026-12-06 冷跑三用例 35/35 断言、合计 data API 13/16）。** 冻结点 `e3d03c1721a079bd96c4d49b10423161a419de89`（短 `e3d03c1`）；`results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`；三份 trace 的 `stance_gate.missing_count` 与 `gap_search.gate_stats.missing_count` 均为 **0**；零计费门禁 `go test -race`：**13 个有测试包 ok、3 个无测试文件、413 个顶层测试（409 PASS + 4 SKIP，0 FAIL）**、前端与 UI **380/0 + 617/0 + 418/0**、matrix **17/17** + security **13/13**、真实 UI cache probe（真 Chrome）**153/153**。双端二进制：linux `d36d566d…f2ffb`（11,157,656 B）、windows `15453194…4bd9a`（11,509,248 B），均 `vcs.modified=false`。**P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。** 真实内容质量有 5 条已披露的 P1 残余（见 `qa/v06/FINAL_QA.md` §8 第 12–16 条：N 卡第 4 卡极性反了、Case1 首卡条件句、Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须照写。annotated `v0.6.0` 已创建，指向最终 docs commit。下方 v0.5 的 QA PASS 快照仍是上一个已签收版本。
 
 > **v0.5.0 状态：QA PASS（2026-12-06 冷跑两用例 341/341、合计新增 7/12）。** 后端 `/healthz` 报 `0.5.0`；compare 与 buy 均为真实冷跑：compare 196/196、4 新增、4 卡（2+2）、4 点（2+2）、2 摘要、2 分支；buy 138/138、3 新增、3 卡、3 点、1 摘要、单分支 `default`。零计费 static 161/0/0、selftest 71/0、browser 329/0、DOM self-test 14/0；web `check_static` 350/0、`smoke` 536/0。`v0.5.0` tag 由 parent 在本 docs commit 后创建。v0.4.0 已签收：annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`。下方 v0.4 章节只作历史记录；`202/0`、`246/0`、`322/272`、`11/16`、`18760ms` 等数字只属于 v0.4，不得当作 v0.5 证据。
 
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
 - 当前代码版本：`v0.6.0`（冻结点 commit `e3d03c1721a079bd96c4d49b10423161a419de89`；`/healthz` 返回 `0.6.0`、`storage=mysql`、`cache=redis`）
-- **v0.6.0：QA PASS**（三个真实用例 **35/35** 断言、合计 **13/16** 次 data API；`status=PASS`、`counts.fail=0`；`v0.6.0` tag 由 parent 在最终 docs commit 后创建）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段与 `qa/v06/FINAL_QA.md`、指标见 `docs/METRICS_REPORT.md` v0.6.0 段、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
+- **v0.6.0：QA PASS**（三个真实用例 **35/35** 断言、合计 **13/16** 次 data API；`status=PASS`、`counts.fail=0`；annotated `v0.6.0` 已创建，指向最终 docs commit）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段与 `qa/v06/FINAL_QA.md`、指标见 `docs/METRICS_REPORT.md` v0.6.0 段、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
 - **v0.5.0：QA PASS**（2026-12-06 冷跑两用例 341/341、合计新增 7/12）；`v0.5.0` tag **由 parent 在本 docs commit 后创建**；契约见下文与 `docs/api_contract.md` §v0.5，证据见 `docs/ACCEPTANCE_REPORT.md` v0.5 章节
 - v0.5 最终证据：compare **196/196**（真实冷跑，4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支）；buy **138/138**（真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default`）；合计 **341/341**、**7/12**。零计费 static **161/0/0**、selftest **71/0**、browser **329/0**、DOM **14/0**；web 350/0、smoke 536/0
 - 上一个已签收版本：`v0.4.0`（annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`；**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED**，owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）
@@ -58,7 +58,7 @@ v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子�
 | 零计费矩阵 / 安全扫描 | `run-all.ps1 -DryRun`；secret scan | **PASS**：matrix 17/17、security 13/13 |
 | UI cache probe（真实 Chrome，缓存回放） | 三例缓存复用：`done.zhihu_calls=0`、`llm_calls=0`、trace `cache_hit=true` | **PASS**：**153/153、0 fail**；1440/400 零溢出、截图 19 张；新增真实知乎调用 **0**（不计入 13/16 预算） |
 | P1 质量残余（真实内容质量） | N 卡第 4 卡极性反了 / Case1 首卡条件句 / Case3 第 4 点列表碎片 / A 卡摘要 overclaim / A 侧召回弱 | **已披露 5 条**，见 `qa/v06/FINAL_QA.md` §8 第 12–16 条；不阻断 35 条硬门签收，不得美化 |
-| `v0.6.0` tag | 由 parent 在最终 docs commit 后创建（annotated） | **待 parent 执行**（tag 不在本 commit 创建） |
+| `v0.6.0` tag | annotated `v0.6.0` 已创建，指向最终 docs commit | **已创建**（tag 不在本 commit 创建） |
 
 ### 3. 复跑与证据
 

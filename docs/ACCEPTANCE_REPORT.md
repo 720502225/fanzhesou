@@ -518,7 +518,7 @@ v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准
 
 ---
 
-## v0.6.0 验收（QA PASS，2026-12-06 冷跑；`v0.6.0` tag 由 parent 在本 docs commit 后创建）
+## v0.6.0 验收（QA PASS，2026-12-06 冷跑；annotated `v0.6.0` 已创建，指向最终 docs commit）
 
 > **状态：QA PASS。** 快照 2026-12-06 22:25–22:30（+08:00），`run_id=2026-12-06T14-25-52-464Z`，
 > 冻结点 commit `e3d03c1721a079bd96c4d49b10423161a419de89`（短 `e3d03c1`）。
@@ -529,7 +529,7 @@ v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准
 > 真实 UI cache probe（真 Chrome，缓存回放）**153/153 PASS、0 fail**，三例 `done.zhihu_calls=0`、
 > `llm_calls=0`、trace `cache_hit=true`，新增真实知乎调用 **0**（不计入 13/16）。
 > 双端二进制来自冻结点且 `vcs.modified=false`：linux `d36d566d…f2ffb`（11,157,656 B）、
-> windows `15453194…4bd9a`（11,509,248 B）。`v0.6.0` tag 由 parent 在本 docs commit 后创建。
+> windows `15453194…4bd9a`（11,509,248 B）。annotated `v0.6.0` 已创建，指向最终 docs commit。
 > P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
 > **P1 质量残余 5 条见 §4，发布说明必须披露，不得美化。**
 > v0.5 的 341/341、7/12、161/0/0、329/0、14/0、350/0、536/0 都是 v0.5 证据，
@@ -571,7 +571,7 @@ v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准
 | A17 | `gap_search_used` | 记录是否触发补搜（不要求为 false，要求如实记录） | **记录**：三例均 `false`（无补搜、无 repair） | `cases[].gap_search_used` |
 | A18 | 每次 search 的 trace | 三份 trace 的 sha256 都在结果 JSON 里，文件已复制到 `qa/v06/evidence/traces/` | **PASS**：三份 sha256 已记录（`0556ebd0…`、`3b8bceb3…`、`e5a650eb…`），**已归档 3/3** | `cases[].trace_file` / `.trace_sha256` |
 
-### 3. 验收门（全部满足；`v0.6.0` tag 由 parent 在本 docs commit 后创建）
+### 3. 验收门（全部满足；annotated `v0.6.0` 已创建，指向最终 docs commit）
 
 | # | 门 | 状态 | 判据 |
 |---|---|---|---|
@@ -582,7 +582,7 @@ v0.2 验收报告保留在上文；v0.3 的独立 QA 与指标以新文档为准
 | G5 | trace 保存 | **PASS** | 三份 trace 已归档 `qa/v06/evidence/traces/`，sha256 与结果 JSON 一致（3/3） |
 | G6 | 零成本前端/UI | **PASS** | `check_static` **380/0**、`smoke` **617/0**、`browser-v06.mjs` **418/0**（全部 mock，0 外部请求）；matrix **17/17**、security **13/13**；真实 UI cache probe（真 Chrome）**153/153、0 fail**、`done.zhihu_calls=0`、`llm_calls=0`、trace `cache_hit=true`、0 console/page error、1440/400 零溢出、截图 19 张 |
 | G7 | 文档回填 | **PASS** | 本文件与 `docs/METRICS_REPORT.md` 的 v0.6.0 段落已无占位符，数字与结果 JSON 一致；P1 残余已披露 |
-| G8 | `v0.6.0` tag | **待 parent 执行** | 由 parent 在**最终 docs commit 之后**创建（annotated tag），指向包含最终数字的 commit |
+| G8 | `v0.6.0` tag | **PASS** | annotated `v0.6.0` 已创建，指向最终 docs commit（含最终数字） |
 
 ### 4. P1 质量残余（真实内容质量限制，必须披露，不得写成“已解决”）
 
@@ -624,6 +624,6 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 ```
 
 **签收结论：v0.6.0 QA PASS（35/35、13/16，三用例均真实冷跑；UI cache probe 153/153）。**
-`v0.6.0` tag 由 parent 在本 docs commit 后创建。
+annotated `v0.6.0` 已创建，指向最终 docs commit。
 P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS；
 P1 质量残余 5 条（§4）随发布说明一并披露。

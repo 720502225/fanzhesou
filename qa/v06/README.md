@@ -239,7 +239,7 @@ node web\tests\smoke.mjs                        # 617 checks passed / 0 failed�
 
 ## 10. 相关文档
 
-- `docs/RELEASE_CHECKLIST_v0.6.md` — v0.6.0 发布清单（commit / tag 由 parent 执行）
+- `docs/RELEASE_CHECKLIST_v0.6.md` — v0.6.0 发布清单（annotated `v0.6.0` 已创建，指向最终 docs commit）
 - `docs/ACCEPTANCE_REPORT.md` — v0.6.0 QA PASS 段落（35/35、13/16、3 用例 5/4/5 卡点）
 - `docs/METRICS_REPORT.md` — v0.6.0 段落（要引用的 trace 字段清单）
 - `qa/v05/README.md` — v0.5 的零计费 gate 与两用例历史（历史，不是 v0.6 证据）

@@ -354,4 +354,4 @@ sha256sum logs/traces/20261206_142615_search_1d6435d6-cd58-4839-9ed8-d0e3ddb7e25
 - [x] §8 十六条逐条表态（11 条残余风险 + 5 条 P1；含 120s 上限实测最大 8997ms、repair 未触发、UI probe 已闭合（153/153、0 新增调用））。
 - [x] §10 证据文件路径已核对；`qa/v06/evidence/` 仍被 gitignore。
 - [x] 全文无 v0.5 / v0.4 数字冒充 v0.6；无预填 PASS；无真实 UGC 引文。
-- [ ] `v0.6.0` tag：由 parent 在最终 docs commit 之后创建（annotated），本文件不代替该动作。
+- [x] `v0.6.0` tag：annotated `v0.6.0` 已创建，指向最终 docs commit。

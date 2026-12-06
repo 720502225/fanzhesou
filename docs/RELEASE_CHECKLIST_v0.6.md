@@ -1,4 +1,4 @@
-# FanZheSou v0.6.0 发布清单（QA PASS，2026-12-06 冷跑；`v0.6.0` tag 由 parent 在 docs commit 后创建）
+# FanZheSou v0.6.0 发布清单（QA PASS，2026-12-06 冷跑；annotated `v0.6.0` 已创建）
 
 > **状态：QA PASS（with P1 content-quality limitations）。** 三个真实用例冷跑通过：
 > `results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`、合计 data API **13/16**
@@ -70,7 +70,7 @@
 - [x] 没有顺手把 v0.5 的 341/341、7/12、161/0、329/0 写成 v0.6 证据。
 - [x] `git status --short` 只包含本次 v0.6 改动 + 本次 docs；没有 `.env`、没有
       `qa/v06/evidence/`、没有 `logs/`。
-- [ ] `v0.6.0` tag 待 Release 执行：由 parent 在**最终 docs commit 之后**创建（已记录；本清单不含 tag 操作结果）。
+- [x] `v0.6.0` tag 已创建：annotated `v0.6.0` 指向最终 docs commit（不 push）。
 
 ## 4. 要提交的文件（当前只剩 docs / QA 文档）
 
@@ -197,7 +197,7 @@ git push origin master --follow-tags
 
 ## 7. 发布后检查
 
-- [ ] `git tag --list v0.6.0` 有且仅有 `v0.6.0`；`git rev-parse v0.6.0^{commit}` == `git rev-parse HEAD`。
+- [x] `git tag --list v0.6.0` 有且仅有 `v0.6.0`；`git rev-parse v0.6.0^{commit}` == `git rev-parse HEAD`（已核验）。
 - [ ] `/healthz` 返回 `0.6.0`。
 - [ ] 发布说明包含：三用例真实数字、`data_api_calls ≤16`、`stance_gate.missing_count=0`、
       零成本（go vet/test -race、node --check、web 380/0、617/0）；
