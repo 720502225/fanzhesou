@@ -263,6 +263,15 @@ func summarySentenceCount(value string) int {
 	return count
 }
 
+func v04TestCandidateTwoSentences(contentID, option, first, second string) search.Candidate {
+	candidate := v04TestCandidate(contentID, option, first)
+	candidate.Sentences = []search.SplitSentence{
+		{ID: "S1", Text: first},
+		{ID: "S2", Text: second},
+	}
+	return candidate
+}
+
 // TestFinalizeBuildPerArticleCapAfterThirdSourceAppears is the repair/gap
 // regression: the first pass legitimately kept two cards from one source while
 // only two sources existed; a later round adds a third source. The final result
@@ -271,18 +280,20 @@ func summarySentenceCount(value string) int {
 func TestFinalizeBuildPerArticleCapAfterThirdSourceAppears(t *testing.T) {
 	plan := v04TestComparePlan()
 	pool := search.BuildAtomicPool([]search.Candidate{
-		v04TestCandidate("a1", "A卡", "A卡更新驱动后黑屏，折腾了两天，售后也不管。"),
-		v04TestCandidate("a1b", "A卡", "A卡光追性能弱，开 FSR 后画质糊。"),
+		v04TestCandidateTwoSentences("a1", "A卡",
+			"A卡更新驱动后黑屏，折腾了两天，售后也不管。",
+			"A卡光追性能弱，开 FSR 后画质糊。"),
 		v04TestCandidate("a2", "A卡", "A卡驱动折腾，最后换回 N 卡。"),
 		v04TestCandidate("n1", "N卡", "N卡同价位只有 8G 显存，新游戏一开材质就爆显存。"),
 	})
-	// The second A card's source (P1) was allowed two cards when only P1/P2 were
-	// present; P3 (the repair-side N卡 article) makes three distinct sources.
+	// P1 has two valid sentences (S1/S2). Before the third N卡 source appears,
+	// its two points would both become cards; after P3 exists, the final cap must
+	// keep only one of them.
 	accepted := level1Result{Points: []generatedPoint{
 		{ID: "p1", Option: "A卡", Title: "驱动黑屏", Detail: "A卡更新驱动黑屏 [1]。", EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
 		{ID: "p2", Option: "A卡", Title: "光追画质", Detail: "A卡光追弱 [2]。", EvidenceIDs: []string{"P1_S2"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
 		{ID: "p3", Option: "A卡", Title: "换回 N卡", Detail: "A卡驱动折腾 [3]。", EvidenceIDs: []string{"P2_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
-		{ID: "p4", Option: "N卡", Title: "显存爆了", Detail: "N卡显存容易爆 [4]。", EvidenceIDs: []string{"P4_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
+		{ID: "p4", Option: "N卡", Title: "显存爆了", Detail: "N卡显存容易爆 [4]。", EvidenceIDs: []string{"P3_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
 	}}
 	cards, points, _, _, _ := finalizeBuild(plan, accepted, pool, time.Now(), model.VerificationStats{})
 	perSource := map[string]int{}
@@ -326,8 +337,9 @@ func TestFinalizeBuildPerArticleCapAfterThirdSourceAppears(t *testing.T) {
 func TestFinalizeBuildPerArticleCapBuyGapAppend(t *testing.T) {
 	plan := QueryPlan{Mode: "buy_or_not", CoreEntity: "扫地机器人"}
 	pool := search.BuildAtomicPool([]search.Candidate{
-		v04TestCandidate("a1", "", "买回来没多久就闲置，转手折价不少。"),
-		v04TestCandidate("a1b", "", "清理和耗材比想象中费时间。"),
+		v04TestCandidateTwoSentences("a1", "",
+			"买回来没多久就闲置，转手折价不少。",
+			"清理和耗材比想象中费时间。"),
 		v04TestCandidate("a2", "", "噪音大，晚上不敢开。"),
 		v04TestCandidate("g1", "", "维修要自己掏钱，售后还拖。"),
 	})
@@ -335,7 +347,7 @@ func TestFinalizeBuildPerArticleCapBuyGapAppend(t *testing.T) {
 		{ID: "p1", Title: "闲置吃灰", Detail: "买回来闲置 [1]。", EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "r"},
 		{ID: "p2", Title: "清理耗材", Detail: "清理费时间 [2]。", EvidenceIDs: []string{"P1_S2"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "r"},
 		{ID: "p3", Title: "噪音", Detail: "噪音大 [3]。", EvidenceIDs: []string{"P2_S1"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "r"},
-		{ID: "p4", Title: "售后维修", Detail: "售后拖 [4]。", EvidenceIDs: []string{"P4_S1"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "r"},
+		{ID: "p4", Title: "售后维修", Detail: "售后拖 [4]。", EvidenceIDs: []string{"P3_S1"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "r"},
 	}}
 	cards, _, _, _, _ := finalizeBuild(plan, accepted, pool, time.Now(), model.VerificationStats{})
 	perSource := map[string]int{}

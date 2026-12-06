@@ -1055,6 +1055,25 @@ func orderPointsForBuild(plan QueryPlan, points []generatedPoint) []generatedPoi
 	return append(out, remaining...)
 }
 
+// atomicIndexFirst builds the finalize index with first-wins semantics. Normal
+// search pools are unique (gap/repair append use R1/R2 prefixes), but if a
+// duplicate ID ever reaches finalize, the last copy must not silently overwrite
+// the card an earlier claim cites.
+func atomicIndexFirst(pool []search.AtomicSentence) map[string]search.AtomicSentence {
+	out := make(map[string]search.AtomicSentence, len(pool))
+	for _, sentence := range pool {
+		id := strings.ToUpper(strings.TrimSpace(sentence.ID))
+		if id == "" {
+			continue
+		}
+		if _, exists := out[id]; exists {
+			continue
+		}
+		out[id] = sentence
+	}
+	return out
+}
+
 // finalPerSourceLimit is the card budget for one source article: one card once
 // three or more distinct sources are eligible, two while only one or two sources
 // survived. It mirrors the stance-merge sparse cap but is computed on the final
@@ -1122,7 +1141,7 @@ func finalizeBuild(
 	now time.Time,
 	stats model.VerificationStats,
 ) ([]model.EvidenceCard, []model.RegretPoint, []model.OptionRegret, string, model.VerificationStats) {
-	index := search.AtomicByID(pool)
+	index := atomicIndexFirst(pool)
 	// Final provenance gate: gap-round claims were added after the verifier, so
 	// every claim is re-checked against the exact sentences it cites before any
 	// card reaches the client.

@@ -100,6 +100,31 @@ func v04GenerationJSON(user string) string {
 	return string(data)
 }
 
+// staleNCardRepairGenerationJSON is the first-pass generator fixture for the
+// repair test: it answers with an A卡 point but writes an explicitly stale top
+// and N卡 option summary ("候选句没有直接给出N卡…") before repair. Repair must
+// clear both instead of keeping copy that contradicts the new N卡 card.
+func staleNCardRepairGenerationJSON(user string) string {
+	ids := uniquePattern(user, `P[0-9]+_[SC][0-9]+`, 1)
+	points := make([]map[string]any, 0, 1)
+	if len(ids) > 0 {
+		points = append(points, map[string]any{
+			"id": "p1", "option": "A卡", "title": "驱动代价",
+			"detail":         "原句提到A卡更新驱动后黑屏，折腾了两天。",
+			"evidence_ids":   []string{ids[0]},
+			"support_reason": "原句直接描述了A卡的驱动代价。",
+			"user_match":     "hit", "match_reason": "你主要玩光追3A",
+		})
+	}
+	const stale = "候选句没有直接给出N卡的使用经历，暂时无法判断N卡。"
+	data, _ := json.Marshal(map[string]any{
+		"points":           points,
+		"summary":          "A卡的驱动代价能确认；" + stale,
+		"option_summaries": map[string]string{"A卡": "A卡的驱动和光追代价需要核对。", "N卡": stale},
+	})
+	return string(data)
+}
+
 func v04VerifierJSON(user string) string {
 	ids := uniquePattern(user, `id="([^"]+)"`, 30)
 	checks := make([]map[string]any, 0, len(ids))
@@ -615,7 +640,7 @@ func TestCompareRepairAddsMissingSideWithOneNewSearch(t *testing.T) {
 		case strings.Contains(system, "立场判定器"):
 			return stanceGateJSON(user)
 		case strings.Contains(system, "证据生成器"):
-			return v04GenerationJSON(user)
+			return staleNCardRepairGenerationJSON(user)
 		case strings.Contains(system, "语义核验器"):
 			return v04VerifierJSON(user)
 		default:
@@ -673,6 +698,12 @@ func TestCompareRepairAddsMissingSideWithOneNewSearch(t *testing.T) {
 			t.Fatalf("summary kept the stale pre-repair claim %q: %q", stale, result.Summary)
 		}
 	}
+	if strings.Contains(result.Summary, "候选句没有直接给出N卡") {
+		t.Fatalf("summary kept the exact stale N卡 fixture: %q", result.Summary)
+	}
+	if !strings.Contains(result.Summary, "N卡") {
+		t.Fatalf("repaired summary does not cover the N卡 side: %q", result.Summary)
+	}
 	nSummary := ""
 	for _, option := range result.OptionRegrets {
 		if option.Option.Label != "N卡" {
@@ -682,6 +713,12 @@ func TestCompareRepairAddsMissingSideWithOneNewSearch(t *testing.T) {
 	}
 	if strings.TrimSpace(nSummary) == "" {
 		t.Fatalf("N卡 option summary is empty after repair: %+v", result.OptionRegrets)
+	}
+	if strings.Contains(nSummary, "候选句没有直接给出N卡") {
+		t.Fatalf("N卡 option summary kept the exact stale fixture: %q", nSummary)
+	}
+	if !containsAny(nSummary, []string{"供电", "显存", "硬伤"}) {
+		t.Fatalf("N卡 option summary does not cover the repaired N卡 angle: %q", nSummary)
 	}
 	for _, stale := range []string{"没有", "暂无", "未找到", "无法判断"} {
 		if strings.Contains(nSummary, stale) {

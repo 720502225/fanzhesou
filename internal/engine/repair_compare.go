@@ -296,6 +296,23 @@ func (s *Service) repairCompareCoverage(
 	}
 	var extraSentences []search.AtomicSentence
 	var extraPoints []generatedPoint
+	poolIDs := map[string]bool{}
+	for _, sentence := range gatedPool {
+		poolIDs[strings.ToUpper(strings.TrimSpace(sentence.ID))] = true
+	}
+	addRepairSentences := func(sentences []search.AtomicSentence) {
+		for _, sentence := range sentences {
+			id := strings.ToUpper(strings.TrimSpace(sentence.ID))
+			if id == "" || poolIDs[id] {
+				// A pool-side repair sentence may already be in the first-pass
+				// gated pool (gate kept it but no card used it). Never append the
+				// same ID twice: AtomicByID keeps only the last copy.
+				continue
+			}
+			poolIDs[id] = true
+			extraSentences = append(extraSentences, sentence)
+		}
+	}
 	searches := 0
 	focusCtx := ctx
 	if searchTraceFrom(ctx) != nil {
@@ -313,7 +330,7 @@ func (s *Service) repairCompareCoverage(
 				report.Skipped = append(report.Skipped, fmt.Sprintf("选项 %s 首轮候选补判失败：%v", option.Label, err))
 			}
 			if len(kept) > 0 {
-				extraSentences = append(extraSentences, kept...)
+				addRepairSentences(kept)
 				extraPoints = append(extraPoints, repairPointsFromSentences(plan, kept, now, len(extraPoints))...)
 				continue
 			}
@@ -344,6 +361,12 @@ func (s *Service) repairCompareCoverage(
 			continue
 		}
 		fresh := search.BuildAtomicPool(search.BuildCandidates(sourceItemsV04(items, plan, decision.DecisionText)))
+		// BuildAtomicPool always starts at P1. Without a per-round prefix, a
+		// supplement sentence P1_S1 would overwrite the first pass's P1_S1 in the
+		// combined pool (AtomicByID keeps the last copy), so an A卡 point could
+		// cite the N卡 repair quote. Prefix every supplement sentence first; R1/R2
+		// keep two missing-side searches apart as well.
+		fresh = prefixAtomicPool(fresh, "R"+strconv.Itoa(searches))
 		candidates = repairSideCandidates(plan, fresh, option)
 		if len(candidates) == 0 {
 			continue
@@ -356,7 +379,7 @@ func (s *Service) repairCompareCoverage(
 			continue
 		}
 		if len(kept) > 0 {
-			extraSentences = append(extraSentences, kept...)
+			addRepairSentences(kept)
 			extraPoints = append(extraPoints, repairPointsFromSentences(plan, kept, now, len(extraPoints))...)
 		}
 	}
