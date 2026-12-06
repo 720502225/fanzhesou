@@ -12,7 +12,7 @@ const MOCK_MAX_DECISIONS = 12;
 const MOCK_MAX_FEEDBACK = 40;
 const realFetch = window.fetch.bind(window);
 
-const QUOTA_MESSAGE = '2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用';
+const QUOTA_MESSAGE = '免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度';
 
 const SEED_CARDS = [
   {

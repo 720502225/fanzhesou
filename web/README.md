@@ -72,8 +72,8 @@ Chat SSE: `meta`, `token` (streamed into the assistant bubble), `done` (`round`,
 - Key is stored only in `localStorage['fzs.deepseekKey']`.
 - Key is sent **only** as the `X-DeepSeek-Key` request header. It is never put in a URL, POST body, cookie or log.
 - The dialog uses a password input, masks saved key, and can clear it.
-- Header quota chip shows `免费 n/2` or `BYOK · 无限` from `/api/v1/quota/me`.
-- A 402 before SSE opens the quota dialog using the server message; after saving a key the user can retry the same decision.
+- Header quota chip shows `免费 n/2` or `自带 Key · 不占免费次数` from `/api/v1/quota/me`.
+- A 402 before SSE opens the quota dialog using the server message; after saving a key the user can retry the same decision. DeepSeek cost is billed to the user's own account; Zhihu retrieval keeps using the site quota for both anonymous and logged-in users (BYOK only replaces the DeepSeek key).
 - First name/avatar from `/auth/me`; if OAuth is disabled the chip degrades to `免登录畅玩`. Logged-in chip opens an account dialog with logout.
 
 ## Split reader and sidecar window
@@ -92,7 +92,7 @@ Chat SSE: `meta`, `token` (streamed into the assistant bubble), `done` (`round`,
 Use only for UI review and automated smoke:
 
 - `?mock=1` — shows a fixed, non-disguised demo banner; all `/api/v1` calls are intercepted locally; no external requests.
-- `?mock=1&quota=0` — starts with exhausted free quota; first search returns 402, saving a key switches to BYOK and lets the same decision retry.
+- `?mock=1&quota=0` — starts with exhausted free quota; first search returns 402, saving a key switches to 自带 Key and lets the same decision retry.
 - `?mock=1&hotfail=1` — hot list degrades to evergreen cards.
 - `?mock=1&oauth=1&logged=1` — shows the logged-in chip (demo account).
 - Mock decisions/feedback/quota live in `sessionStorage['fzs.mock.server.v1']`; clear the tab to reset.

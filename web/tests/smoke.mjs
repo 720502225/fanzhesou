@@ -1274,7 +1274,7 @@ async function runQuota402(browser, base) {
   await page.click('#clarify-submit');
   await page.waitForSelector('#quota-dialog[open]', { timeout: 20000 });
   const quotaCopy = (await page.locator('#quota-message').textContent()).trim();
-  check(quotaCopy === '2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用', '402 dialog uses the canonical quota message');
+  check(quotaCopy === '免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度', '402 dialog uses the canonical quota message');
   await screenshot(page, '11-quota-402-1440.png');
 
   await page.click('#quota-open-key');
@@ -1282,7 +1282,7 @@ async function runQuota402(browser, base) {
   await screenshot(page, '12-key-dialog-1440.png');
   await page.fill('#key-input', 'sk-mock-smoke-1234567890');
   await page.click('#key-save');
-  await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'), null, {
+  await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('自带 Key'), null, {
     timeout: 10000,
   });
   check(
@@ -1308,7 +1308,7 @@ async function runQuota402(browser, base) {
   );
   await assertTopSummary(page, '1440 BYOK search', [{ includes: '主刷' }]);
   await assertQuoteCards(page, '1440 BYOK search');
-  check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'quota chip switches to BYOK');
+  check((await page.locator('#quota-chip').textContent()).includes('自带 Key'), 'quota chip switches to 自带 Key');
   await screenshot(page, '13-byok-search-1440.png');
 
   const log = await page.evaluate(() =>
@@ -1570,8 +1570,14 @@ async function runWelcome(browser, base) {
   check((await page.locator('#welcome-key-input').getAttribute('type')) === 'password', 'welcome key input is a password field');
   check((await page.locator('#welcome-key-input').getAttribute('placeholder')) === 'sk-...', 'welcome key placeholder is sk-...');
   check(
-    ((await page.locator('#welcome-key-save').textContent()) || '').trim() === '保存 Key（不限次数使用）',
+    ((await page.locator('#welcome-key-save').textContent()) || '').trim() === '保存 Key（不占免费次数）',
     'welcome key save copy is exact',
+  );
+  const disclosure = '匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。';
+  check(
+    ((await page.locator('#welcome-dialog').textContent()) || '').includes(disclosure) &&
+      ((await page.locator('#key-dialog').textContent()) || '').includes(disclosure),
+    'welcome and key dialogs disclose the zhihu quota scope',
   );
   check(
     ((await page.locator('#welcome-free').textContent()) || '').trim() === '暂不配置，先免费体验 2 次 →',
@@ -1627,11 +1633,11 @@ async function runWelcome(browser, base) {
     'saving via welcome updates the topbar key button',
   );
   await page.waitForFunction(
-    () => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'),
+    () => (document.querySelector('#quota-chip') || {}).textContent?.includes('自带 Key'),
     null,
     { timeout: 10000 },
   );
-  check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'saved key switches the quota chip to BYOK');
+  check((await page.locator('#quota-chip').textContent()).includes('自带 Key'), 'saved key switches the quota chip to 自带 Key');
 
   await page.click('#welcome-button');
   await page.waitForSelector('#welcome-dialog[open]', { timeout: 5000 });

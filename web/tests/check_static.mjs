@@ -255,7 +255,12 @@ for (const event of ['meta', 'stage', 'dataset', 'evidence', 'regret', 'exit_cos
 }
 check(/free_quota_exceeded/.test(files.app), '402 quota code handled');
 check(/402/.test(files.app), 'HTTP 402 path exists');
-check(files.app.includes('2 次免费体验已用完'), 'canonical quota message is present');
+check(
+  files.app.includes('免费体验已用完') &&
+    files.app.includes('不占免费次数') &&
+    files.app.includes('知乎检索仍使用站方额度'),
+  'canonical quota message is present',
+);
 check(/credentials: 'same-origin'/.test(files.app), 'anonymous cookie identity uses same-origin credentials');
 check(/AbortController/.test(files.app), 'AbortController used for cancellation');
 check(/abortSearch|abortChat/.test(files.app), 'abort cleanup helpers exist');
@@ -728,8 +733,16 @@ check(
   'welcome key input is a password field with the sk-... placeholder',
 );
 check(
-  /id="welcome-key-save"[^>]*>保存 Key（不限次数使用）</.test(files.html),
+  /id="welcome-key-save"[^>]*>保存 Key（不占免费次数）</.test(files.html),
   'welcome key save copy is exact',
+);
+check(
+  (files.html.match(/匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。/g) || []).length >= 2,
+  'welcome and key dialogs disclose the zhihu quota scope',
+);
+check(
+  !/不限次数|BYOK · 无限|继续无限使用/.test(files.app + files.html + files.mock),
+  'no unlimited/BYOK-unlimited wording in web sources',
 );
 check(
   /id="welcome-free"[^>]*>暂不配置，先免费体验 2 次 →</.test(files.html),

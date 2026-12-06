@@ -15,7 +15,7 @@ const SIDECAR_NAME = 'fanzhesou_zhihu_sidecar';
 const SOURCE_SIDECAR_NAME = 'fanzhesou_source_sidecar';
 const SIDECAR_LABEL_ZHIHU = '在右侧附属窗口打开知乎原页（保持登录态）';
 const SIDECAR_LABEL_SOURCE = '在右侧附属窗口打开原文';
-const FALLBACK_QUOTA_MESSAGE = '2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用';
+const FALLBACK_QUOTA_MESSAGE = '免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度';
 const ZHI_NU_QUESTION_RE = /^https?:\/\/(?:www\.)?zhihu\.com\/question\/\d+(?:\/answer\/\d+)?\/?(?:\?[^\s#]*)?(?:#[^\s]*)?$/i;
 const STORAGE = {
   key: 'fzs.deepseekKey',
@@ -1184,7 +1184,7 @@ function renderQuotaChip() {
   const quota = state.quota || {};
   let label;
   if (quota.mode === 'byok') {
-    label = 'BYOK · 无限';
+    label = '自带 Key · 不占免费次数';
   } else {
     const remaining = Number.isFinite(Number(quota.remaining)) ? Number(quota.remaining) : 0;
     const limit = Number.isFinite(Number(quota.limit)) ? Number(quota.limit) : 2;

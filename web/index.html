@@ -129,6 +129,7 @@
         <button id="key-reveal" class="key-reveal" type="button" aria-label="显示或隐藏 Key" aria-pressed="false">显示</button>
       </div>
       <p id="key-hint" class="field-hint">只存在这台设备上，可随时清除。建议使用单独的、有额度限制的 Key。</p>
+      <p class="field-hint key-scope-disclosure">匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。</p>
       <p id="key-dialog-status" class="key-status" role="status" aria-live="polite"></p>
       <div class="dialog-actions">
         <button id="key-clear" class="btn btn-quiet" type="button">清除 Key</button>
@@ -145,7 +146,7 @@
         <h2 id="quota-dialog-title" class="dialog-title">免费次数用完了</h2>
         <button id="quota-close" class="icon-btn" type="button" aria-label="关闭额度提示">×</button>
       </div>
-      <p id="quota-message" class="dialog-copy">2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用</p>
+      <p id="quota-message" class="dialog-copy">免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度</p>
       <ul class="quota-points">
         <li>Key 只保存在本机浏览器，服务端只用于本次转发。</li>
         <li>只通过请求头发送，不写进链接、Cookie 或请求体。</li>
@@ -191,7 +192,7 @@
       <section class="welcome-section" aria-labelledby="welcome-section-key">
         <div class="welcome-section-head">
           <h3 id="welcome-section-key" class="welcome-section-title">B · DeepSeek Key</h3>
-          <span class="welcome-section-note">可选，不限次数</span>
+          <span class="welcome-section-note">可选，不占免费次数</span>
         </div>
         <label class="field-label welcome-key-label" for="welcome-key-input">DeepSeek API Key</label>
         <div class="key-input-wrap">
@@ -199,11 +200,12 @@
           <button id="welcome-key-reveal" class="key-reveal" type="button" aria-label="显示或隐藏 Key" aria-pressed="false">显示</button>
         </div>
         <p id="welcome-key-hint" class="field-hint">只保存在这台浏览器的 localStorage，只通过 <code class="mono">X-DeepSeek-Key</code> 请求头发送，不会写进服务器日志或数据库。</p>
-        <button id="welcome-key-save" class="btn btn-quiet welcome-key-save" type="button">保存 Key（不限次数使用）</button>
+        <button id="welcome-key-save" class="btn btn-quiet welcome-key-save" type="button">保存 Key（不占免费次数）</button>
         <p id="welcome-key-status" class="key-status" role="status" aria-live="polite"></p>
       </section>
 
       <div class="welcome-free-wrap">
+        <p class="welcome-fine welcome-disclosure">匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。</p>
         <button id="welcome-free" class="welcome-free" type="button">暂不配置，先免费体验 2 次 →</button>
         <p class="welcome-fine">免费体验按新的决定计数；查看档案与填写反馈不消耗额度。</p>
       </div>
