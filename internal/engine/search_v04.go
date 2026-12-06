@@ -31,10 +31,20 @@ type retrievalOutcomeV04 struct {
 }
 
 type funnelResultV04 struct {
-	result     model.SearchResult
-	first      model.SearchResult
-	firstCards int
-	gapUsed    bool
+	result model.SearchResult
+	first  model.SearchResult
+	// gapUsed is true only when the incremental round actually added a card or
+	// regret point to the first pass. A gap search that spent queries but
+	// contributed nothing keeps it false, so neither the SSE flow nor
+	// verification.gap_search_used claims an increment that never happened.
+	gapUsed bool
+	// gapSearched records that the gap queries did reach Zhihu even when they
+	// added nothing; it only drives progress copy and diagnostics.
+	gapSearched bool
+	gapCalls    int
+	// gapGateStats is the second (gap-round) stance-gate pass. It is reported in
+	// the verify stage detail instead of being computed and discarded.
+	gapGateStats stanceStats
 }
 
 type planEvent struct {
@@ -73,7 +83,6 @@ func (s *Service) runFunnelV04(
 	decision *model.Decision,
 	answers []model.ClarifyAnswer,
 	plan QueryPlan,
-	dataset model.DatasetStats,
 	now time.Time,
 	byokKey string,
 	emit func(event string, data any),
@@ -84,30 +93,47 @@ func (s *Service) runFunnelV04(
 	}
 	candidates := search.BuildCandidates(sourceItemsV04(outcome.items, plan, decision.DecisionText))
 	if len(candidates) == 0 {
-		empty := emptySearchResult(decision.ID, dataset, now)
+		empty := emptySearchResult(decision.ID, now)
 		return &funnelResultV04{result: empty, first: empty}, nil
 	}
 	pool := search.BuildAtomicPool(candidates)
-	emitStage(emit, "compose", "running", "整理后悔点与反悔代价", fmt.Sprintf("%d 个来源 / %d 个原子句", len(candidates), len(pool)))
-
+	rawPoolCount := len(pool)
 	llmCalls := 0
+	gatedPool, gateStats, gateCalls, gateErr := s.gateSemanticPool(ctx, decision, plan, pool, byokKey)
+	llmCalls += gateCalls
+	if gateErr != nil || len(gatedPool) == 0 {
+		// The stance gate is a hard door in v0.5. If it is unavailable or rejects
+		// everything, return an honest empty result rather than bypassing it with
+		// definitions, study advice or neutral introductions.
+		empty := emptySearchResult(decision.ID, now)
+		if gateErr != nil {
+			empty.Degraded = true
+		}
+		return &funnelResultV04{result: empty, first: empty}, nil
+	}
+	pool = gatedPool
+	// The first pass spends exactly one batch gate call. gateStats is surfaced
+	// here (judged/kept/dropped) rather than computed and thrown away; the only
+	// possible second batch is the bounded gap-round gate below.
+	emitStage(emit, "compose", "running", "整理后悔点", fmt.Sprintf("%d 个来源 / %d 个原子句（%s）", len(candidates), rawPoolCount, stanceGateDetail(gateStats)))
+
 	degraded := false
-	payload, calls, err := s.generateClaims(ctx, decision, answers, plan, pool, dataset, byokKey, nil)
+	payload, calls, err := s.generateClaims(ctx, decision, answers, plan, pool, byokKey, nil)
 	llmCalls += calls
 	if err != nil || len(payload.Points) == 0 {
 		degraded = true
-		payload = deterministicGeneration(plan, pool, dataset)
+		payload = deterministicGeneration(plan, pool)
 	}
 	level1 := level1Filter(payload, plan, pool)
-	if len(level1.Points) == 0 && len(level1.Costs) == 0 {
+	if len(level1.Points) == 0 {
 		degraded = true
-		payload = deterministicGeneration(plan, pool, dataset)
+		payload = deterministicGeneration(plan, pool)
 		level1 = level1Filter(payload, plan, pool)
 	}
-	// A model may under-fill one side of a comparison even though the pool
-	// already has valid sentences for it. Fill from the same atomic pool before
-	// spending a补搜 call; these points still go through both verifier levels.
-	level1 = fillMissingPoints(plan, pool, level1)
+	// A model may under-fill one side of a comparison. v0.5 deliberately does
+	// NOT backfill points from the pool: every card must pass the batch semantic
+	// stance gate, so an under-filled option stays under-filled rather than
+	// shipping a definition, study tip or neutral introduction as a "regret".
 	stats := level1.Stats
 	accepted := level1
 	verifierQueries := []string(nil)
@@ -116,7 +142,7 @@ func (s *Service) runFunnelV04(
 		llmCalls += verifyCalls
 		if verifyErr != nil {
 			degraded = true
-			stats.Supported = len(level1.Points) + len(level1.Costs)
+			stats.Supported = len(level1.Points)
 		} else {
 			accepted = verified
 			verifierQueries = gaps
@@ -124,31 +150,23 @@ func (s *Service) runFunnelV04(
 		}
 	} else {
 		degraded = true
-		stats.Supported = len(level1.Points) + len(level1.Costs)
+		stats.Supported = len(level1.Points)
 	}
-	// Post-verification top-up: if a verifier row omission dropped the only N卡
-	// point, refill it deterministically from the same atomic pool. The fill
-	// points are exact quotes, so they do not need another semantic pass.
-	beforeFill := len(accepted.Points)
-	accepted = fillMissingPoints(plan, pool, accepted)
-	if added := len(accepted.Points) - beforeFill; added > 0 {
-		stats.Supported += added
-	}
-	accepted = backfillCosts(plan, accepted, search.AtomicByID(pool))
-
-	cards, points, cost, optionRegrets, summary, stats := finalizeBuild(plan, accepted, pool, dataset, now, stats)
-	first := buildResult(decision.ID, plan, dataset, cards, points, cost, optionRegrets, summary, stats, now, outcome, llmCalls, degraded)
+	cards, points, optionRegrets, summary, stats := finalizeBuild(plan, accepted, pool, now, stats)
+	first := buildResult(decision.ID, plan, cards, points, optionRegrets, summary, stats, now, outcome, llmCalls, degraded)
 	first.LLMCalls = llmCalls
 	first.ZhihuCalls = outcome.zhihuSearchCalls
 	first.Degraded = degraded
 
 	result := first
-	gapUsed := false
+	gapSearched := false
+	gapContributed := false
 	gapQueriesUsed := []string(nil)
 	gapCallsUsed := 0
+	gapGateStats := stanceStats{}
 	gap := computeGaps(plan, accepted, verifierQueries)
 	if len(gap.Items) > 0 && len(gap.Queries) > 0 && s.deps.Zhihu != nil && s.deps.Zhihu.HasSecret() {
-		gapUsed = true
+		gapSearched = true
 		gapQueriesUsed = append([]string(nil), gap.Queries...)
 		newItems, gapCalls, _ := s.fetchGapQueries(ctx, plan, gap.Queries)
 		gapCallsUsed = gapCalls
@@ -156,13 +174,27 @@ func (s *Service) runFunnelV04(
 			gapCandidates := search.BuildCandidates(sourceItemsV04(newItems, plan, decision.DecisionText))
 			gapPool := prefixAtomicPool(search.BuildAtomicPool(gapCandidates), "G1")
 			if len(gapPool) > 0 {
-				gapPayload, gapGenerateCalls, gapErr := s.generateClaims(ctx, decision, answers, plan, gapPool, dataset, byokKey, &gap)
+				// Second and final gate batch of this search: the G1_ sentences are
+				// new, so the first-pass judgments cannot cover them. This is one
+				// batch for this invocation, and at most one extra batch per search
+				// because the gap round itself is capped at one.
+				gapGated, gapStatsG, gapGateCalls, gapGateErr := s.gateSemanticPool(ctx, decision, plan, gapPool, byokKey)
+				llmCalls += gapGateCalls
+				gapGateStats = gapStatsG
+				if gapGateErr != nil || len(gapGated) == 0 {
+					// No pass through the stance door means no incremental cards.
+					gapPool = nil
+				} else {
+					gapPool = gapGated
+				}
+			}
+			if len(gapPool) > 0 {
+				gapPayload, gapGenerateCalls, gapErr := s.generateClaims(ctx, decision, answers, plan, gapPool, byokKey, &gap)
 				llmCalls += gapGenerateCalls
 				if gapErr == nil && len(gapPayload.Points) > 0 {
 					gapLevel1 := level1Filter(gapPayload, plan, gapPool)
 					merged := mergeLevel1(accepted, gapLevel1)
 					allPool := append(append([]search.AtomicSentence{}, pool...), gapPool...)
-					merged = fillMissingPoints(plan, allPool, merged)
 					gapStats := stats
 					gapStats.Level1Rejected += gapLevel1.Stats.Level1Rejected
 					if s.llmConfigured(byokKey) {
@@ -174,45 +206,82 @@ func (s *Service) runFunnelV04(
 							gapStats.Level1Rejected += gapLevel1.Stats.Level1Rejected
 						}
 					}
-					// Same post-verification top-up contract as the first pass.
-					beforeGapFill := len(merged.Points)
-					merged = fillMissingPoints(plan, allPool, merged)
-					if added := len(merged.Points) - beforeGapFill; added > 0 {
-						gapStats.Supported += added
-					}
-					merged = backfillCosts(plan, merged, search.AtomicByID(allPool))
-					cards2, points2, cost2, options2, summary2, gapStats := finalizeBuild(plan, merged, allPool, dataset, now, gapStats)
-					result = buildResult(decision.ID, plan, dataset, cards2, points2, cost2, options2, summary2, gapStats, now, outcome, llmCalls, degraded)
-					result.LLMCalls = llmCalls
-					result.ZhihuCalls = outcome.zhihuSearchCalls + gapCalls
-					result.Degraded = degraded
+					cards2, points2, options2, summary2, gapStats := finalizeBuild(plan, merged, allPool, now, gapStats)
+					final := buildResult(decision.ID, plan, cards2, points2, options2, summary2, gapStats, now, outcome, llmCalls, degraded)
+					final.LLMCalls = llmCalls
+					final.ZhihuCalls = outcome.zhihuSearchCalls + gapCalls
+					final.Degraded = degraded
+					gapContributed = resultGainedOver(first, final)
+					result = final
 				}
 			}
 		}
 	}
-	if gapUsed {
-		// The stats always report the queries that actually reached Zhihu, not the
-		// verifier's suggestions that were trimmed away by the two-query cap.
-		result.Verification.GapSearchUsed = true
-		result.Verification.GapQueries = append([]string(nil), gapQueriesUsed...)
-		result.Verification.GapCalls = gapCallsUsed
+	if gapSearched {
+		// The gap queries were spent whether or not they contributed, so the
+		// top-level zhihu_calls always includes them (honest cost audit). The
+		// verification fields only advertise an incremental round when the final
+		// result actually gained a card or point: a gap round that added nothing
+		// must not report gap_search_used (or the queries/calls it claims).
 		result.LLMCalls = llmCalls
 		result.ZhihuCalls = outcome.zhihuSearchCalls + gapCallsUsed
+		if gapContributed {
+			result.Verification.GapSearchUsed = true
+			result.Verification.GapQueries = append([]string(nil), gapQueriesUsed...)
+			result.Verification.GapCalls = gapCallsUsed
+		}
 	}
 	if len(result.Evidence) == 0 {
 		degraded = true
 		result.Degraded = true
 	}
-	return &funnelResultV04{result: result, first: first, firstCards: len(first.Evidence), gapUsed: gapUsed}, nil
+	return &funnelResultV04{
+		result:       result,
+		first:        first,
+		gapUsed:      gapContributed,
+		gapSearched:  gapSearched,
+		gapCalls:     gapCallsUsed,
+		gapGateStats: gapGateStats,
+	}, nil
+}
+
+// resultGainedOver reports whether final contains an evidence card or regret
+// point that the first pass did not have. Card numbers can be renumbered by the
+// gap rebuild, so stable IDs/keys are compared instead of N.
+func resultGainedOver(first, final model.SearchResult) bool {
+	seenCards := make(map[string]bool, len(first.Evidence))
+	for _, card := range first.Evidence {
+		if id := strings.ToUpper(strings.TrimSpace(card.EvidenceID)); id != "" {
+			seenCards[id] = true
+		}
+	}
+	for _, card := range final.Evidence {
+		id := strings.ToUpper(strings.TrimSpace(card.EvidenceID))
+		if id == "" || !seenCards[id] {
+			return true
+		}
+	}
+	seenPoints := make(map[string]bool, len(first.RegretPoints))
+	for _, point := range first.RegretPoints {
+		seenPoints[regretPointKey(point)] = true
+	}
+	for _, point := range final.RegretPoints {
+		if !seenPoints[regretPointKey(point)] {
+			return true
+		}
+	}
+	return false
+}
+
+func regretPointKey(point model.RegretPoint) string {
+	return strings.ToLower(strings.TrimSpace(point.Option + "\x00" + point.Title + "\x00" + point.Detail))
 }
 
 func buildResult(
 	decisionID string,
 	plan QueryPlan,
-	dataset model.DatasetStats,
 	cards []model.EvidenceCard,
 	points []model.RegretPoint,
-	cost model.ExitCost,
 	optionRegrets []model.OptionRegret,
 	summary string,
 	stats model.VerificationStats,
@@ -231,8 +300,6 @@ func buildResult(
 		Summary:       summary,
 		Evidence:      cards,
 		RegretPoints:  points,
-		ExitCost:      cost,
-		Dataset:       dataset,
 		Verification:  stats,
 		GeneratedAt:   now.UTC().Format(time.RFC3339),
 		LLMCalls:      llmCalls,
@@ -241,13 +308,11 @@ func buildResult(
 	}
 }
 
-func emptySearchResult(decisionID string, dataset model.DatasetStats, now time.Time) model.SearchResult {
+func emptySearchResult(decisionID string, now time.Time) model.SearchResult {
 	return model.SearchResult{
 		DecisionID:   decisionID,
 		Evidence:     []model.EvidenceCard{},
 		RegretPoints: []model.RegretPoint{},
-		ExitCost:     fallbackExitCost(dataset, nil),
-		Dataset:      dataset,
 		GeneratedAt:  now.UTC().Format(time.RFC3339),
 		Degraded:     true,
 	}
@@ -553,12 +618,6 @@ func mergeLevel1(base, extra level1Result) level1Result {
 			out.Points = append(out.Points, point)
 		}
 	}
-	for _, cost := range extra.Costs {
-		cost.ID = "g" + cost.ID
-		if !hasCost(out.Costs, cost) {
-			out.Costs = append(out.Costs, cost)
-		}
-	}
 	return out
 }
 
@@ -571,102 +630,6 @@ func hasPoint(points []generatedPoint, candidate generatedPoint) bool {
 	return false
 }
 
-func hasCost(costs []generatedCost, candidate generatedCost) bool {
-	for _, cost := range costs {
-		if cost.Option == candidate.Option && cost.Kind == candidate.Kind && strings.EqualFold(cost.Value, candidate.Value) {
-			return true
-		}
-	}
-	return false
-}
-
-// fillMissingPoints is the deterministic coverage guarantee. When a compare
-// option has fewer than two accepted points but the atomic pool already holds a
-// usable exact sentence for it, Go adds a quote-only point. These fillers are
-// verified by construction (exact pool sentence), so the batch verifier is never
-// allowed to erase them; the function is also called again after verification so
-// a verifier row omission cannot leave one side of a comparison empty.
-func fillMissingPoints(plan QueryPlan, pool []search.AtomicSentence, accepted level1Result) level1Result {
-	if !plan.isCompare() {
-		if len(accepted.Points) >= 3 {
-			return accepted
-		}
-	} else if comparePointsCovered(plan, accepted.Points) {
-		return accepted
-	}
-	used := map[string]bool{}
-	existingIDs := map[string]bool{}
-	for _, point := range accepted.Points {
-		existingIDs[strings.ToLower(strings.TrimSpace(point.ID))] = true
-		for _, id := range point.EvidenceIDs {
-			used[strings.ToUpper(strings.TrimSpace(id))] = true
-		}
-	}
-	for _, cost := range accepted.Costs {
-		for _, id := range cost.EvidenceIDs {
-			used[strings.ToUpper(strings.TrimSpace(id))] = true
-		}
-	}
-	fillCounter := 0
-	nextFillID := func() string {
-		for {
-			fillCounter++
-			id := fmt.Sprintf("fill%d", fillCounter)
-			if existingIDs[strings.ToLower(id)] {
-				continue
-			}
-			existingIDs[strings.ToLower(id)] = true
-			return id
-		}
-	}
-	for _, sentence := range pool {
-		id := strings.ToUpper(strings.TrimSpace(sentence.ID))
-		if id == "" || used[id] {
-			continue
-		}
-		option := optionForAtomicSentence(plan, sentence)
-		if plan.isCompare() {
-			if option == "" {
-				continue
-			}
-			if countPointsForOption(accepted.Points, option) >= 2 {
-				continue
-			}
-		} else if len(accepted.Points) >= 3 {
-			break
-		}
-		if search.IsLowValueSentence(sentence.Text) {
-			continue
-		}
-		card := cardFromAtomic(sentence, time.Now())
-		accepted.Points = append(accepted.Points, generatedPoint{
-			ID:            nextFillID(),
-			Option:        option,
-			Title:         deterministicTitle(card, map[string]bool{}),
-			Detail:        "原文提到：" + clampText(sentence.Text, 100),
-			EvidenceIDs:   []string{sentence.ID},
-			SupportReason: "原句直接描述了这一代价。",
-			UserMatch:     "uncertain",
-			MatchReason:   "用户尚未在澄清中确认这一条件。",
-		})
-		used[id] = true
-	}
-	return accepted
-}
-
-func comparePointsCovered(plan QueryPlan, points []generatedPoint) bool {
-	for _, option := range plan.Options {
-		if countPointsForOption(points, option.Label) < 2 {
-			return false
-		}
-	}
-	return true
-}
-
-// optionForAtomicSentence resolves a pool sentence to a plan option. A source
-// with a valid non-empty option wins; an empty/unknown source option may be
-// inferred from the sentence text. This is the only place text inference is
-// allowed, and it never overrides a source-side mismatch.
 func optionForAtomicSentence(plan QueryPlan, sentence search.AtomicSentence) string {
 	if label := normalizeOptionLabel(plan, sentence.Source.Option); label != "" {
 		return label
@@ -679,7 +642,7 @@ func optionForAtomicSentence(plan QueryPlan, sentence search.AtomicSentence) str
 	return ""
 }
 
-func deterministicGeneration(plan QueryPlan, pool []search.AtomicSentence, dataset model.DatasetStats) generationPayload {
+func deterministicGeneration(plan QueryPlan, pool []search.AtomicSentence) generationPayload {
 	if len(pool) == 0 {
 		return generationPayload{}
 	}

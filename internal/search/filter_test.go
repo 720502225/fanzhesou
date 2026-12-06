@@ -79,7 +79,7 @@ func TestRescueCommentsDropsGreetingsSlogansAndSpecs(t *testing.T) {
 	}
 }
 
-func TestSplitNumberedDropsLowValueAndBuildsWindows(t *testing.T) {
+func TestSplitNumberedDropsLowValueAndKeepsFullSentences(t *testing.T) {
 	long := strings.Repeat("买回来以后每天都要花时间清理，耗材也一直要换，", 5)
 	body := "谢邀。后悔死了。" +
 		"买回来三个月就闲置了，清洁一次要半小时。" +
@@ -100,17 +100,201 @@ func TestSplitNumberedDropsLowValueAndBuildsWindows(t *testing.T) {
 		}
 		length := len([]rune(sentence.Text))
 		if length > maxSentenceRunes {
-			t.Errorf("window too long (%d): %q", length, sentence.Text)
+			t.Errorf("sentence too long (%d): %q", length, sentence.Text)
 		}
 	}
-	windows := 0
+	full := 0
 	for _, sentence := range sentences {
 		if len([]rune(sentence.Text)) >= minSentenceRunes {
-			windows++
+			full++
 		}
 	}
-	if windows < 3 {
-		t.Fatalf("expected the long paragraph to become 20-68 rune windows, got %+v", sentences)
+	if full < 3 {
+		t.Fatalf("expected three complete sentence cards, got %+v", sentences)
+	}
+	// The 115-rune comma-only paragraph has no sentence-final punctuation, so it
+	// must stay one complete card instead of becoming several 20-68 rune windows.
+	found := false
+	for _, sentence := range sentences {
+		if sentence.Text == long {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("a %d-rune sentence without sentence-final punctuation must stay whole: %+v", len([]rune(long)), sentences)
+	}
+}
+
+func TestRescueCommentsPreservesWholeSentences(t *testing.T) {
+	first := "买回来三个月就闲置了，清洁一次要半小时；耗材一年花了六百多，比想象中贵。"
+	second := "基站边角还是要自己补，噪音也不小。拖布发臭以后每周都要拆下来洗。"
+	sentences := RescueComments([]string{first, second})
+	want := []string{
+		first,
+		"基站边角还是要自己补，噪音也不小。",
+		"拖布发臭以后每周都要拆下来洗。",
+	}
+	if len(sentences) != len(want) {
+		t.Fatalf("rescued sentences = %d, want %d: %+v", len(sentences), len(want), sentences)
+	}
+	for index, sentence := range sentences {
+		if sentence.ID != "C"+itoa(index+1) {
+			t.Errorf("comment sentence[%d].ID = %q, want C%d", index, sentence.ID, index+1)
+		}
+		if sentence.Text != want[index] {
+			t.Errorf("comment sentence[%d] = %q, want %q", index, sentence.Text, want[index])
+		}
+	}
+}
+
+func TestSplitNumberedKeepsSubLimitSentenceWithCommasAndSemicolonsWhole(t *testing.T) {
+	text := strings.Repeat("买回来以后每天都要花时间清理，耗材也一直要换；", 20) + "最后只能闲置。"
+	if n := len([]rune(text)); n > maxSentenceRunes {
+		t.Fatalf("fixture is %d runes, want <= %d", n, maxSentenceRunes)
+	}
+	sentences := SplitNumbered(text, "S")
+	if len(sentences) != 1 {
+		t.Fatalf("one sentence below the limit must stay one card, got %d: %+v", len(sentences), sentences)
+	}
+	if sentences[0].Text != text {
+		t.Fatalf("sentence was cut or rewritten:\n got %q\nwant %q", sentences[0].Text, text)
+	}
+}
+
+func TestSplitNumberedSplitsAtSentenceFinalPunctuation(t *testing.T) {
+	text := "第一次买扫地机器人的时候，我完全没想到后面这么麻烦。每天缠毛，清理要十五分钟！后来干脆闲置了？"
+	want := []string{
+		"第一次买扫地机器人的时候，我完全没想到后面这么麻烦。",
+		"每天缠毛，清理要十五分钟！",
+		"后来干脆闲置了？",
+	}
+	sentences := SplitNumbered(text, "S")
+	if len(sentences) != len(want) {
+		t.Fatalf("sentences = %d, want %d: %+v", len(sentences), len(want), sentences)
+	}
+	for index, sentence := range sentences {
+		if sentence.ID != "S"+itoa(index+1) {
+			t.Errorf("sentence[%d].ID = %q, want S%d", index, sentence.ID, index+1)
+		}
+		if sentence.Text != want[index] {
+			t.Errorf("sentence[%d] = %q, want %q", index, sentence.Text, want[index])
+		}
+	}
+}
+
+func TestSplitNumberedKeepsSemicolonsInsideTheSentence(t *testing.T) {
+	text := "耗材一年花了六百多；比想象中贵。客服说这是正常损耗；让我自己出钱换。"
+	want := []string{
+		"耗材一年花了六百多；比想象中贵。",
+		"客服说这是正常损耗；让我自己出钱换。",
+	}
+	sentences := SplitNumbered(text, "S")
+	if len(sentences) != len(want) {
+		t.Fatalf("semicolon split the sentence in half: %+v", sentences)
+	}
+	for index, sentence := range sentences {
+		if sentence.Text != want[index] {
+			t.Errorf("sentence[%d] = %q, want %q", index, sentence.Text, want[index])
+		}
+	}
+}
+
+func TestSplitNumberedDoesNotDuplicateSourceSentence(t *testing.T) {
+	repeated := "买回来三个月就闲置了，清洁一次要半小时。"
+	other := "耗材一年花了六百多，比想象中贵。"
+	sentences := SplitNumbered(repeated+other+repeated, "S")
+	if len(sentences) != 2 {
+		t.Fatalf("duplicate source sentence produced extra cards: %+v", sentences)
+	}
+	if sentences[0].Text != repeated || sentences[1].Text != other {
+		t.Fatalf("sentences = %q,%q; want %q,%q", sentences[0].Text, sentences[1].Text, repeated, other)
+	}
+}
+
+func TestSplitNumberedSplitsOverlongUnpunctuatedSegment(t *testing.T) {
+	block := strings.Repeat("拖布发臭以后我才知道基站自清洁不等于不用管", 30)
+	if n := len([]rune(block)); n <= maxSentenceRunes {
+		t.Fatalf("fixture is %d runes, want > %d", n, maxSentenceRunes)
+	}
+	sentences := SplitNumbered(block, "S")
+	if len(sentences) < 2 {
+		t.Fatalf("a >%d-rune segment without sentence-final punctuation must be split: %+v", maxSentenceRunes, sentences)
+	}
+	var joined strings.Builder
+	for index, sentence := range sentences {
+		if sentence.ID != "S"+itoa(index+1) {
+			t.Errorf("sentence[%d].ID = %q, want S%d", index, sentence.ID, index+1)
+		}
+		n := len([]rune(sentence.Text))
+		if n < minSentenceRunes || n > maxSentenceRunes {
+			t.Errorf("fallback fragment[%d] has %d runes, want %d..%d: %q", index, n, minSentenceRunes, maxSentenceRunes, sentence.Text)
+		}
+		joined.WriteString(sentence.Text)
+	}
+	if joined.String() != block {
+		t.Errorf("fallback windowing lost content: got %d runes, want %d", len([]rune(joined.String())), len([]rune(block)))
+	}
+}
+
+func TestWindowsForIsFallbackOnlyOverMaxSentenceRunes(t *testing.T) {
+	whole := strings.Repeat("拖", maxSentenceRunes-1) + "。"
+	if n := len([]rune(whole)); n != maxSentenceRunes {
+		t.Fatalf("fixture is %d runes, want %d", n, maxSentenceRunes)
+	}
+	if got := windowsFor(whole); len(got) != 1 || got[0] != whole {
+		t.Fatalf("a %d-rune sentence must be returned unchanged: %#v", maxSentenceRunes, got)
+	}
+
+	for _, pause := range []string{"；", ";", "，", ",", "、"} {
+		block := strings.Repeat("买", 300) + pause + strings.Repeat("买", 300)
+		got := windowsFor(block)
+		if len(got) != 2 {
+			t.Errorf("pause %q: windows = %d, want 2: %#v", pause, len(got), got)
+			continue
+		}
+		if !strings.HasSuffix(got[0], pause) {
+			t.Errorf("pause %q: first window must prefer the natural pause: %q", pause, got[0])
+		}
+		if got[0]+got[1] != block {
+			t.Errorf("pause %q: fallback lost content", pause)
+		}
+	}
+}
+
+func TestWindowsForDoesNotEmitShortTail(t *testing.T) {
+	block := strings.Repeat("买", maxSentenceRunes) + "；买"
+	if n := len([]rune(block)); n != maxSentenceRunes+2 {
+		t.Fatalf("fixture is %d runes, want %d", n, maxSentenceRunes+2)
+	}
+	got := windowsFor(block)
+	if len(got) != 2 {
+		t.Fatalf("windows = %d, want 2: %#v", len(got), got)
+	}
+	for index, window := range got {
+		n := len([]rune(window))
+		if n < minSentenceRunes || n > maxSentenceRunes {
+			t.Errorf("fallback fragment[%d] has %d runes, want %d..%d: %q", index, n, minSentenceRunes, maxSentenceRunes, window)
+		}
+	}
+	if got[0]+got[1] != block {
+		t.Errorf("short-tail adjustment lost content: got %q, want %q", got[0]+got[1], block)
+	}
+}
+
+func TestRawSentenceRESplitsOnlyOnSentenceFinalPunctuation(t *testing.T) {
+	got := rawSentenceRE.FindAllString("甲。乙！丙？丁!戊?己\n庚", -1)
+	want := []string{"甲。", "乙！", "丙？", "丁!", "戊?", "己", "庚"}
+	if len(got) != len(want) {
+		t.Fatalf("parts = %#v, want %#v", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Errorf("part[%d] = %q, want %q", index, got[index], want[index])
+		}
+	}
+	if parts := rawSentenceRE.FindAllString("前半句，后半句；第三句", -1); len(parts) != 1 || parts[0] != "前半句，后半句；第三句" {
+		t.Fatalf("commas/semicolons must not split a sentence: %#v", parts)
 	}
 }
 

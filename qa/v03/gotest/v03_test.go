@@ -130,8 +130,8 @@ func TestCommentRescueCandidates(t *testing.T) {
 				"基站边角还是得自己补，噪音也不小。",
 				"后悔死了",
 			},
-			Votes:     10,
-			Year:      2025,
+			Votes: 10,
+			Year:  2025,
 		},
 		{
 			ContentID: "real-1",
@@ -199,25 +199,12 @@ func TestSplitNumberedExactIDs(t *testing.T) {
 }
 
 func TestSplitNumberedLongWindow(t *testing.T) {
-	// 300 runes without terminal punctuation must be split into 20-68 rune
-	// natural windows, with every rune preserved (no silent truncation).
+	// v0.5: a 252-rune paragraph without sentence-final punctuation is ONE
+	// complete sentence; the old 20-68 rune windowing is intentionally gone.
 	raw := strings.Repeat("拖布发臭以后我才知道基站自清洁不等于不用管", 12)
 	got := search.SplitNumbered(raw, "S")
-	if len(got) < 2 {
-		t.Fatalf("long paragraph was not windowed: %d sentences", len(got))
-	}
-	var joined strings.Builder
-	for i, s := range got {
-		if n := runes(s.Text); n < 20 || n > 68 {
-			t.Errorf("window %d has %d runes (want 20-68): %q", i, n, s.Text)
-		}
-		if s.ID != "S"+itoa(i+1) {
-			t.Errorf("window %d id=%q want S%d", i, s.ID, i+1)
-		}
-		joined.WriteString(s.Text)
-	}
-	if joined.String() != raw {
-		t.Errorf("windowed text lost content: got %d runes want %d", runes(joined.String()), runes(raw))
+	if len(got) != 1 || got[0].Text != raw || got[0].ID != "S1" {
+		t.Fatalf("v0.5 must keep the whole <=500-rune sentence: %#v", got)
 	}
 }
 

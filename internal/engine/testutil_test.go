@@ -209,32 +209,45 @@ type zhihuRecord struct {
 }
 
 type fakeZhihu struct {
-	server    *httptest.Server
-	mu        sync.Mutex
-	calls     int
-	records   []zhihuRecord
-	empty     bool
-	mixed     bool
-	fewZhihu  bool
-	custom    []map[string]any
-	responseD time.Duration
+	server   *httptest.Server
+	mu       sync.Mutex
+	calls    int
+	records  []zhihuRecord
+	empty    bool
+	mixed    bool
+	fewZhihu bool
+	custom   []map[string]any
+	// sequenceByQuery answers the Nth occurrence of one exact zhihu_search Query
+	// with its own item list (the last list repeats). A gap-round test uses it to
+	// make the first pass return only one option's sources and the re-run of the
+	// same planned query return the missing option's real sources.
+	sequenceByQuery map[string][][]map[string]any
+	queryCalls      map[string]int
+	responseD       time.Duration
 }
 
 func newFakeZhihu(t *testing.T) *fakeZhihu {
 	t.Helper()
 	f := &fakeZhihu{}
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query().Get("Query")
 		f.mu.Lock()
 		f.calls++
 		index := f.calls
 		f.records = append(f.records, zhihuRecord{
-			Path: r.URL.Path, Query: r.URL.Query().Get("Query"),
+			Path: r.URL.Path, Query: query,
 			SearchDB: r.URL.Query().Get("SearchDB"), Filter: r.URL.Query().Get("Filter"),
 		})
 		empty := f.empty
 		mixed := f.mixed
 		fewZhihu := f.fewZhihu
 		custom := f.custom
+		sequence := f.sequenceByQuery
+		if f.queryCalls == nil {
+			f.queryCalls = map[string]int{}
+		}
+		f.queryCalls[query]++
+		occurrence := f.queryCalls[query]
 		responseDelay := f.responseD
 		f.mu.Unlock()
 		if responseDelay > 0 {
@@ -259,6 +272,19 @@ func newFakeZhihu(t *testing.T) *fakeZhihu {
 			}
 		default:
 			shared := fakeZhihuItem("shared-1", "扫地机器人 买后后悔踩坑", "https://www.zhihu.com/question/100/answer/1", 2024, 5200, "买回来用不了几次就闲置，维修和耗材也麻烦。清理一次要半小时，噪音还大。转手折价一半都没人要。")
+			if responses, ok := sequence[query]; ok && len(responses) > 0 {
+				at := occurrence - 1
+				if at < 0 {
+					at = 0
+				}
+				if at >= len(responses) {
+					at = len(responses) - 1
+				}
+				if len(responses[at]) > 0 {
+					items = append([]map[string]any(nil), responses[at]...)
+					break
+				}
+			}
 			if custom != nil {
 				items = append([]map[string]any(nil), custom...)
 				break
@@ -367,6 +393,23 @@ func (f *fakeZhihu) setCustom(items []map[string]any) {
 	f.custom = append([]map[string]any(nil), items...)
 }
 
+// setQuerySequence installs per-query, per-occurrence item lists. The map must
+// not be mutated after the search starts; the test helper deep-copies it here.
+func (f *fakeZhihu) setQuerySequence(items map[string][][]map[string]any) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	copied := make(map[string][][]map[string]any, len(items))
+	for query, responses := range items {
+		rows := make([][]map[string]any, 0, len(responses))
+		for _, values := range responses {
+			rows = append(rows, append([]map[string]any(nil), values...))
+		}
+		copied[query] = rows
+	}
+	f.sequenceByQuery = copied
+	f.queryCalls = map[string]int{}
+}
+
 func (f *fakeZhihu) setResponseDelay(delay time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -407,6 +450,8 @@ func defaultLLMReply(system, user string) string {
 		return plannerJSON(user)
 	case strings.Contains(system, "证据生成器"):
 		return generatorJSON(user)
+	case strings.Contains(system, "立场判定器"):
+		return stanceGateJSON(user)
 	case strings.Contains(system, "语义核验器"):
 		return verifierJSON(user)
 	case strings.Contains(system, "决策澄清助手"):
@@ -437,6 +482,33 @@ func plannerJSON(user string) string {
 		"exclude_noise": []string{"测评", "广告"},
 		"clarify_focus": []string{"具体使用场景", "最担心哪种代价"},
 	})
+	return string(data)
+}
+
+func stanceGateJSON(user string) string {
+	block := between(user, "<sentences>", "</sentences>")
+	type row struct {
+		ID             string `json:"id"`
+		ExpectedOption string `json:"expected_option"`
+	}
+	judgments := make([]map[string]any, 0, 16)
+	for _, line := range strings.Split(block, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var item row
+		if err := json.Unmarshal([]byte(line), &item); err != nil || item.ID == "" {
+			continue
+		}
+		judgments = append(judgments, map[string]any{
+			"id":     item.ID,
+			"stance": "REGRET",
+			"option": item.ExpectedOption,
+			"reason": "测试假模型：原句是具体后悔/痛点。",
+		})
+	}
+	data, _ := json.Marshal(map[string]any{"judgments": judgments})
 	return string(data)
 }
 

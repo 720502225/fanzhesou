@@ -39,6 +39,8 @@ type fakeEngine struct {
 	simErr      error
 	lastByok    string
 	lastAnswers []model.ClarifyAnswer
+	lastBranch  string
+	lastRound   int
 	simCalls    int
 }
 
@@ -65,10 +67,12 @@ func (f *fakeEngine) Search(_ context.Context, d *model.Decision, answers []mode
 	return f.result, nil
 }
 
-func (f *fakeEngine) Simulate(_ context.Context, _ *model.Decision, _ model.SearchResult, _ string, _ int, byok string) (string, []int, []string, error) {
+func (f *fakeEngine) Simulate(_ context.Context, _ *model.Decision, _ model.SearchResult, branch string, _ string, round int, byok string) (string, []int, []string, error) {
 	f.mu.Lock()
 	f.simCalls++
 	f.lastByok = byok
+	f.lastBranch = branch
+	f.lastRound = round
 	f.mu.Unlock()
 	if f.simErr != nil {
 		return "", nil, nil, f.simErr
@@ -265,6 +269,28 @@ func (e *testEnv) createDecisionAs(cookies []*http.Cookie) (string, []*http.Cook
 		e.t.Fatal("clarify must set the fzs_uid cookie")
 	}
 	return resp.DecisionID, []*http.Cookie{uid}
+}
+
+func (e *testEnv) setEngineResult(result model.SearchResult) {
+	e.engine.mu.Lock()
+	e.engine.result = result
+	e.engine.mu.Unlock()
+}
+
+func compareServerResult() model.SearchResult {
+	return model.SearchResult{
+		Mode:       "compare",
+		CoreEntity: "显卡",
+		Options: []model.DecisionOption{
+			{Label: "A卡", Expanded: "AMD Radeon 显卡"},
+			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡"},
+		},
+		Evidence: []model.EvidenceCard{
+			{N: 1, Option: "N卡", Title: "N卡电源接口", Summary: "N卡电源接口要换。", SourceType: "zhihu", URL: "https://example.com/n1"},
+			{N: 2, Option: "A卡", Title: "A卡掉驱动", Summary: "A卡掉驱动。", SourceType: "zhihu", URL: "https://example.com/a1"},
+			{N: 3, Option: "A卡", Title: "A卡二手折价", Summary: "A卡二手折价。", SourceType: "zhihu", URL: "https://example.com/a2"},
+		},
+	}
 }
 
 func TestHotDecisionsCuratedFallbackIsFourCategories(t *testing.T) {
@@ -474,11 +500,19 @@ func TestSimulateTenRoundCapPersistsHistoryAndSuggestions(t *testing.T) {
 		if done.Round != round {
 			t.Fatalf("round %d done.round = %d", round, done.Round)
 		}
+		if done.Branch != defaultSimulationBranch {
+			t.Fatalf("round %d done.branch = %q, want %q", round, done.Branch, defaultSimulationBranch)
+		}
 		if done.Reply != env.engine.reply {
 			t.Fatalf("round %d done.reply = %q, want %q", round, done.Reply, env.engine.reply)
 		}
-		if len(done.Suggestions) != 2 || done.Suggestions[0] == "" || done.Suggestions[1] == "" {
-			t.Fatalf("round %d done.suggestions = %v, want 2 non-empty chips", round, done.Suggestions)
+		// v0.5 removed the quick chips: the raw done payload must not contain a
+		// suggestions key at all (an omitempty nil field would still be absent,
+		// but scanning the wire object also catches a future struct regression).
+		var donePayload map[string]json.RawMessage
+		decodeSSEEvent(t, body, "done", &donePayload)
+		if _, ok := donePayload["suggestions"]; ok {
+			t.Fatalf("round %d done payload still carries suggestions: %s", round, body)
 		}
 		if len(done.Citations) != 1 || done.Citations[0] != 1 || !done.CitationsDone {
 			t.Fatalf("round %d citations = %v citations_done=%v", round, done.Citations, done.CitationsDone)
@@ -493,7 +527,8 @@ func TestSimulateTenRoundCapPersistsHistoryAndSuggestions(t *testing.T) {
 		}
 	}
 	// The server must persist both the user turn and the future-self turn,
-	// including citations/suggestions, and mirror them into Decision.SimJSON.
+	// including citations and no option chips, and mirror them into
+	// Decision.SimJSON.
 	messages, err := env.store.ListMessages(context.Background(), d)
 	if err != nil {
 		t.Fatalf("ListMessages after ten rounds: %v", err)
@@ -510,12 +545,15 @@ func TestSimulateTenRoundCapPersistsHistoryAndSuggestions(t *testing.T) {
 		if message.Role != wantRole || message.Round != wantRound {
 			t.Fatalf("message %d = role:%q round:%d, want role:%q round:%d", index, message.Role, message.Round, wantRole, wantRound)
 		}
+		if message.Branch != defaultSimulationBranch {
+			t.Fatalf("message %d branch = %q, want %q", index, message.Branch, defaultSimulationBranch)
+		}
 		if message.Content == "" {
 			t.Fatalf("message %d has empty content", index)
 		}
 		if message.Role == "future_self" {
-			if len(message.Suggestions) != 2 || len(message.Citations) != 1 || message.Citations[0] != 1 {
-				t.Fatalf("future_self round %d not persisted with citations/suggestions: %+v", message.Round, message)
+			if len(message.Suggestions) != 0 || len(message.Citations) != 1 || message.Citations[0] != 1 {
+				t.Fatalf("future_self round %d not persisted with citations and no chips: %+v", message.Round, message)
 			}
 		}
 	}
@@ -598,6 +636,284 @@ func TestSimulateDerivesRoundFromPersistedHistory(t *testing.T) {
 	}
 	if len(messages) != 4 {
 		t.Fatalf("bad round persisted %d messages, want 4", len(messages))
+	}
+}
+
+func TestSimulateBranchesAreIsolatedAndTagged(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	d, cookies := env.createDecision()
+	env.setEngineResult(compareServerResult())
+	if w := env.search(d, cookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("search status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	simulate := func(branch string, round int, message string) (simulateMeta, simulateDone) {
+		t.Helper()
+		body := fmt.Sprintf(`{"message":%q,"round":%d,"branch":%q}`, message, round, branch)
+		w := env.do(httpRequest{method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate", body: body, cookies: cookies})
+		if w.Code != http.StatusOK {
+			t.Fatalf("simulate (%s round %d) status = %d body=%s", branch, round, w.Code, w.Body.String())
+		}
+		var meta simulateMeta
+		decodeSSEEvent(t, w.Body.String(), "meta", &meta)
+		var done simulateDone
+		decodeSSEEvent(t, w.Body.String(), "done", &done)
+		return meta, done
+	}
+
+	meta, done := simulate("A卡", 1, "A卡第一轮消息")
+	if meta.Branch != "A卡" || meta.Round != 1 {
+		t.Fatalf("A卡 meta = %+v, want branch A卡 round 1", meta)
+	}
+	if done.Branch != "A卡" || done.Round != 1 {
+		t.Fatalf("A卡 done = %+v, want branch A卡 round 1", done)
+	}
+	// The same decision must accept round 1 on a different branch; rounds are
+	// counted per branch, not across the whole decision.
+	_, nDone := simulate("N卡", 1, "N卡第一轮消息")
+	if nDone.Branch != "N卡" || nDone.Round != 1 {
+		t.Fatalf("N卡 round 1 done = %+v, want branch N卡 round 1", nDone)
+	}
+	_, aDone2 := simulate("A卡", 2, "A卡第二轮消息")
+	if aDone2.Branch != "A卡" || aDone2.Round != 2 {
+		t.Fatalf("A卡 round 2 done = %+v, want branch A卡 round 2", aDone2)
+	}
+
+	env.engine.mu.Lock()
+	lastBranch, lastRound := env.engine.lastBranch, env.engine.lastRound
+	env.engine.mu.Unlock()
+	if lastBranch != "A卡" || lastRound != 2 {
+		t.Fatalf("engine got branch=%q round=%d, want A卡/2", lastBranch, lastRound)
+	}
+
+	messages, err := env.store.ListMessages(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	if len(messages) != 6 {
+		t.Fatalf("persisted %d messages, want 6 (A卡 2 rounds + N卡 1 round)", len(messages))
+	}
+	perBranch := map[string][]model.SimMessage{}
+	for _, message := range messages {
+		if message.Branch == "" {
+			t.Fatalf("persisted message lost its branch: %+v", message)
+		}
+		perBranch[message.Branch] = append(perBranch[message.Branch], message)
+	}
+	if len(perBranch["A卡"]) != 4 || len(perBranch["N卡"]) != 2 {
+		t.Fatalf("messages per branch = A卡:%d N卡:%d, want 4/2", len(perBranch["A卡"]), len(perBranch["N卡"]))
+	}
+	if perBranch["A卡"][0].Content != "A卡第一轮消息" || perBranch["N卡"][0].Content != "N卡第一轮消息" {
+		t.Fatalf("branch conversations were mixed up: %+v", perBranch)
+	}
+	if !strings.Contains(perBranch["A卡"][3].Content, "退出成本") {
+		t.Fatalf("branch A reply was not persisted: %+v", perBranch["A卡"][3])
+	}
+}
+
+func TestSimulateRoundCapIsPerBranch(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	d, cookies := env.createDecision()
+	env.setEngineResult(compareServerResult())
+	if w := env.search(d, cookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("search status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	for round := 1; round <= maxSimulationRounds; round++ {
+		w := env.do(httpRequest{
+			method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+			body:    fmt.Sprintf(`{"message":"A卡第%d轮","round":%d,"branch":"A卡"}`, round, round),
+			cookies: cookies,
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("A卡 round %d status = %d body=%s", round, w.Code, w.Body.String())
+		}
+		var done simulateDone
+		decodeSSEEvent(t, w.Body.String(), "done", &done)
+		if done.Branch != "A卡" || done.Round != round {
+			t.Fatalf("A卡 round %d done = %+v", round, done)
+		}
+	}
+
+	w := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+		body:    `{"message":"A卡第十一轮","round":11,"branch":"A卡"}`,
+		cookies: cookies,
+	})
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "round_limit") {
+		t.Fatalf("A卡 11th round = %d %s, want 409 round_limit", w.Code, w.Body.String())
+	}
+
+	// The cap is branch-local: N卡 can still start at round 1.
+	w = env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+		body:    `{"message":"N卡第一轮","round":1,"branch":"N卡"}`,
+		cookies: cookies,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("N卡 round 1 after A卡 cap = %d body=%s", w.Code, w.Body.String())
+	}
+	var done simulateDone
+	decodeSSEEvent(t, w.Body.String(), "done", &done)
+	if done.Branch != "N卡" || done.Round != 1 {
+		t.Fatalf("N卡 done after A卡 cap = %+v", done)
+	}
+
+	messages, err := env.store.ListMessages(context.Background(), d)
+	if err != nil {
+		t.Fatalf("ListMessages: %v", err)
+	}
+	perBranch := map[string]int{}
+	for _, message := range messages {
+		perBranch[message.Branch]++
+	}
+	if perBranch["A卡"] != maxSimulationRounds*2 || perBranch["N卡"] != 2 {
+		t.Fatalf("messages per branch = %+v, want A卡:%d N卡:2", perBranch, maxSimulationRounds*2)
+	}
+}
+
+func TestSimulateRejectsInvalidBranch(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	d, cookies := env.createDecision()
+	env.setEngineResult(compareServerResult())
+	if w := env.search(d, cookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("search status = %d body=%s", w.Code, w.Body.String())
+	}
+
+	invalid := []string{
+		`{"message":"没写分支","round":1}`,
+		`{"message":"未知分支","round":1,"branch":"C卡"}`,
+		fmt.Sprintf(`{"message":"超长分支","round":1,"branch":%q}`, strings.Repeat("分", maxSimulationBranchRunes+1)),
+	}
+	for _, body := range invalid {
+		w := env.do(httpRequest{method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate", body: body, cookies: cookies})
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "bad_branch") {
+			t.Fatalf("invalid branch body=%s => %d %s, want 400 bad_branch", body, w.Code, w.Body.String())
+		}
+	}
+	if messages, err := env.store.ListMessages(context.Background(), d); err != nil || len(messages) != 0 {
+		t.Fatalf("invalid branch persisted messages: %+v, %v", messages, err)
+	}
+
+	// Surrounding whitespace is normalized, not a different branch.
+	w := env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + d + "/simulate",
+		body:    `{"message":"带空格的分支","round":1,"branch":" A卡 "}`,
+		cookies: cookies,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("trimmed branch status = %d body=%s", w.Code, w.Body.String())
+	}
+	var done simulateDone
+	decodeSSEEvent(t, w.Body.String(), "done", &done)
+	if done.Branch != "A卡" {
+		t.Fatalf("trimmed branch done = %+v, want A卡", done)
+	}
+
+	// buy_or_not has exactly one branch: default (or omitted -> default).
+	env.setEngineResult(model.SearchResult{
+		Mode:     "buy_or_not",
+		Evidence: []model.EvidenceCard{{N: 1, Title: "买后闲置", Summary: "买回来用不上。", SourceType: "zhihu", URL: "https://example.com/b1"}},
+	})
+	buyID, buyCookies := env.createDecisionAs(cookies)
+	if w := env.search(buyID, buyCookies, nil); w.Code != http.StatusOK {
+		t.Fatalf("buy search status = %d body=%s", w.Code, w.Body.String())
+	}
+	w = env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + buyID + "/simulate",
+		body:    `{"message":"买分支","round":1,"branch":"A卡"}`,
+		cookies: buyCookies,
+	})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "bad_branch") {
+		t.Fatalf("buy_or_not named branch = %d %s, want 400 bad_branch", w.Code, w.Body.String())
+	}
+
+	w = env.do(httpRequest{
+		method: http.MethodPost, path: "/api/v1/decisions/" + buyID + "/simulate",
+		body:    `{"message":"默认分支","round":1}`,
+		cookies: buyCookies,
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("buy_or_not omitted branch = %d body=%s", w.Code, w.Body.String())
+	}
+	done = simulateDone{}
+	decodeSSEEvent(t, w.Body.String(), "done", &done)
+	if done.Branch != defaultSimulationBranch {
+		t.Fatalf("buy_or_not done.branch = %q, want %q", done.Branch, defaultSimulationBranch)
+	}
+	buyMessages, err := env.store.ListMessages(context.Background(), buyID)
+	if err != nil || len(buyMessages) != 2 {
+		t.Fatalf("buy messages = %+v, %v", buyMessages, err)
+	}
+	for _, message := range buyMessages {
+		if message.Branch != defaultSimulationBranch {
+			t.Fatalf("buy message branch = %q, want default: %+v", message.Branch, message)
+		}
+	}
+}
+
+// TestDoneAndArchivePayloadsHaveNoCostOrDatasetFields pins the v0.5 removal:
+// the cost board and the feedback dataset exist only as json:"-" legacy-decode
+// fields, so neither the search `done` event nor the decision archive may
+// serialize exit_cost / regret_cost / dataset / dropped_costs. The archive must
+// still decode a v0.4 ResultJSON (its evidence survives) instead of dropping it.
+func TestDoneAndArchivePayloadsHaveNoCostOrDatasetFields(t *testing.T) {
+	env := newTestEnv(t, nil, nil)
+	legacyResult := compareServerResult()
+	legacyResult.ExitCost = model.ExitCost{Money: "二手折价 800 元", Time: "2 周", Effort: "高"}
+	legacyResult.Dataset = model.DatasetStats{Total: 3, RegretRatio: 0.66, AvgExitCostCNY: 750, Quotes: []string{"买回来就吃灰"}, Source: "real"}
+	legacyResult.OptionRegrets = []model.OptionRegret{{
+		Option:       model.DecisionOption{Label: "A卡", Expanded: "AMD Radeon 显卡"},
+		RegretCost:   model.ExitCost{Money: "折价 500 元"},
+		CardNs:       []int{2, 3},
+		RegretPoints: []model.RegretPoint{},
+	}}
+	legacyResult.Verification = model.VerificationStats{Supported: 2, DroppedCosts: 1}
+	env.setEngineResult(legacyResult)
+	d, cookies := env.createDecision()
+	w := env.search(d, cookies, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("search status = %d body=%s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	for _, removed := range []string{`"exit_cost"`, `"regret_cost"`, `"dataset"`, `"dropped_costs"`} {
+		if strings.Contains(body, removed) {
+			t.Fatalf("search SSE still ships the removed key %s:\n%s", removed, body)
+		}
+	}
+	var done map[string]json.RawMessage
+	decodeSSEEvent(t, body, "done", &done)
+	if _, ok := done["option_regrets"]; !ok {
+		t.Fatalf("done lost option_regrets: %s", body)
+	}
+
+	// Simulate a v0.4 archive row: ResultJSON with the removed keys on disk.
+	decision, err := env.store.GetDecision(context.Background(), d, "")
+	if err != nil {
+		t.Fatalf("GetDecision: %v", err)
+	}
+	decision.ResultJSON = `{"decision_id":"` + d + `","decision_mode":"compare",` +
+		`"evidence":[{"n":1,"title":"旧存档证据","url":"https://example.com/old","summary":"旧摘要","source_type":"zhihu"}],` +
+		`"regret_points":[{"id":"p1","title":"旧结论","detail":"旧细节 [1]","citations":[1]}],` +
+		`"exit_cost":{"money":"旧金额","time":"旧周期","effort":"旧折腾"},` +
+		`"dataset":{"total":9,"regret_ratio":0.5,"avg_exit_cost_cny":600,"quotes":["旧反馈"],"source":"real"},` +
+		`"option_regrets":[{"option":{"label":"A卡"},"regret_points":[],"regret_cost":{"money":"旧折价"}}],` +
+		`"verification":{"supported":1,"dropped_costs":4}}`
+	if err := env.store.UpdateDecision(context.Background(), decision); err != nil {
+		t.Fatalf("UpdateDecision legacy payload: %v", err)
+	}
+	archive := env.do(httpRequest{method: http.MethodGet, path: "/api/v1/decisions/" + d, cookies: cookies})
+	if archive.Code != http.StatusOK {
+		t.Fatalf("archive status = %d body=%s", archive.Code, archive.Body.String())
+	}
+	archiveBody := archive.Body.String()
+	if !strings.Contains(archiveBody, `"evidence"`) || !strings.Contains(archiveBody, "旧存档证据") {
+		t.Fatalf("legacy archive evidence was dropped:\n%s", archiveBody)
+	}
+	for _, removed := range []string{`"exit_cost"`, `"regret_cost"`, `"dataset"`, `"dropped_costs"`} {
+		if strings.Contains(archiveBody, removed) {
+			t.Fatalf("archive still ships the removed key %s:\n%s", removed, archiveBody)
+		}
 	}
 }
 

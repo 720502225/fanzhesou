@@ -69,9 +69,13 @@ type SourceItem struct {
 }
 
 const (
-	// maxSentenceRunes is the upper bound of one window. Longer paragraphs are
-	// split into natural 20-68 rune windows.
-	maxSentenceRunes = 68
+	// maxSentenceRunes is the upper bound of one card: a complete source
+	// sentence up to this length is always kept whole. Only a continuous
+	// segment longer than this (necessarily without sentence-final punctuation)
+	// falls back to clause-level windows; see windowsFor.
+	maxSentenceRunes = 500
+	// minSentenceRunes is the smallest fragment a >maxSentenceRunes fallback
+	// window may produce, so a dangling tail is never emitted as its own card.
 	minSentenceRunes = 20
 	// maxRescuedComments is the contract cap: at most 3 CommentInfoList samples.
 	maxRescuedComments = 3
@@ -186,15 +190,24 @@ func reviewTitleHit(title string) bool {
 }
 
 var (
-	// rawSentenceRE splits on Chinese sentence enders, exclamation/question
-	// marks, semicolons and newlines, keeping the punctuation on the sentence.
-	rawSentenceRE = regexp.MustCompile(`[^。！？!?；;\n]+[。！？!?；;]?`)
-	windowPunct   = "。！？!?；;，,、：:）)】」』 "
+	// rawSentenceRE splits strictly on sentence-final punctuation and newlines,
+	// keeping the punctuation at the end of each sentence. Commas and semicolons
+	// are clause pauses, not sentence boundaries: a complete original sentence is
+	// never cut in half here. This is the one splitter shared by article bodies
+	// (SplitNumbered) and rescued comments (RescueComments).
+	rawSentenceRE = regexp.MustCompile(`[^。！？!?\n]+[。！？!?]*`)
+	// naturalPausePunct are the clause-level pauses used only by the
+	// >maxSentenceRunes fallback in windowsFor.
+	naturalPausePunct = "；;，,、"
 )
 
 // SplitNumbered breaks a source text into numbered sentences [prefix]1..n.
-// Low-value lines (short slogans, greetings, parameter-only spec dumps) are
-// dropped before numbering, so an AI sees a contiguous, exact array.
+// Sentences are cut only on sentence-final punctuation (。！？!?) or newlines, so
+// a complete source sentence is kept whole even when it contains many commas or
+// semicolons; only a >maxSentenceRunes segment without a sentence ender is
+// split by windowsFor. Low-value lines (short slogans, greetings, parameter-only
+// spec dumps) are dropped before numbering, so an AI sees a contiguous, exact
+// array.
 func SplitNumbered(text, prefix string) []SplitSentence {
 	return splitNumberedFrom(text, prefix, 1)
 }
@@ -224,27 +237,31 @@ func splitNumberedFrom(text, prefix string, start int) []SplitSentence {
 	return out
 }
 
-// windowsFor turns one raw sentence block into 20-68 rune windows. The final
-// window is merged/adjusted so a dangling <20 rune tail is never emitted alone.
-func windowsFor(sentence string) []string {
-	runes := []rune(sentence)
+// windowsFor is a fallback for one raw segment that has no sentence-final
+// punctuation. A segment of at most maxSentenceRunes runes is returned unchanged
+// so an ordinary full sentence is never cut. A longer segment is split at the
+// last semicolon or natural pause (；;，,、) at or before maxSentenceRunes, or
+// hard-cut at maxSentenceRunes when there is none. The tail is always kept, and
+// a tail shorter than minSentenceRunes is merged backwards so no empty or short
+// fragment becomes a card of its own.
+func windowsFor(segment string) []string {
+	runes := []rune(segment)
 	if len(runes) <= maxSentenceRunes {
-		return []string{sentence}
+		return []string{segment}
 	}
 	var out []string
 	for len(runes) > maxSentenceRunes {
 		cut := maxSentenceRunes
 		for index := maxSentenceRunes; index >= minSentenceRunes; index-- {
-			if strings.ContainsRune(windowPunct, runes[index-1]) {
+			if strings.ContainsRune(naturalPausePunct, runes[index-1]) {
 				cut = index
 				break
 			}
 		}
-		remaining := len(runes) - cut
-		if remaining > 0 && remaining < minSentenceRunes {
-			if len(runes)-minSentenceRunes >= minSentenceRunes {
-				cut = len(runes) - minSentenceRunes
-			}
+		if remaining := len(runes) - cut; remaining < minSentenceRunes {
+			// Do not emit a dangling tail such as "。" on its own: move the cut
+			// backwards so the tail is a usable fragment instead.
+			cut = len(runes) - minSentenceRunes
 		}
 		out = append(out, string(runes[:cut]))
 		runes = runes[cut:]
@@ -262,9 +279,11 @@ func trimSentence(s string) string {
 }
 
 // RescueComments converts up to three CommentInfoList samples into numbered
-// [C1]..[Ck] sentences. Comments without a concrete loss/cause are dropped, and
-// the total is capped so a single thread cannot dominate the prompt. A review/ad
-// article whose comments produce no usable sentence yields nil (no card).
+// [C1]..[Ck] sentences using the same splitter and window fallback as article
+// bodies, so a rescued comment keeps its complete original sentences. Comments
+// without a concrete loss/cause are dropped, and the total is capped so a single
+// thread cannot dominate the prompt. A review/ad article whose comments produce
+// no usable sentence yields nil (no card).
 func RescueComments(comments []string) []SplitSentence {
 	if len(comments) == 0 {
 		return nil
@@ -552,7 +571,18 @@ func cleanSourceText(s string) string {
 		}
 		return r
 	}, s)
-	return strings.Join(strings.Fields(s), " ")
+	// Preserve paragraph/newline boundaries: the v0.5 splitter treats a newline
+	// as a sentence boundary. Collapsing every newline into a space before the
+	// regex would merge two independent lines into one card.
+	lines := strings.Split(s, "\n")
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.Join(strings.Fields(line), " ")
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
 }
 
 func itoa(n int) string {

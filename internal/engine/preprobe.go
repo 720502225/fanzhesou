@@ -11,23 +11,19 @@ import (
 	"strings"
 	"time"
 
-	"fanzhesou/internal/model"
 	"fanzhesou/internal/preprobe"
 	"fanzhesou/internal/zhihu"
 )
 
 const (
 	// preprobeDeadline is the product-level budget for the whole Clarify
-	// pre-probe (feedback lookup + one zhihu_search). It leaves headroom under
-	// the 1.8s cap for scheduling/JSON overhead; Clarify never blocks longer
-	// than this before falling back to feedback-only signals.
+	// pre-probe (one zhihu_search). It leaves headroom under the 1.8s cap for
+	// scheduling/JSON overhead; Clarify never blocks longer than this.
 	preprobeDeadline = 1750 * time.Millisecond
 
 	preprobeSearchCount  = 8
-	preprobeFeedbackCap  = 5
 	preprobeSignalLimit  = 1200
 	preprobeItemsBudget  = 860
-	preprobeFeedBudget   = 320
 	preprobeCommentLimit = 3
 )
 
@@ -37,15 +33,9 @@ const (
 type preprobeOutcome struct {
 	Topic    string
 	Items    []zhihu.Item
-	Feedback []model.Feedback
 	Signals  string
 	Degraded bool
 	CacheHit bool
-}
-
-type preprobeFeedbackResult struct {
-	feedback []model.Feedback
-	err      error
 }
 
 type preprobeSearchResult struct {
@@ -95,8 +85,8 @@ var preprobeClauseSuffixes = []string{
 }
 
 // clarifyPreprobe runs the bounded pre-probe. On a cache hit it avoids the
-// zhihu call entirely and still refreshes the live feedback complaints so the
-// prompt reflects same-topic feedback submitted since the cached search.
+// zhihu call entirely and reuses the cached items as prompt signals. v0.5 keeps
+// feedback rows out of every prompt, so Clarify signals are Zhihu text only.
 func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan QueryPlan) preprobeOutcome {
 	topic := plan.CoreEntity
 	if topic == "" {
@@ -107,26 +97,12 @@ func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan
 	if items, ok := s.loadPreprobeItems(ctx, decisionText); ok {
 		out.Items = items
 		out.CacheHit = true
-		feedbackCtx, cancel := context.WithTimeout(ctx, preprobeDeadline)
-		feedback, err := s.preprobeFeedback(feedbackCtx, topic)
-		cancel()
-		if err == nil {
-			out.Feedback = feedback
-		} else {
-			out.Degraded = true
-		}
-		out.Signals = buildRegretSignals(out.Items, out.Feedback)
+		out.Signals = buildRegretSignals(out.Items)
 		return out
 	}
 
 	probeCtx, cancel := context.WithTimeout(ctx, preprobeDeadline)
 	defer cancel()
-
-	feedbackCh := make(chan preprobeFeedbackResult, 1)
-	go func() {
-		feedback, err := s.preprobeFeedback(probeCtx, topic)
-		feedbackCh <- preprobeFeedbackResult{feedback: feedback, err: err}
-	}()
 
 	var searchCh chan preprobeSearchResult
 	if s.deps.Zhihu != nil && s.deps.Zhihu.HasSecret() {
@@ -141,36 +117,19 @@ func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan
 		}()
 	}
 
-	var feedbackResult preprobeFeedbackResult
 	var searchResult preprobeSearchResult
-	feedbackPending, searchPending := true, searchCh != nil
-	for feedbackPending || searchPending {
+	out.Degraded = searchCh == nil
+	if searchCh != nil {
 		select {
-		case feedbackResult = <-feedbackCh:
-			feedbackPending = false
 		case searchResult = <-searchCh:
-			searchPending = false
 		case <-probeCtx.Done():
-			// Drain anything that raced the deadline; buffered channels keep
-			// the producer goroutines from leaking.
-			select {
-			case feedbackResult = <-feedbackCh:
-			default:
-			}
+			// Drain anything that raced the deadline; the buffered channel keeps
+			// the producer goroutine from leaking.
 			select {
 			case searchResult = <-searchCh:
 			default:
 			}
-			feedbackPending, searchPending = false, false
 		}
-	}
-
-	out.Feedback = feedbackResult.feedback
-	out.Degraded = searchCh == nil
-	if feedbackResult.err != nil {
-		out.Degraded = true
-	}
-	if searchCh != nil {
 		if !searchResult.ok || searchResult.err != nil {
 			out.Degraded = true
 		} else {
@@ -185,22 +144,8 @@ func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan
 			}
 		}
 	}
-	out.Signals = buildRegretSignals(out.Items, out.Feedback)
+	out.Signals = buildRegretSignals(out.Items)
 	return out
-}
-
-func (s *Service) preprobeFeedback(ctx context.Context, topic string) ([]model.Feedback, error) {
-	if s == nil || s.deps.Store == nil {
-		return nil, nil
-	}
-	feedback, err := s.deps.Store.FeedbackForTopic(ctx, topic, preprobeFeedbackCap)
-	if err != nil {
-		return nil, err
-	}
-	if len(feedback) > preprobeFeedbackCap {
-		feedback = feedback[:preprobeFeedbackCap]
-	}
-	return feedback, nil
 }
 
 // preprobeCoreTopic is a deliberately local, dependency-light noun extraction:
@@ -307,10 +252,11 @@ func preprobeQuery(topic string) string {
 }
 
 // buildRegretSignals extracts a compact, real-only evidence block for the
-// Clarify prompt: top zhihu titles/snippets and at most three comments, plus
-// same-topic feedback complaints. It never invents text.
-func buildRegretSignals(items []zhihu.Item, feedback []model.Feedback) string {
-	if len(items) == 0 && len(feedback) == 0 {
+// Clarify prompt: top zhihu titles/snippets and at most three comments. It never
+// invents text and never mixes in feedback rows: v0.5 keeps feedback out of
+// every generation prompt.
+func buildRegretSignals(items []zhihu.Item) string {
+	if len(items) == 0 {
 		return ""
 	}
 	sorted := append([]zhihu.Item(nil), items...)
@@ -356,34 +302,7 @@ func buildRegretSignals(items []zhihu.Item, feedback []model.Feedback) string {
 		}
 		itemEntries = append(itemEntries, "- [知乎] "+strings.Join(parts, " | "))
 	}
-
-	var feedbackEntries []string
-	for _, item := range feedback {
-		text := preprobePlainText(item.ComplaintText)
-		if text == "" {
-			text = preprobePlainText(item.ExitCostDetail)
-		}
-		text = clampText(text, 110)
-		if text == "" {
-			continue
-		}
-		entry := "- [同主题反馈] " + text
-		if note := clampText(preprobePlainText(item.ExitCostDetail), 60); note != "" && !strings.Contains(text, note) {
-			entry += "（反悔代价：" + note + "）"
-		}
-		feedbackEntries = append(feedbackEntries, entry)
-	}
-
-	itemText := capSignalEntries(itemEntries, preprobeItemsBudget)
-	feedbackText := capSignalEntries(feedbackEntries, preprobeFeedBudget)
-	switch {
-	case itemText == "":
-		return truncateRunes(feedbackText, preprobeSignalLimit)
-	case feedbackText == "":
-		return truncateRunes(itemText, preprobeSignalLimit)
-	default:
-		return truncateRunes(itemText+"\n"+feedbackText, preprobeSignalLimit)
-	}
+	return truncateRunes(capSignalEntries(itemEntries, preprobeItemsBudget), preprobeSignalLimit)
 }
 
 func capSignalEntries(entries []string, budget int) string {

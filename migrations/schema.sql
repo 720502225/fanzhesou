@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS decision_feedback (
 CREATE TABLE IF NOT EXISTS decision_messages (
   id             CHAR(36)     NOT NULL,
   decision_id    CHAR(36)     NOT NULL DEFAULT '',
+  branch         VARCHAR(64)  NOT NULL DEFAULT 'default',
   role           VARCHAR(16)  NOT NULL DEFAULT 'future_self',
   content        TEXT         NOT NULL,
   citations_json TEXT         NOT NULL,
@@ -65,5 +66,6 @@ CREATE TABLE IF NOT EXISTS decision_messages (
   round          TINYINT UNSIGNED NOT NULL DEFAULT 0,
   created_at     DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
-  KEY idx_messages_decision_round (decision_id, round, created_at)
+  KEY idx_messages_decision_round (decision_id, round, created_at),
+  KEY idx_messages_decision_branch (decision_id, branch, round, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci ROW_FORMAT=DYNAMIC;

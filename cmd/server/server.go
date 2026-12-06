@@ -30,7 +30,7 @@ import (
 type Engine interface {
 	Clarify(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, error)
 	Search(ctx context.Context, decision *model.Decision, answers []model.ClarifyAnswer, byokKey string, emit func(string, any)) (model.SearchResult, error)
-	Simulate(ctx context.Context, decision *model.Decision, result model.SearchResult, message string, round int, byokKey string) (reply string, citations []int, suggestions []string, err error)
+	Simulate(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byokKey string) (reply string, citations []int, suggestions []string, err error)
 }
 
 // ErrEngineUnavailable is returned by the placeholder when F2 is not linked yet.
@@ -46,7 +46,7 @@ func (notReadyEngine) Clarify(context.Context, *model.Decision, string) ([]model
 func (notReadyEngine) Search(context.Context, *model.Decision, []model.ClarifyAnswer, string, func(string, any)) (model.SearchResult, error) {
 	return model.SearchResult{}, ErrEngineUnavailable
 }
-func (notReadyEngine) Simulate(context.Context, *model.Decision, model.SearchResult, string, int, string) (string, []int, []string, error) {
+func (notReadyEngine) Simulate(context.Context, *model.Decision, model.SearchResult, string, string, int, string) (string, []int, []string, error) {
 	return "", nil, nil, ErrEngineUnavailable
 }
 

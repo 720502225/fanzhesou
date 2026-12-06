@@ -137,7 +137,7 @@ func curatedHotPrompts() []curatedPrompt {
 			title:    "要不要报高价健身私教课？",
 			summary:  "先看自己能坚持三个月的概率，再决定付不付一年的钱。",
 			query:    "健身私教 后悔 办卡",
-			hint:     "先算清到店频率和反悔代价",
+			hint:     "先算清到店频率和长期成本",
 		},
 	}
 }
@@ -165,7 +165,7 @@ func hintForCategory(category string) string {
 	case categoryLife:
 		return "先算清现金流、通勤和最坏后果"
 	default:
-		return "先算清反悔代价再决定"
+		return "先算清长期成本再决定"
 	}
 }
 

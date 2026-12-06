@@ -121,8 +121,10 @@ type DecisionOption struct {
 type OptionRegret struct {
 	Option       DecisionOption `json:"option"`
 	RegretPoints []RegretPoint  `json:"regret_points"`
-	RegretCost   ExitCost       `json:"regret_cost"`
-	CardNs       []int          `json:"card_ns,omitempty"`
+	// RegretCost is kept only for decoding legacy archives. v0.5 no longer
+	// serializes or renders the 反悔代价 board.
+	RegretCost ExitCost `json:"-"`
+	CardNs     []int    `json:"card_ns,omitempty"`
 }
 
 // VerificationStats records what the v0.4 two-level verifier actually did, so
@@ -136,7 +138,8 @@ type VerificationStats struct {
 	GapQueries     []string `json:"gap_queries,omitempty"`
 	GapCalls       int      `json:"gap_calls"`
 	DroppedPoints  int      `json:"dropped_points"`
-	DroppedCosts   int      `json:"dropped_costs"`
+	// Cost counters are retained internally for legacy decoding only.
+	DroppedCosts int `json:"-"`
 }
 
 type DatasetStats struct {
@@ -148,26 +151,29 @@ type DatasetStats struct {
 }
 
 type SearchResult struct {
-	DecisionID    string            `json:"decision_id"`
-	Mode          string            `json:"decision_mode,omitempty"` // buy_or_not | compare
-	CoreEntity    string            `json:"core_entity,omitempty"`
-	Options       []DecisionOption  `json:"options,omitempty"`
-	OptionRegrets []OptionRegret    `json:"option_regrets,omitempty"`
-	Summary       string            `json:"summary,omitempty"`
-	Evidence      []EvidenceCard    `json:"evidence"`
-	RegretPoints  []RegretPoint     `json:"regret_points"`
-	ExitCost      ExitCost          `json:"exit_cost"`
-	Dataset       DatasetStats      `json:"dataset"`
-	Verification  VerificationStats `json:"verification"`
-	GeneratedAt   string            `json:"generated_at"`
-	CacheHit      bool              `json:"cache_hit"`
-	LLMCalls      int               `json:"llm_calls"`
-	ZhihuCalls    int               `json:"zhihu_calls"`
-	Degraded      bool              `json:"degraded,omitempty"`
+	DecisionID    string           `json:"decision_id"`
+	Mode          string           `json:"decision_mode,omitempty"` // buy_or_not | compare
+	CoreEntity    string           `json:"core_entity,omitempty"`
+	Options       []DecisionOption `json:"options,omitempty"`
+	OptionRegrets []OptionRegret   `json:"option_regrets,omitempty"`
+	Summary       string           `json:"summary,omitempty"`
+	Evidence      []EvidenceCard   `json:"evidence"`
+	RegretPoints  []RegretPoint    `json:"regret_points"`
+	// Legacy v0.4 fields kept only so old archives can decode; v0.5 never
+	// serializes the 反悔代价 board or the feedback dataset strip.
+	ExitCost     ExitCost          `json:"-"`
+	Dataset      DatasetStats      `json:"-"`
+	Verification VerificationStats `json:"verification"`
+	GeneratedAt  string            `json:"generated_at"`
+	CacheHit     bool              `json:"cache_hit"`
+	LLMCalls     int               `json:"llm_calls"`
+	ZhihuCalls   int               `json:"zhihu_calls"`
+	Degraded     bool              `json:"degraded,omitempty"`
 }
 
 type SimMessage struct {
 	Role        string    `json:"role"` // user | future_self
+	Branch      string    `json:"branch,omitempty"`
 	Content     string    `json:"content"`
 	Citations   []int     `json:"citations,omitempty"`
 	Suggestions []string  `json:"suggestions,omitempty"`

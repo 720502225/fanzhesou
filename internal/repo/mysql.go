@@ -325,12 +325,14 @@ func (s *MySQLStore) SaveMessageFor(ctx context.Context, decisionID string, m *m
 	if m.Role == "" {
 		m.Role = "future_self"
 	}
+	branch := normalizeMessageBranch(m.Branch)
+	m.Branch = branch
 	execCtx, cancel := opCtx(ctx)
 	defer cancel()
 	_, err := s.db.ExecContext(execCtx, `INSERT INTO decision_messages
-		(id, decision_id, role, content, citations_json, suggestions_json, round, created_at)
-		VALUES (?,?,?,?,?,?,?,?)`,
-		uuid.NewString(), decisionID, m.Role, m.Content, jsonInts(m.Citations),
+		(id, decision_id, branch, role, content, citations_json, suggestions_json, round, created_at)
+		VALUES (?,?,?,?,?,?,?,?,?)`,
+		uuid.NewString(), decisionID, branch, m.Role, m.Content, jsonInts(m.Citations),
 		jsonStrings(m.Suggestions), m.Round, nowUTC())
 	if err != nil {
 		return fmt.Errorf("repo: save message: %w", err)
@@ -344,7 +346,7 @@ func (s *MySQLStore) ListMessages(ctx context.Context, decisionID string) ([]mod
 	}
 	execCtx, cancel := opCtx(ctx)
 	defer cancel()
-	rows, err := s.db.QueryContext(execCtx, `SELECT role, content, citations_json, suggestions_json, round, created_at
+	rows, err := s.db.QueryContext(execCtx, `SELECT branch, role, content, citations_json, suggestions_json, round, created_at
 		FROM decision_messages WHERE decision_id = ? ORDER BY round ASC, created_at ASC, id ASC`,
 		strings.TrimSpace(decisionID))
 	if err != nil {
@@ -354,18 +356,18 @@ func (s *MySQLStore) ListMessages(ctx context.Context, decisionID string) ([]mod
 	out := make([]model.SimMessage, 0, 6)
 	for rows.Next() {
 		var (
-			role, content, citationsRaw string
-			suggestionsRaw              sql.NullString
-			round                       int
-			createdAt                   = nowUTC()
+			branch, role, content, citationsRaw string
+			suggestionsRaw                      sql.NullString
+			round                               int
+			createdAt                           = nowUTC()
 		)
-		if err := rows.Scan(&role, &content, &citationsRaw, &suggestionsRaw, &round, &createdAt); err != nil {
+		if err := rows.Scan(&branch, &role, &content, &citationsRaw, &suggestionsRaw, &round, &createdAt); err != nil {
 			return nil, fmt.Errorf("repo: scan message: %w", err)
 		}
 		out = append(out, model.SimMessage{
-			Role: role, Content: content, Citations: parseJSONInts(citationsRaw),
-			Suggestions: parseJSONStrings(suggestionsRaw.String),
-			Round:       round, CreatedAt: createdAt,
+			Role: role, Branch: normalizeMessageBranch(branch), Content: content,
+			Citations: parseJSONInts(citationsRaw), Suggestions: parseJSONStrings(suggestionsRaw.String),
+			Round: round, CreatedAt: createdAt,
 		})
 	}
 	if err := rows.Err(); err != nil {

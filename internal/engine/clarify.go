@@ -75,8 +75,8 @@ var vagueClarifyMarkers = []string{
 var identityQuestionRE = regexp.MustCompile(`(?:你|您)(?:今年)?(?:多大|几岁)|(?:年龄|性别|月薪|年薪|你的收入|你收入多少|做什么工作|什么职业|学历|结婚了吗|有孩子吗|有对象吗)`)
 
 // Clarify returns 2-3 high-signal questions for a decision. It performs the
-// bounded Clarify pre-probe (real feedback + one real zhihu_search), grounds the
-// prompt in real regret signals, uses DeepSeek when configured, self-heals
+// bounded Clarify pre-probe (one real zhihu_search), grounds the prompt in real
+// Zhihu regret signals, uses DeepSeek when configured, self-heals
 // fenced/truncated JSON, and otherwise falls back to a domain-specific or
 // deterministic scenario bank. Questions never infer identity.
 func (s *Service) Clarify(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, error) {

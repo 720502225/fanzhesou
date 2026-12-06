@@ -87,8 +87,8 @@ func TestClarifyPreprobeCachesZhihuAndReusesIt(t *testing.T) {
 	if !strings.Contains(userPrompt, "<regret_signals>") {
 		t.Errorf("clarify prompt missing regret signals block: %q", userPrompt)
 	}
-	if !strings.Contains(userPrompt, "养猫后滚刷总缠毛") {
-		t.Errorf("clarify prompt missing real feedback complaint: %q", userPrompt)
+	if strings.Contains(userPrompt, "养猫后滚刷总缠毛") {
+		t.Errorf("v0.5 must not inject archived feedback into the clarify prompt: %q", userPrompt)
 	}
 	if !strings.Contains(userPrompt, "买后后悔踩坑") && !strings.Contains(userPrompt, "后悔") {
 		t.Errorf("clarify prompt missing real zhihu regret signal: %q", userPrompt)
@@ -158,8 +158,8 @@ func TestClarifyPreprobeTimeoutGracefulAndFeedbackGrounded(t *testing.T) {
 		t.Error("timed-out zhihu pre-probe must be degraded")
 	}
 	userPrompt := llm.lastUser()
-	if !strings.Contains(userPrompt, "养猫后滚刷总缠毛") {
-		t.Errorf("timeout must continue with feedback signals: %q", userPrompt)
+	if strings.Contains(userPrompt, "养猫后滚刷总缠毛") {
+		t.Errorf("timeout must not fall back to archived feedback signals: %q", userPrompt)
 	}
 	if strings.Contains(userPrompt, "z-secret") {
 		t.Error("zhihu secret leaked into clarify prompt")
@@ -185,8 +185,8 @@ func TestClarifyPreprobeWithoutZhihuContinuesDegraded(t *testing.T) {
 	if !meta.Degraded {
 		t.Error("missing zhihu credentials must be degraded")
 	}
-	if !strings.Contains(llm.lastUser(), "养猫后滚刷总缠毛") {
-		t.Errorf("feedback signals missing without zhihu: %q", llm.lastUser())
+	if strings.Contains(llm.lastUser(), "养猫后滚刷总缠毛") {
+		t.Errorf("v0.5 must not inject archived feedback without zhihu: %q", llm.lastUser())
 	}
 }
 
@@ -228,10 +228,7 @@ func TestBuildRegretSignalsCapsCommentsAndLength(t *testing.T) {
 		},
 		{Title: "第二篇劝退", ContentText: "维护成本高。", VoteUpCount: 100},
 	}
-	feedback := []model.Feedback{
-		{Topic: "扫地机器人", ComplaintText: "养猫后滚刷缠毛，后悔没先确认门槛。"},
-	}
-	signals := buildRegretSignals(items, feedback)
+	signals := buildRegretSignals(items)
 	if signals == "" {
 		t.Fatal("signals must not be empty")
 	}
@@ -250,8 +247,8 @@ func TestBuildRegretSignalsCapsCommentsAndLength(t *testing.T) {
 	if strings.Contains(signals, "<em>") || strings.Contains(signals, "<p>") {
 		t.Errorf("signals must strip HTML: %q", signals)
 	}
-	if !strings.Contains(signals, "同主题反馈") || !strings.Contains(signals, "养猫后滚刷缠毛") {
-		t.Errorf("feedback complaint missing from signals: %q", signals)
+	if strings.Contains(signals, "同主题反馈") || strings.Contains(signals, "养猫后滚刷缠毛") {
+		t.Errorf("v0.5 must keep feedback rows out of clarify signals: %q", signals)
 	}
 	if len([]rune(signals)) > preprobeSignalLimit {
 		t.Errorf("signals = %d runes, want <= %d", len([]rune(signals)), preprobeSignalLimit)

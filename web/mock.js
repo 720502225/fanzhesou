@@ -50,7 +50,7 @@ const SEED_CARDS = [
     source_kind: 'zhihu_comment',
     quote: '基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。',
     content_text:
-      '这条证据只保留评论区原话。原回答带品牌合作标注，正文按规则不作为证据。\n\n评论区高赞：「基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。」\n\n下面还有人跟帖：把清洗盘拆下来才发现卡扣里全是灰泥，所谓自清洁只是把脏东西集中到一个地方，还是要人去倒、去刷。',
+      '这条原话只保留评论区内容。原回答带品牌合作标注，正文按规则不作为引用。\n\n评论区高赞：「基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。」\n\n下面还有人跟帖：把清洗盘拆下来才发现卡扣里全是灰泥，所谓自清洁只是把脏东西集中到一个地方，还是要人去倒、去刷。',
     summary: '原回答是品牌合作内容，正文被排除；评论区里的真实使用反馈被保留下来。',
     author: '评论区',
     votes: 1203,
@@ -138,20 +138,82 @@ const SEED_COMPARE_REGRET = [
   { id: 'p4', option: 'N卡', title: '12VHPWR 供电风险', detail: '供电接口没插紧会烧，售后扯皮 [4]。', citations: [4], evidence_ids: ['P4_S1'], support_reason: '原句描述供电接口翻车。', user_match: 'avoided', match_reason: '你确认电源 850W 够用' },
 ];
 
-const SEED_COMPARE_COST_A = {
-  money: '换卡折价约 800–1,500 元', time: '驱动折腾约 2 个晚上', effort: '回退驱动、调光追、排查黑屏',
-  notes: '按公开经历和二手折价区间整理，需自行核实。',
-  money_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句提到换卡和重装。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
-  time_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句提到重装两次。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
-  effort_evidence: { evidence_ids: ['P2_S1'], support_reason: '原句提到 FSR 画质取舍。', user_match: 'uncertain', match_reason: '还没确认能否接受' },
+const SEED_NAS_PLAN = {
+  decision_mode: 'compare',
+  core_entity: '家庭备份',
+  options: [
+    { label: '自建 NAS', expanded: '自己买硬盘和主机（硬件）' },
+    { label: '网盘会员', expanded: '每年订阅云盘（软件）' },
+  ],
+  queries: [
+    '自建 NAS 后悔 硬盘 电费',
+    'NAS 坏盘 阵列 恢复 折腾',
+    '网盘会员 限速 涨价 后悔',
+    '网盘 审核 隐私 真实经历',
+  ],
+  exclude_noise: ['矿机', '二手硬盘'],
 };
-const SEED_COMPARE_COST_N = {
-  money: '同价位溢价约 1,000 元', time: '显存不够要降纹理，约 1 小时/游戏', effort: '查供电、换线、和售后扯皮',
-  notes: '按公开经历整理，需自行核实。',
-  money_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到同价位显存小。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
-  time_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到降纹理。', user_match: 'hit', match_reason: '你主要玩光追 3A' },
-  effort_evidence: { evidence_ids: ['P4_S1'], support_reason: '原句提到供电接口售后。', user_match: 'avoided', match_reason: '你确认电源 850W 够用' },
-};
+
+/* v0.5 software-vs-hardware compare seeds. The branch-tab smoke test chats in
+   both branches and checks that the two histories stay isolated. Citations in
+   branch replies are branch-local 1..N, per the backend contract. */
+const SEED_NAS_CARDS = [
+  {
+    n: 1, evidence_id: 'N1_S1', source_id: 'N1', option: '自建 NAS',
+    title: '自建 NAS 一年，硬盘和电费比会员贵不少',
+    url: 'https://www.zhihu.com/question/700001/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '两块硬盘加电费，一年下来就超过会员费，还没算坏盘重买的钱。',
+    content_text:
+      '自建 NAS 一年，说下真实账本。\n\n两块硬盘加电费，一年下来就超过会员费，还没算坏盘重买的钱。好处是数据在自己手里，坏处是所有维护都归你：系统更新、权限、备份策略，一个都不能少。',
+    summary: '硬件成本是长期开销，不是一次性投入。', author: '阿岚', votes: 612, year: 2026,
+    created_at: '2026-02-11T10:00:00+08:00', old_warning: false,
+    comments: ['电费我算过，一年也快两百。', '坏盘重买才是大头。'],
+  },
+  {
+    n: 2, evidence_id: 'N2_S1', source_id: 'N2', option: '自建 NAS',
+    title: '坏一块盘，重建阵列花了三个晚上',
+    url: 'https://www.zhihu.com/question/700002/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '坏盘之后重建阵列花了三个晚上，那几天照片都不敢动。',
+    content_text:
+      '坏盘之后重建阵列花了三个晚上，那几天照片都不敢动。重建期间不能关机、不能断电，速度还慢；如果你只有一份备份，这段时间心态会很崩。',
+    summary: '坏盘恢复的时间成本很高。', author: '老周', votes: 498, year: 2025,
+    created_at: '2025-12-01T10:00:00+08:00', old_warning: false,
+    comments: ['重建期间真的不敢动。'],
+  },
+  {
+    n: 3, evidence_id: 'N3_S1', source_id: 'N3', option: '网盘会员',
+    title: '会员到期就限速，续费还一年比一年贵',
+    url: 'https://www.zhihu.com/question/700003/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '会员一到期下载就限速到几百 KB，续费价格一年比一年高。',
+    content_text:
+      '用了三年网盘会员。会员一到期下载就限速到几百 KB，续费价格一年比一年高。平时不觉得，真要把资料搬走的时候，速度就是最硬的墙。',
+    summary: '订阅制软件的长期成本是限速和涨价。', author: '小满', votes: 731, year: 2026,
+    created_at: '2026-01-15T10:00:00+08:00', old_warning: false,
+    comments: ['限速是真的难受。', '每年续费都涨一点。'],
+  },
+  {
+    n: 4, evidence_id: 'N4_S1', source_id: 'N4', option: '网盘会员',
+    title: '存的学习资料被判定违规，申诉很久没恢复',
+    url: 'https://www.zhihu.com/question/700004/answer/1',
+    source_type: 'zhihu', source_kind: 'zhihu_argument',
+    quote: '存的学习资料被判定违规，申诉了很久也没恢复。',
+    content_text:
+      '存的学习资料被判定违规，申诉了很久也没恢复。客服只说按规则处理，具体哪条规则也说不清。东西放在别人服务器上，就要接受这种不确定。',
+    summary: '内容审核是订阅网盘的真实风险。', author: '木木', votes: 405, year: 2025,
+    created_at: '2025-11-20T10:00:00+08:00', old_warning: false,
+    comments: ['我也有文件被处理过。'],
+  },
+];
+
+const SEED_NAS_REGRET = [
+  { id: 'n1', option: '自建 NAS', title: '硬盘和电费是长期开销', detail: '两块硬盘加电费一年就超过会员费 [1]。', citations: [1], evidence_ids: ['N1_S1'], support_reason: '原句直接算了一年账。', user_match: 'hit', match_reason: '你打算一次投入硬件' },
+  { id: 'n2', option: '自建 NAS', title: '坏盘恢复很折腾', detail: '重建阵列要三个晚上，期间不敢动照片 [2]。', citations: [2], evidence_ids: ['N2_S1'], support_reason: '原句描述了重建耗时。', user_match: 'uncertain', match_reason: '你还没确认能不能停机重建' },
+  { id: 'n3', option: '网盘会员', title: '限速和逐年涨价', detail: '会员到期就限速，续费一年比一年贵 [3]。', citations: [3], evidence_ids: ['N3_S1'], support_reason: '原句直接描述限速与涨价。', user_match: 'hit', match_reason: '你主要用网盘存素材' },
+  { id: 'n4', option: '网盘会员', title: '内容审核与隐私风险', detail: '文件可能被判定违规，申诉很难恢复 [4]。', citations: [4], evidence_ids: ['N4_S1'], support_reason: '原句描述审核与申诉。', user_match: 'avoided', match_reason: '你确认只存自己拍的照片' },
+];
 
 
 const SEED_REGRET = [
@@ -224,30 +286,6 @@ const SEED_REVIEW_TITLE_CARD = {
   created_at: '2026-02-12T10:00:00+08:00',
   old_warning: false,
   comments: ['同款，清洗盘不刷真的有味。'],
-};
-
-const SEED_DATASET = {
-  total: 42,
-  regret_ratio: 0.62,
-  avg_exit_cost_cny: 980,
-  quotes: ['买了八个月，最烦的是拆主刷。', '拖布味道比扫地本身更劝退。'],
-};
-
-const SEED_DATASET_EMPTY = {
-  total: 0,
-  regret_ratio: 0,
-  avg_exit_cost_cny: 0,
-  quotes: [],
-};
-
-const SEED_EXIT_COST = {
-  money: '约 ¥900–1,600',
-  time: '每周 20–40 分钟清理维护',
-  effort: '每月拆洗主刷、每周刷基站、晾晒拖布，地图丢失时重新建图',
-  notes: '金额来自公开长测与二手行情区间，不是本站统计；具体以购买价、耗材和当地回收价为准，需自行核实。',
-  money_evidence: { evidence_ids: ['P3_S1'], support_reason: '原句提到耗材和基站清洁的持续成本。', user_match: 'uncertain', match_reason: '还要按你的购买价核对' },
-  time_evidence: { evidence_ids: ['P1_S1'], support_reason: '原句给出三周拆一次、约十分钟。', user_match: 'hit', match_reason: '你确认家里有长毛猫' },
-  effort_evidence: { evidence_ids: ['P2_C1'], support_reason: '评论原句提到清洗盘要刷。', user_match: 'hit', match_reason: '你租房只能用水箱' },
 };
 
 const SEED_HOT = [
@@ -650,8 +688,30 @@ function createDecision(text, source) {
   return decision;
 }
 
+function isGpuCompareText(text) {
+  return /显卡|A卡|N卡|GTA6|RTX|AMD/i.test(String(text || ''));
+}
+
+function isNasCompareText(text) {
+  return /nas|网盘|自建|云盘|备份/i.test(String(text || ''));
+}
+
+function sameBranch(a, b) {
+  const norm = (value) => String(value || '').replace(/[\s\u3000]+/g, '').toLowerCase();
+  const right = norm(b);
+  if (!right) return true;
+  return norm(a) === right;
+}
+
 function buildClarifyQuestions(text, source) {
-  if (/显卡|A卡|N卡|GTA6|RTX|AMD/i.test(String(text || ''))) {
+  if (isNasCompareText(text)) {
+    return [
+      { id: 'q1', text: '你主要的用途是照片、影音，还是工作文件？', chips: ['手机照片', '影音素材', '工作文件', '都要'], allow_extra: true },
+      { id: 'q2', text: '你愿意为它花时间维护吗？', chips: ['愿意折腾', '只想省事', '能接受偶尔维护', '完全不想碰'], allow_extra: true },
+      { id: 'q3', text: '选自建还是订阅，你更怕哪种后悔？', chips: ['硬盘和电费超预算', '坏盘恢复太折腾', '会员涨价限速', '文件被审核'], allow_extra: true },
+    ];
+  }
+  if (isGpuCompareText(text)) {
     return [
       { id: 'q1', text: '你主要玩光追 3A，还是竞技网游？', chips: ['光追 3A', '竞技网游', '两者都玩', '还会做 AI/渲染'], allow_extra: true },
       { id: 'q2', text: '你现在的电源和机箱够上这张卡吗？', chips: ['850W 够用', '电源要换', '机箱限长不确定', '还没量过'], allow_extra: true },
@@ -682,6 +742,10 @@ function buildClarifyQuestions(text, source) {
   ];
 }
 
+function clonePoints(points) {
+  return points.map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] }));
+}
+
 function buildSearchPayload(options = {}) {
   if (options.empty) {
     return {
@@ -690,23 +754,31 @@ function buildSearchPayload(options = {}) {
       optionRegrets: [],
       plan: { decision_mode: 'buy_or_not', core_entity: '扫地机器人', options: [] },
       summary: '',
-      exitCost: null,
-      dataset: { ...SEED_DATASET_EMPTY, quotes: [] },
     };
   }
   const text = String(options.text || '');
-  if (/显卡|A卡|N卡|GTA6|RTX|AMD/i.test(text)) {
+  if (isNasCompareText(text)) {
+    return {
+      cards: SEED_NAS_CARDS.map((card) => ({ ...card, highlight_quote: card.quote, comments: [...card.comments] })),
+      regret: clonePoints(SEED_NAS_REGRET),
+      optionRegrets: [
+        { option: { label: '自建 NAS', expanded: '自己买硬盘和主机（硬件）' }, regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '自建 NAS')), card_ns: [1, 2] },
+        { option: { label: '网盘会员', expanded: '每年订阅云盘（软件）' }, regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '网盘会员')), card_ns: [3, 4] },
+      ],
+      plan: { ...SEED_NAS_PLAN, options: [...SEED_NAS_PLAN.options], queries: [...SEED_NAS_PLAN.queries], exclude_noise: [...SEED_NAS_PLAN.exclude_noise] },
+      summary: '选自建 NAS 最可能后悔硬盘电费和坏盘恢复；选网盘会员最可能后悔限速涨价和审核。',
+    };
+  }
+  if (isGpuCompareText(text)) {
     return {
       cards: SEED_COMPARE_CARDS.map((card) => ({ ...card, highlight_quote: card.quote, comments: [...card.comments] })),
-      regret: SEED_COMPARE_REGRET.map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })),
+      regret: clonePoints(SEED_COMPARE_REGRET),
       optionRegrets: [
-        { option: { label: 'A卡', expanded: 'AMD Radeon 显卡' }, regret_points: SEED_COMPARE_REGRET.filter((point) => point.option === 'A卡').map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })), regret_cost: { ...SEED_COMPARE_COST_A }, card_ns: [1, 2] },
-        { option: { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' }, regret_points: SEED_COMPARE_REGRET.filter((point) => point.option === 'N卡').map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] })), regret_cost: { ...SEED_COMPARE_COST_N }, card_ns: [3, 4] },
+        { option: { label: 'A卡', expanded: 'AMD Radeon 显卡' }, regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'A卡')), card_ns: [1, 2] },
+        { option: { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' }, regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'N卡')), card_ns: [3, 4] },
       ],
       plan: { ...SEED_COMPARE_PLAN, options: [...SEED_COMPARE_PLAN.options], queries: [...SEED_COMPARE_PLAN.queries], exclude_noise: [...SEED_COMPARE_PLAN.exclude_noise] },
       summary: '选 A 卡最可能后悔驱动和光追折腾；选 N 卡最可能后悔同价位显存小和供电接口。',
-      exitCost: { ...SEED_COMPARE_COST_A },
-      dataset: { ...SEED_DATASET, quotes: Array.isArray(SEED_DATASET.quotes) ? [...SEED_DATASET.quotes] : [] },
     };
   }
   const mostlyAvoided = Boolean(options.mostlyAvoided);
@@ -734,12 +806,7 @@ function buildSearchPayload(options = {}) {
     plan: { decision_mode: 'buy_or_not', core_entity: '扫地机器人', options: [] },
     summary: mostlyAvoided
       ? '建议谨慎购买，这些风险不小，别急着下单。'
-      : '按你给的条件，清理和耗材是主要反悔代价；已把按你条件可避开的项折叠。',
-    exitCost: { ...SEED_EXIT_COST },
-    dataset: {
-      ...SEED_DATASET,
-      quotes: Array.isArray(SEED_DATASET.quotes) ? [...SEED_DATASET.quotes] : [],
-    },
+      : '按你给的条件，清理和耗材是主要代价；已把按你条件可避开的项折叠。',
   };
 }
 
@@ -758,19 +825,6 @@ function buildSearchSteps(decision, hasKey) {
   push(30, 'plan', payload.plan);
   push(30, 'summary', { summary: payload.summary, decision_mode: payload.plan.decision_mode });
   push(60, 'stage', {
-    stage: 'dataset',
-    status: 'running',
-    label: '真实反馈库',
-    detail: '按主题查本站反馈与后悔点',
-  });
-  push(200, 'dataset', payload.dataset);
-  push(180, 'stage', {
-    stage: 'dataset',
-    status: 'done',
-    label: '真实反馈库',
-    detail: `命中 ${payload.dataset.total} 条真实反馈`,
-  });
-  push(60, 'stage', {
     stage: 'zhihu',
     status: 'running',
     label: '知乎体验',
@@ -780,7 +834,7 @@ function buildSearchSteps(decision, hasKey) {
     stage: 'zhihu',
     status: 'done',
     label: '知乎体验',
-    detail: payload.cards.length ? '筛出 2 条知乎原句，1 条来自评论区' : '没有找到可引用的原句',
+    detail: payload.cards.length ? '筛出可引用的知乎原句' : '没有找到可引用的原句',
   });
   push(40, 'evidence', { cards: payload.cards });
   push(60, 'stage', {
@@ -799,10 +853,9 @@ function buildSearchSteps(decision, hasKey) {
     stage: 'compose',
     status: 'running',
     label: '归纳后悔点',
-    detail: '只归纳证据里出现过的坑',
+    detail: '只归纳原话里出现过的坑',
   });
   push(260, 'regret', { points: payload.regret });
-  push(60, 'exit_cost', payload.exitCost);
   push(90, 'stage', {
     stage: 'compose',
     status: 'done',
@@ -820,8 +873,8 @@ function buildSearchSteps(decision, hasKey) {
     status: 'done',
     label: '核对引用',
     detail: payload.cards.length
-      ? `${payload.cards.length} 条证据、${payload.regret.length} 个后悔点引用有效`
-      : '没有可引用的证据，按真实空结果返回',
+      ? `${payload.cards.length} 条原话、${payload.regret.length} 个后悔点引用有效`
+      : '没有可引用的原话，按真实空结果返回',
   });
   push(110, 'done', {
     decision_id: decision.id,
@@ -842,7 +895,14 @@ function buildSearchSteps(decision, hasKey) {
 }
 
 const CORRECTION_RULES = [
-  { re: /电源|850W|供电/i, label: '电源' },
+  { re: /电源|850W/i, label: '电源' },
+  { re: /供电|12VHPWR|接口/i, label: '供电接口' },
+  { re: /驱动|光追|黑屏/i, label: '驱动光追' },
+  { re: /显存|纹理/i, label: '显存' },
+  { re: /硬盘|电费/i, label: '硬盘电费' },
+  { re: /坏盘|阵列|恢复/i, label: '坏盘恢复' },
+  { re: /限速|涨价|会员费/i, label: '限速涨价' },
+  { re: /审核|隐私|违规/i, label: '审核风险' },
   { re: /基站|清洗盘/i, label: '基站清洗' },
   { re: /拖布|轮换/i, label: '拖布' },
   { re: /猫毛|长毛猫|掉毛/i, label: '猫毛' },
@@ -852,45 +912,141 @@ const CORRECTION_RULES = [
 
 function detectCorrection(message) {
   const text = String(message || '');
-  const handled = /(查过|确认|够用|接受|没问题|每周|有三块|会刷|别再说|不用再|已经|可以划掉|能接受|别再重复)/.test(text);
+  const handled = /(查过|确认|够用|接受|没问题|每周|有三块|会刷|别再说|不用再|已经|可以划掉|能接受|别再重复|算过)/.test(text);
   if (!handled) return null;
   const rule = CORRECTION_RULES.find((item) => item.re.test(text));
   return rule ? rule.label : '这一点';
 }
 
-function simulateReply(decisionText, message, round) {
-  const domain = /显卡|A卡|N卡|GTA6|RTX|AMD|光追|显存/i.test(`${decisionText} ${message}`);
+/* v0.5: replies are scoped to the selected branch and branch citations are
+   branch-local 1..N (backend renumbers branchMaterials), e.g. the N卡 branch's
+   first card is [1], not global [3]. The mock still returns suggestions (the
+   v0.4 contract), but the v0.5 UI must ignore them. */
+function simulateReply(decisionText, message, round, branch = '') {
+  const nas = isNasCompareText(decisionText);
+  const gpu = isGpuCompareText(decisionText);
   const correction = detectCorrection(message);
-  if (domain) {
-    if (correction) {
+
+  if (nas) {
+    if (sameBranch(branch, '自建 NAS')) {
+      if (correction) {
+        return {
+          reply:
+            `好，${correction}这条我记下了，后面不再拿它劝你。选自建 NAS 剩下要核对的是硬盘电费 [1] 和坏盘重建 [2]。`,
+          citations: [1, 2],
+          suggestions: ['坏盘重建要多久？', '硬盘和电费一年大概多少？', '先别搭，我再算算'],
+        };
+      }
+      if (round === 1) {
+        return {
+          reply:
+            '选自建 NAS 的话，两块硬盘加电费一年就超过会员费 [1]，' +
+            '坏盘重建还要占好几个晚上 [2]。你更怕哪一项？',
+          citations: [1, 2],
+          suggestions: ['我更怕坏盘恢复', '电费我算过能接受', '先别搭，我再算算'],
+        };
+      }
       return {
         reply:
-          `好，${correction}这条我记下了，后面不再拿它劝你。剩下值得核对的是 A 卡驱动和光追折腾 [1]，` +
-          '以及 N 卡同价位显存更小 [3]。你更怕哪一种？',
-        citations: [1, 3],
-        suggestions: ['那显存我该选多大？', 'A 卡驱动现在还严重吗？', '先别下单，我再核对 12VHPWR'],
+          `第 ${round} 轮记下了。选自建 NAS 的代价还是硬盘电费 [1] 和坏盘恢复 [2]，` +
+          '不重复别的坑，你想先核对哪一项？',
+        citations: [1, 2],
+        suggestions: ['坏盘重建我能接受', '硬盘电费我算过', '先别搭，我再想想'],
       };
     }
-    if (round === 1) {
+    if (sameBranch(branch, '网盘会员')) {
+      if (correction) {
+        return {
+          reply:
+            `好，${correction}这条我记下了，后面不再拿它劝你。选网盘会员剩下要核对的是限速涨价 [1] 和审核风险 [2]。`,
+          citations: [1, 2],
+          suggestions: ['审核风险能规避吗？', '限速影响大吗？', '那我还是先不续费'],
+        };
+      }
+      if (round === 1) {
+        return {
+          reply:
+            '选网盘会员的话，会员到期就限速、续费一年比一年贵 [1]，' +
+            '文件被审核的风险也在 [2]。你更怕哪一项？',
+          citations: [1, 2],
+          suggestions: ['我更怕限速涨价', '审核风险我能接受', '先别续费，我再想想'],
+        };
+      }
       return {
         reply:
-          '你更在意光追画质还是显存余量？A 卡驱动和光追折腾是原句里的真实代价 [1]，' +
-          'N 卡同价位显存小也是 [3]。先说你的优先级，我再按证据追问。',
-        citations: [1, 3],
-        suggestions: ['我更在意光追画质', '我更怕显存不够', 'A 卡和 N 卡哪个掉价快？'],
+          `第 ${round} 轮记下了。选网盘会员的代价还是限速涨价 [1] 和审核风险 [2]，` +
+          '你更怕哪一边，我就只顺着那边追问。',
+        citations: [1, 2],
+        suggestions: ['限速涨价我能接受', '审核风险能规避吗', '那还是先不续费'],
       };
     }
     return {
-      reply:
-        `第 ${round} 轮记下了。按现有两条证据，A 卡的代价是驱动和光追折腾 [1]，N 卡是显存更小 [3]。` +
-        '你更怕哪一边，我就只顺着那边追问，不重复已经说清的坑。',
-      citations: [1, 3],
-      suggestions:
-        round % 2 === 0
-          ? ['我还是想买 N 卡', '那 A 卡驱动问题能接受吗？', '先别买，等 GTA6 发布再看']
-          : ['我更怕显存不够', 'A 卡掉驱动能退换吗？', '那还是等新卡发布'],
+      reply: '你想先核对自建 NAS 的硬件成本，还是网盘会员的限速和审核？两条都按原话追问。',
+      citations: [],
+      suggestions: ['自建 NAS 的硬件成本', '网盘会员的审核风险', '先别决定，我再看看'],
     };
   }
+
+  if (gpu) {
+    if (sameBranch(branch, 'A卡')) {
+      if (correction) {
+        return {
+          reply:
+            `好，${correction}这条我记下了，后面不再拿它劝你。选 A 卡剩下要核对的是驱动黑屏 [1] 和 FSR 画质 [2]。`,
+          citations: [1, 2],
+          suggestions: ['驱动现在稳定吗？', 'FSR 画质能接受吗？', '先别下单，我再核对'],
+        };
+      }
+      if (round === 1) {
+        return {
+          reply:
+            '选 A 卡的话，更新驱动黑屏、光追不稳是原句里的真实代价 [1]，' +
+            '开 FSR 画面发糊也是 [2]。你更怕哪一项？',
+          citations: [1, 2],
+          suggestions: ['我更怕驱动黑屏', 'FSR 画质我能接受', '先别下单，我再看看'],
+        };
+      }
+      return {
+        reply:
+          `第 ${round} 轮记下了。选 A 卡的代价还是驱动和光追 [1]、FSR 画质 [2]，` +
+          '不重复已经说清的坑，你想先核对哪一项？',
+        citations: [1, 2],
+        suggestions: ['驱动我能接受', 'FSR 画质还行', '那还是先不买'],
+      };
+    }
+    if (sameBranch(branch, 'N卡')) {
+      if (correction) {
+        return {
+          reply:
+            `好，${correction}这条我记下了，后面不再拿它劝你。选 N 卡剩下要核对的是同价位显存 [1] 和供电接口 [2]。`,
+          citations: [1, 2],
+          suggestions: ['8G 显存够用吗？', '12VHPWR 怎么插才安全？', '先别下单，我再核对'],
+        };
+      }
+      if (round === 1) {
+        return {
+          reply:
+            '选 N 卡的话，同价位只有 8G 显存、新游戏材质一开就爆 [1]，' +
+            '12VHPWR 没插紧还可能烧接口 [2]。你更怕哪一项？',
+          citations: [1, 2],
+          suggestions: ['我更怕显存不够', '供电接口我会插紧', '先别下单，我再看看'],
+        };
+      }
+      return {
+        reply:
+          `第 ${round} 轮记下了。选 N 卡的代价还是显存更小 [1] 和供电接口 [2]，` +
+          '你更怕哪一边，我就只顺着那边追问。',
+        citations: [1, 2],
+        suggestions: ['显存我能接受', '供电我会注意', '那还是先不买'],
+      };
+    }
+    return {
+      reply: '你想先核对 A 卡的驱动和画质，还是 N 卡的显存和供电？两条都按原话追问。',
+      citations: [],
+      suggestions: ['A 卡的驱动', 'N 卡的显存', '先别决定，我再看看'],
+    };
+  }
+
   if (correction) {
     return {
       reply:
@@ -912,7 +1068,7 @@ function simulateReply(decisionText, message, round) {
   if (round === 2) {
     return {
       reply:
-        '按证据看，最现实的是拆洗频率、耗材和边角补扫 [1][3]。你刚才说的我听到了，' +
+        '按原话看，最现实的是拆洗频率、耗材和边角补扫 [1][3]。你刚才说的我听到了，' +
         '先说说哪一项你最不能接受，我再只围绕它追问。',
       citations: [1, 3],
       suggestions: ['耗材我算过能接受', '边角我接受人工补', '那还是先不买了'],
@@ -920,7 +1076,7 @@ function simulateReply(decisionText, message, round) {
   }
   return {
     reply:
-      `第 ${round} 轮记下了。按现有证据，拆洗时间、耗材和边角补扫仍是主要代价 [1][3]；` +
+      `第 ${round} 轮记下了。按现有原话，拆洗时间、耗材和边角补扫仍是主要代价 [1][3]；` +
       '你可以挑一个最想再确认的点，或者直接收口。',
     citations: [1, 3],
     suggestions:
@@ -930,14 +1086,14 @@ function simulateReply(decisionText, message, round) {
   };
 }
 
-function buildSimulateSteps(decision, round, message, hasKey) {
-  const { reply, citations, suggestions } = simulateReply(decision.text, message, round);
+function buildSimulateSteps(decision, round, message, hasKey, branch) {
+  const { reply, citations, suggestions } = simulateReply(decision.text, message, round, branch);
   const steps = [];
   const mode = currentMode(hasKey);
   steps.push({
     delay: 50,
     event: 'meta',
-    data: { decision_id: decision.id, round, mode, quota_remaining: store.quota.remaining },
+    data: { decision_id: decision.id, round, branch, mode, quota_remaining: store.quota.remaining },
   });
   const chars = Array.from(reply);
   for (let index = 0; index < chars.length; index += 3) {
@@ -952,6 +1108,7 @@ function buildSimulateSteps(decision, round, message, hasKey) {
     event: 'done',
     data: {
       round,
+      branch,
       reply,
       citations_done: citations,
       citations,
@@ -965,6 +1122,7 @@ function buildSimulateSteps(decision, round, message, hasKey) {
 
 function archiveFor(decision, includeDetail = true) {
   const payload = decision.payload;
+  const plan = payload ? payload.plan : null;
   const archive = {
     id: decision.id,
     decision_text: decision.text,
@@ -974,12 +1132,13 @@ function archiveFor(decision, includeDetail = true) {
     created_at: decision.created_at,
     evidence_count: payload ? payload.cards.length : 0,
     feedback_submitted: Boolean(decision.feedbackSubmitted),
+    decision_mode: plan ? plan.decision_mode : 'buy_or_not',
+    options: plan && Array.isArray(plan.options) ? plan.options : [],
   };
   if (includeDetail) {
     archive.evidence = payload ? payload.cards : [];
     archive.regret_points = payload ? payload.regret : [];
-    archive.exit_cost = payload ? payload.exitCost : null;
-    archive.messages = Array.isArray(decision.messages) ? decision.messages : [];
+    archive.sim_messages = Array.isArray(decision.messages) ? decision.messages : [];
   }
   return archive;
 }
@@ -1069,6 +1228,7 @@ async function handleMockFetch(input, init = {}) {
     keyInBody: Boolean(keyHeader && bodyText.includes(keyHeader)),
     keyInUrl: Boolean(keyHeader && url.href.includes(keyHeader)),
     bodyKeys: body && typeof body === 'object' ? Object.keys(body) : [],
+    branch: body && typeof body.branch === 'string' ? body.branch : undefined,
   });
   if (window.__FZS_MOCK__.requestLog.length > 120) window.__FZS_MOCK__.requestLog.shift();
 
@@ -1213,15 +1373,38 @@ async function handleMockFetch(input, init = {}) {
     if (!message) {
       return jsonResponse(422, { code: 'invalid_message', message: '消息不能为空。' }, 80, init.signal);
     }
-    const replyText = simulateReply(decision.text, message, round);
+    const plan = decision.payload && decision.payload.plan;
+    const branchOptions = plan && plan.decision_mode === 'compare' && Array.isArray(plan.options) ? plan.options : [];
+    const allowedBranches = branchOptions.length ? branchOptions.map((option) => option.label) : ['default'];
+    const requested = String(body.branch || '').trim();
+    const isDefaultBranch = ['default', 'buy', 'buy_or_not', 'purchase'].includes(
+      String(requested).replace(/[\s\u3000]+/g, '').toLowerCase(),
+    );
+    const branch =
+      allowedBranches.find((label) => sameBranch(label, requested)) ||
+      (allowedBranches.length === 1 && isDefaultBranch ? allowedBranches[0] : '');
+    if (!branch) {
+      return jsonResponse(422, { code: 'invalid_branch', message: '未知的对话分支。' }, 80, init.signal);
+    }
     if (!Array.isArray(decision.messages)) decision.messages = [];
-    decision.messages = decision.messages.filter((item) => Number(item.round) !== round);
+    const usedRounds = new Set(
+      decision.messages
+        .filter((item) => sameBranch(item.branch || 'default', branch))
+        .map((item) => Number(item.round) || 0),
+    );
+    if (!usedRounds.has(round) && usedRounds.size >= 10) {
+      return jsonResponse(422, { code: 'invalid_round', message: '这个分支最多只能聊 10 轮。' }, 80, init.signal);
+    }
+    const replyText = simulateReply(decision.text, message, round, branch);
+    decision.messages = decision.messages.filter(
+      (item) => !(sameBranch(item.branch || 'default', branch) && Number(item.round) === round),
+    );
     decision.messages.push(
-      { role: 'user', content: message, round },
-      { role: 'assistant', content: replyText.reply, round, citations: replyText.citations },
+      { role: 'user', content: message, round, branch },
+      { role: 'assistant', content: replyText.reply, round, branch, citations: replyText.citations },
     );
     saveStore();
-    return sseResponse(buildSimulateSteps(decision, round, message, hasKey), init.signal);
+    return sseResponse(buildSimulateSteps(decision, round, message, hasKey, branch), init.signal);
   }
 
   const outcomeMatch = path.match(/^\/api\/v1\/decisions\/([^/]+)\/outcome$/);
@@ -1333,7 +1516,7 @@ async function handleMockFetch(input, init = {}) {
 
 window.__FZS_MOCK__ = {
   enabled: true,
-  version: 'fzs-mock-0.4',
+  version: 'fzs-mock-0.5',
   requestLog: [],
   getQuota() {
     return { ...store.quota };

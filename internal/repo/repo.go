@@ -106,6 +106,14 @@ func New(ctx context.Context, dsn, schemaPath string) (model.ProductStore, strin
 		_ = db.Close()
 		return NewMemoryStore(), ModeMemory
 	}
+	if err := ensureBranchColumn(ctx, db); err != nil {
+		_ = db.Close()
+		return NewMemoryStore(), ModeMemory
+	}
+	if err := ensureBranchIndex(ctx, db); err != nil {
+		_ = db.Close()
+		return NewMemoryStore(), ModeMemory
+	}
 	return &MySQLStore{db: db}, ModeMySQL
 }
 
@@ -132,6 +140,14 @@ func NewMySQL(ctx context.Context, dsn, schemaPath string) (*MySQLStore, error) 
 		}
 	}
 	if err := ensureSuggestionsColumn(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureBranchColumn(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := ensureBranchIndex(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -167,4 +183,18 @@ func requireID(id string) (string, error) {
 		return "", ErrInvalidArgument
 	}
 	return id, nil
+}
+
+// defaultMessageBranch is the persisted branch for buy_or_not conversations and
+// for every row that predates branch-isolated future-self chats.
+const defaultMessageBranch = "default"
+
+// normalizeMessageBranch keeps the stored value aligned with the API contract:
+// the default branch is never stored as an empty string.
+func normalizeMessageBranch(branch string) string {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return defaultMessageBranch
+	}
+	return branch
 }

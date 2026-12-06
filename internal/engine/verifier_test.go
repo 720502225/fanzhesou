@@ -263,33 +263,18 @@ func TestApplyDeterministicGroundingAfterCompromisedVerifier(t *testing.T) {
 				UserMatch: "hit", MatchReason: "和你的条件一致。",
 			},
 		},
-		Costs: []generatedCost{
-			{
-				ID: "c1", Kind: "money", Value: "耗材一年 9999 元",
-				EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句提到 9999 元。",
-				UserMatch: "hit", MatchReason: "和你的条件一致。",
-			},
-		},
 	}
-	out, droppedPoints, droppedCosts := applyDeterministicGrounding(compromised, index)
-	if droppedPoints != 0 || droppedCosts != 0 {
-		t.Fatalf("grounded quote should narrow, not drop: dropped=%d/%d", droppedPoints, droppedCosts)
+	out, droppedPoints := applyDeterministicGrounding(compromised, index)
+	if droppedPoints != 0 {
+		t.Fatalf("grounded quote should narrow, not drop: dropped=%d", droppedPoints)
 	}
-	if len(out.Points) != 2 || len(out.Costs) != 1 {
-		t.Fatalf("claims lost: points=%d costs=%d", len(out.Points), len(out.Costs))
+	if len(out.Points) != 2 {
+		t.Fatalf("claims lost: points=%d", len(out.Points))
 	}
 	for _, point := range out.Points {
 		fields := point.Title + "\x00" + point.Detail + "\x00" + point.SupportReason + "\x00" + point.MatchReason
 		if strings.Contains(fields, "9999") {
 			t.Fatalf("fabricated number survived in point %s: %+v", point.ID, point)
-		}
-	}
-	for _, cost := range out.Costs {
-		if strings.Contains(cost.Value+cost.SupportReason, "9999") {
-			t.Fatalf("fabricated number survived in cost %s: %+v", cost.ID, cost)
-		}
-		if !strings.Contains(cost.Value, "需自行核实") {
-			t.Fatalf("narrowed cost lost its honest caveat: %q", cost.Value)
 		}
 	}
 	kept := map[string]generatedPoint{}
@@ -310,7 +295,7 @@ func TestApplyDeterministicGroundingFailsClosed(t *testing.T) {
 		EvidenceIDs: []string{"P3_S1"}, SupportReason: "原句直接写了 9999 元。",
 		UserMatch: "hit", MatchReason: "和你的条件一致。",
 	}}}
-	out, droppedPoints, _ := applyDeterministicGrounding(in, index)
+	out, droppedPoints := applyDeterministicGrounding(in, index)
 	if droppedPoints != 1 || len(out.Points) != 0 {
 		t.Fatalf("unquotable claim survived: dropped=%d points=%+v", droppedPoints, out.Points)
 	}
@@ -328,11 +313,6 @@ func TestLevel1FilterGroundsInjectedFabricatedNumber(t *testing.T) {
 			EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句直接写了 9999 元。",
 			UserMatch: "hit", MatchReason: "和你的条件一致。",
 		}},
-		Costs: []generatedCost{{
-			ID: "c1", Kind: "money", Value: "耗材一年 9999 元",
-			EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句提到 9999 元。",
-			UserMatch: "hit", MatchReason: "和你的条件一致。",
-		}},
 	}
 	out := level1Filter(payload, plan, pool)
 	if len(out.Points) != 1 {
@@ -340,12 +320,6 @@ func TestLevel1FilterGroundsInjectedFabricatedNumber(t *testing.T) {
 	}
 	if strings.Contains(out.Points[0].Title+out.Points[0].Detail+out.Points[0].SupportReason, "9999") {
 		t.Fatalf("level 1 let the injected number through: %+v", out.Points[0])
-	}
-	if len(out.Costs) != 1 {
-		t.Fatalf("costs = %+v, want the fabricated value narrowed", out.Costs)
-	}
-	if strings.Contains(out.Costs[0].Value+out.Costs[0].SupportReason, "9999") {
-		t.Fatalf("level 1 let the injected cost number through: %+v", out.Costs[0])
 	}
 }
 
@@ -360,7 +334,7 @@ func TestFinalizeBuildGroundsDeterministicFillPoints(t *testing.T) {
 		EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句直接写了 9999 元。",
 		UserMatch: "uncertain", MatchReason: "用户尚未确认这一条件。",
 	}}}
-	_, points, _, _, _, _ := finalizeBuild(plan, accepted, pool, model.DatasetStats{}, time.Unix(0, 0).UTC(), model.VerificationStats{})
+	_, points, _, _, _ := finalizeBuild(plan, accepted, pool, time.Unix(0, 0).UTC(), model.VerificationStats{})
 	if len(points) != 1 {
 		t.Fatalf("points = %+v, want the fill point narrowed to its quote", points)
 	}

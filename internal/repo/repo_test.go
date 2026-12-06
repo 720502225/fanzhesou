@@ -2,7 +2,9 @@ package repo
 
 import (
 	"context"
+	"database/sql"
 	"os"
+	"strings"
 	"testing"
 
 	"fanzhesou/internal/model"
@@ -187,19 +189,56 @@ func TestMemoryMessages(t *testing.T) {
 	if err := s.CreateDecision(ctx, d); err != nil {
 		t.Fatalf("CreateDecision: %v", err)
 	}
-	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Content: "你好", Round: 1}); err != nil {
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Branch: "A卡", Content: "你好", Round: 1}); err != nil {
 		t.Fatalf("SaveMessageFor: %v", err)
 	}
-	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Content: "后悔了", Citations: []int{1}, Suggestions: []string{"这个坑我能避开吗？", "展开说说"}, Round: 1}); err != nil {
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Branch: "A卡", Content: "后悔了", Citations: []int{1}, Suggestions: []string{"这个坑我能避开吗？", "展开说说"}, Round: 1}); err != nil {
 		t.Fatalf("SaveMessageFor: %v", err)
+	}
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Branch: "N卡", Content: "另一条路的后悔", Round: 1}); err != nil {
+		t.Fatalf("SaveMessageFor N卡: %v", err)
 	}
 	msgs, err := s.ListMessages(ctx, d.ID)
-	if err != nil || len(msgs) != 2 || len(msgs[1].Citations) != 1 || len(msgs[1].Suggestions) != 2 {
+	if err != nil || len(msgs) != 3 {
 		t.Fatalf("ListMessages = %+v, %v", msgs, err)
+	}
+	if msgs[0].Branch != "A卡" || msgs[1].Branch != "A卡" || msgs[2].Branch != "N卡" {
+		t.Fatalf("message branches did not round-trip: %+v", msgs)
+	}
+	if len(msgs[1].Citations) != 1 || len(msgs[1].Suggestions) != 2 {
+		t.Fatalf("ListMessages lost citations/suggestions: %+v", msgs[1])
 	}
 	// The interface method without a decision id must not crash.
 	if err := s.SaveMessage(ctx, &model.SimMessage{Role: "future_self", Content: "orphan"}); err != nil {
 		t.Fatalf("SaveMessage: %v", err)
+	}
+}
+
+func TestNormalizeMessageBranch(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "default"},
+		{"   ", "default"},
+		{"default", "default"},
+		{"A卡", "A卡"},
+		{"  A卡  ", "A卡"},
+	} {
+		if got := normalizeMessageBranch(tc.in); got != tc.want {
+			t.Fatalf("normalizeMessageBranch(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestSchemaDeclaresMessageBranch(t *testing.T) {
+	raw, err := os.ReadFile("../../migrations/schema.sql")
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	schema := string(raw)
+	if !strings.Contains(schema, "branch         VARCHAR(64)  NOT NULL DEFAULT 'default'") {
+		t.Fatalf("schema.sql lacks the decision_messages.branch column:\n%s", schema)
+	}
+	if _, err := SplitStatements(schema); err != nil {
+		t.Fatalf("schema.sql does not split cleanly: %v", err)
 	}
 }
 
@@ -235,6 +274,126 @@ func TestNewFallsBackToMemory(t *testing.T) {
 	}
 	if s, mode := New(ctx, "fanzhesou:pw@tcp(127.0.0.1:1)/fanzhesou?timeout=200ms", ""); mode != ModeMemory || s == nil {
 		t.Fatalf("unreachable dsn: mode = %q", mode)
+	}
+}
+
+// TestBranchMigrationUpgradesLegacyTable exercises the upgrade path that a fresh
+// CREATE TABLE cannot: a v0.4 decision_messages table without `branch` or
+// suggestions_json must gain both, old rows must read the 'default' branch, the
+// (decision_id, branch, round, created_at) index must be created, and a second
+// startup run must be a no-op.
+//
+// It is destructive and therefore doubly opt-in: FZS_MYSQL_TEST_DSN must point at
+// a scratch database and FZS_MYSQL_MIGRATION_TEST=1 must be set. As a safety net
+// the test refuses to touch a database that also contains the product decisions /
+// decision_feedback tables (i.e. the demo or production schema).
+func TestBranchMigrationUpgradesLegacyTable(t *testing.T) {
+	dsn := os.Getenv("FZS_MYSQL_TEST_DSN")
+	if dsn == "" || os.Getenv("FZS_MYSQL_MIGRATION_TEST") != "1" {
+		t.Skip("set FZS_MYSQL_TEST_DSN to a scratch MySQL database and FZS_MYSQL_MIGRATION_TEST=1 for the destructive upgrade test")
+	}
+	ctx := context.Background()
+	db, err := sql.Open("mysql", dsn)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer db.Close()
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("ping scratch DB: %v", err)
+	}
+	var productTables int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables
+		WHERE table_schema = DATABASE() AND table_name IN ('decisions', 'decision_feedback')`).Scan(&productTables); err != nil {
+		t.Fatalf("inspect scratch DB: %v", err)
+	}
+	if productTables > 0 {
+		t.Fatalf("refusing to run a destructive migration test against a database with product tables")
+	}
+	t.Cleanup(func() { _, _ = db.ExecContext(context.Background(), `DROP TABLE IF EXISTS decision_messages`) })
+
+	for index, stmt := range []string{
+		`DROP TABLE IF EXISTS decision_messages`,
+		`CREATE TABLE decision_messages (
+			id CHAR(36) NOT NULL,
+			decision_id CHAR(36) NOT NULL DEFAULT '',
+			role VARCHAR(16) NOT NULL DEFAULT 'future_self',
+			content TEXT NOT NULL,
+			citations_json TEXT NOT NULL,
+			round TINYINT UNSIGNED NOT NULL DEFAULT 0,
+			created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+			PRIMARY KEY (id),
+			KEY idx_messages_decision_round (decision_id, round, created_at)
+		) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+		`INSERT INTO decision_messages (id, decision_id, role, content, citations_json, round)
+			VALUES ('legacy-message-1', 'legacy-decision', 'future_self', '旧对话', '[]', 1)`,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("legacy fixture statement %d: %v", index+1, err)
+		}
+	}
+
+	if err := ensureSuggestionsColumn(ctx, db); err != nil {
+		t.Fatalf("ensureSuggestionsColumn: %v", err)
+	}
+	if err := ensureBranchColumn(ctx, db); err != nil {
+		t.Fatalf("ensureBranchColumn: %v", err)
+	}
+	if err := ensureBranchIndex(ctx, db); err != nil {
+		t.Fatalf("ensureBranchIndex: %v", err)
+	}
+
+	var branchDefault string
+	if err := db.QueryRowContext(ctx, `SELECT COLUMN_DEFAULT FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages' AND column_name = 'branch'`).Scan(&branchDefault); err != nil {
+		t.Fatalf("branch column missing after upgrade: %v", err)
+	}
+	if branchDefault != "default" {
+		t.Fatalf("branch column default = %q, want default", branchDefault)
+	}
+	var suggestionsCount int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages' AND column_name = 'suggestions_json'`).Scan(&suggestionsCount); err != nil || suggestionsCount != 1 {
+		t.Fatalf("suggestions_json missing after upgrade: count=%d err=%v", suggestionsCount, err)
+	}
+	var branch string
+	if err := db.QueryRowContext(ctx, `SELECT branch FROM decision_messages WHERE id = 'legacy-message-1'`).Scan(&branch); err != nil {
+		t.Fatalf("read legacy row: %v", err)
+	}
+	if branch != "default" {
+		t.Fatalf("legacy row branch = %q, want the default backfill", branch)
+	}
+
+	rows, err := db.QueryContext(ctx, `SELECT column_name FROM information_schema.statistics
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages'
+		AND index_name = 'idx_messages_decision_branch' ORDER BY seq_in_index`)
+	if err != nil {
+		t.Fatalf("read branch index: %v", err)
+	}
+	defer rows.Close()
+	columns := make([]string, 0, 4)
+	for rows.Next() {
+		var column string
+		if err := rows.Scan(&column); err != nil {
+			t.Fatalf("scan branch index: %v", err)
+		}
+		columns = append(columns, column)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate branch index: %v", err)
+	}
+	if got := strings.Join(columns, ","); got != "decision_id,branch,round,created_at" {
+		t.Fatalf("branch index columns = %q, want decision_id,branch,round,created_at", got)
+	}
+
+	// Re-running the startup helpers must be a no-op, not an error.
+	if err := ensureSuggestionsColumn(ctx, db); err != nil {
+		t.Fatalf("second ensureSuggestionsColumn: %v", err)
+	}
+	if err := ensureBranchColumn(ctx, db); err != nil {
+		t.Fatalf("second ensureBranchColumn: %v", err)
+	}
+	if err := ensureBranchIndex(ctx, db); err != nil {
+		t.Fatalf("second ensureBranchIndex: %v", err)
 	}
 }
 
@@ -301,11 +460,26 @@ func TestMySQLIntegration(t *testing.T) {
 	if !found {
 		t.Fatal("just-written feedback not visible through ngram search")
 	}
-	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Content: "我会后悔", Round: 1}); err != nil {
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Branch: "A卡", Content: "我会后悔", Round: 1}); err != nil {
 		t.Fatalf("SaveMessageFor: %v", err)
 	}
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Branch: "N卡", Content: "另一条路也会后悔", Round: 1}); err != nil {
+		t.Fatalf("SaveMessageFor N卡: %v", err)
+	}
+	if err := s.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "future_self", Content: "默认分支", Round: 1}); err != nil {
+		t.Fatalf("SaveMessageFor default: %v", err)
+	}
 	msgs, err := s.ListMessages(ctx, d.ID)
-	if err != nil || len(msgs) != 1 {
+	if err != nil || len(msgs) != 3 {
 		t.Fatalf("ListMessages = %+v, %v", msgs, err)
+	}
+	branches := map[string]bool{}
+	for _, message := range msgs {
+		branches[message.Branch] = true
+	}
+	for _, want := range []string{"A卡", "N卡", "default"} {
+		if !branches[want] {
+			t.Fatalf("branch %q missing from ListMessages: %+v", want, msgs)
+		}
 	}
 }

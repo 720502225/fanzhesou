@@ -130,7 +130,8 @@ const requiredDynamicIds = [
   'clarify-submit',
   'stop-search',
   'retry-search',
-  'evidence-slot',
+  'top-regret-slot',
+  'quote-slot',
   'reader-sidecar-open',
   'to-future',
   'chat-input',
@@ -305,17 +306,91 @@ check(!/card\.summary\s*\?/.test(files.app), 'summary is never conditionally ren
 check(!/reader-highlight/.test(files.app), 'reader no longer shows the old summary blockquote');
 check(!/class:\s*'card-foot'/.test(files.app), 'cards only carry metadata/title/quote');
 check(files.css.includes('.card-quote'), 'quote card style exists');
-check(/\.card-quote[\s\S]{0,420}-webkit-line-clamp:\s*2/.test(files.css), 'card quote clamps to 2 lines (webkit)');
-check(/\.card-quote[\s\S]{0,420}\n\s*line-clamp:\s*2/.test(files.css), 'card quote clamps to 2 lines (standard)');
-check(/\.card-quote[\s\S]{0,420}border-left:\s*2px solid var\(--accent\)/.test(files.css), 'card quote has a 2px terracotta rule');
-check(/\.card-quote[\s\S]{0,420}font-family:\s*var\(--font-serif\)/.test(files.css), 'card quote uses the warm serif stack');
+check(!/\.card-quote \{[\s\S]{0,520}line-clamp/.test(files.css), 'v0.5 card quote is never line-clamped');
+check(!/\.card-quote \{[\s\S]{0,520}-webkit-box/.test(files.css), 'v0.5 card quote is not a clipped -webkit-box');
+check(/\.card-quote \{[\s\S]{0,520}font-size:\s*16\.5px/.test(files.css), 'v0.5 quote is full-size 16.5px serif');
+check(/\.card-quote \{[\s\S]{0,520}border-left:\s*2px solid var\(--accent\)/.test(files.css), 'card quote has a 2px terracotta rule');
+check(/\.card-quote \{[\s\S]{0,520}font-family:\s*var\(--font-serif\)/.test(files.css), 'card quote uses the warm serif stack');
+check(/\.card-quote \{[\s\S]{0,520}color:\s*var\(--text\)/.test(files.css), 'card quote uses the ink text color (#141413)');
 check(/function displayQuote/.test(files.app), 'card body renders exactly one quote');
 check(
   files.app.includes('知乎真实吐槽') && files.app.includes('知乎高赞评论') && files.app.includes('外站反馈'),
   'v0.3 source labels exist',
 );
-check(/card-meta-line/.test(files.app) && /card-meta-line/.test(files.css), 'small gray metadata line exists');
+check(
+  /--text-warm:\s*#5E5D59/.test(files.css) &&
+    /\.card-source \{[\s\S]{0,300}color:\s*var\(--text-warm\)/.test(files.css) &&
+    /\.card-source \{[\s\S]{0,300}font-size:\s*12\.5px/.test(files.css) &&
+    /\.card-source \{[\s\S]{0,300}font-weight:\s*400/.test(files.css),
+  'v0.5 source row is 12.5px warm gray #5E5D59, not bold',
+);
+check(
+  /\.card-title \{[\s\S]{0,420}font-weight:\s*400/.test(files.css) &&
+    !/\.card-title \{[\s\S]{0,420}font-weight:\s*600/.test(files.css),
+  'the original title in the source row is no longer a bold headline',
+);
+check(
+  /h\('blockquote', \{ class: 'card-quote'[\s\S]{0,900}class: 'card-source'/.test(files.app),
+  'v0.5 quote comes first and the source row follows it in DOM order',
+);
+check(
+  /function renderTopRegret/.test(files.app) &&
+    /function buildTopRegretCard/.test(files.app) &&
+    /class: 'top-regret-card'/.test(files.app) &&
+    /\.top-regret-card \{[\s\S]{0,300}background:\s*var\(--surface\)/.test(files.css),
+  'v0.5 top section renders clean warm-white summary cards',
+);
+check(
+  /h\('h2', \{ class: 'results-title', id: 'top-regret-title' \}, '你最可能后悔的点'\)/.test(files.app),
+  'v0.5 top section is titled 你最可能后悔的点',
+);
+check(
+  /function summarySentence/.test(files.app) &&
+    files.app.includes("replace(/[\\[［]\\s*\\d{1,2}\\s*[\\]］]/g, '')") &&
+    /function summaryCitation/.test(files.app) &&
+    /body\.append\(makeCiteChip\(n, decision\)\)/.test(files.app),
+  'top summary strips [n] markers from the sentence and keeps one small citation chip',
+);
+check(
+  /h\('h2', \{ class: 'results-title', id: 'quote-title' \}, '知乎用户的后悔点'\)/.test(files.app) &&
+    /`选\$\{label\}的后悔点`/.test(files.app),
+  'v0.5 quote area uses 知乎用户的后悔点 / 选{label}的后悔点 titles',
+);
+check(
+  !/补充证据/.test(files.app) && !/每张卡只保留一句原文/.test(files.app) && !/class: 'cost-group/.test(files.app),
+  'no 补充证据 group, old 证据 footnote or cost groups remain',
+);
+check(
+  !/function renderDataset/.test(files.app) && !/class: 'dataset-strip'/.test(files.app),
+  'v0.5 removes the result-page dataset statistics strip',
+);
+check(
+  !/function renderExitCost/.test(files.app) && !/class: 'exit-cell'/.test(files.app),
+  'v0.5 removes the 反悔代价 result section',
+);
+check(
+  /event === 'dataset'[\s\S]{0,220}v0\.5 removed|v0\.5 removed the result-page 本站真实反馈统计栏/.test(files.app) &&
+    /event === 'exit_cost'[\s\S]{0,160}v0\.5 removed/.test(files.app),
+  'legacy dataset/exit_cost SSE events are accepted but ignored',
+);
 check(/function evidenceHost/.test(files.app), 'external metadata shows the host');
+check(
+  /RESULT_WORD_FIXES/.test(files.app) &&
+    /function resultSafeText/.test(files.app) &&
+    /event === 'dataset'[\s\S]{0,900}renderStages/.test(files.app) === false,
+  'result page sanitizes legacy 证据/反悔代价/退出成本 text',
+);
+check(
+  /function localizeReaderShell/.test(files.app) &&
+    files.app.includes("kicker.textContent = '原话阅读'") &&
+    files.app.includes("'上一条原话'"),
+  'split reader shell copy is rewritten to 原话 (no 证据)',
+);
+check(
+  !/h\('h2'[^\n]*'证据'/.test(files.app) &&
+    !/h\('h2'[^\n]*'反悔代价'/.test(files.app),
+  'no 证据/反悔代价 heading remains anywhere in the app DOM',
+);
 check(/REVIEW_TITLE_RE/.test(files.app) && /function displayEvidenceTitle/.test(files.app), 'review/ad titles are guarded out of the UI');
 check(
   /scrollIntoView\(\{\s*block:\s*'center',\s*behavior:\s*'smooth'\s*\}\)/.test(files.app),
@@ -390,7 +465,35 @@ check(
     /mostlyAvoided: MOCK_PARAMS\.get\('mostlyavoided'\) === '1'/.test(files.mock),
   'mock can simulate empty evidence, review titles and mostly-avoided risks honestly',
 );
-check(/SEED_DATASET_EMPTY/.test(files.mock), 'empty evidence also carries an empty dataset');
+check(!/SEED_DATASET|SEED_EXIT_COST/.test(files.mock), 'v0.5 mock drops dataset stats and exit-cost fixtures');
+check(
+  !/regret_cost/.test(files.mock) && /SEED_NAS_PLAN/.test(files.mock) && /SEED_NAS_CARDS/.test(files.mock),
+  'v0.5 mock adds a software-vs-hardware compare without cost payloads',
+);
+check(
+  /const SEED_NAS_REGRET = \[/.test(files.mock) &&
+    files.mock.includes('自建 NAS') &&
+    files.mock.includes('网盘会员'),
+  'v0.5 mock compare has 自建 NAS / 网盘会员 options for branches',
+);
+check(
+  /const SEED_NAS_CARDS = \[[\s\S]{0,3200}content_text:/.test(files.mock) &&
+    /const SEED_NAS_CARDS = \[[\s\S]{0,3600}comments:/.test(files.mock),
+  'v0.5 NAS cards keep reader body content and comments',
+);
+check(
+  /function simulateReply\(decisionText, message, round, branch/.test(files.mock) &&
+    /sameBranch\(branch, '自建 NAS'\)/.test(files.mock) &&
+    /sameBranch\(branch, '网盘会员'\)/.test(files.mock) &&
+    /sameBranch\(branch, 'A卡'\)/.test(files.mock) &&
+    /sameBranch\(branch, 'N卡'\)/.test(files.mock),
+  'v0.5 mock replies are isolated per compare branch',
+);
+check(
+  /allowedBranches = branchOptions\.length[\s\S]{0,140}: \['default'\]/.test(files.mock) &&
+    /decision\.messages\.push\([\s\S]{0,260}content: replyText\.reply, round, branch, citations/.test(files.mock),
+  'v0.5 mock accepts the default branch token and stores sim_messages[].branch',
+);
 
 /* ---------------------------------------------------------------------------
    v0.4 acceptance: compare, risk badges/fold, external titles, 10-round chat
@@ -436,30 +539,40 @@ check(
   'mock keeps a genuine external title for provenance checks',
 );
 
-// Compare mode groups.
-check(files.app.includes('compare-axis') && files.css.includes('.compare-axis'), 'compare axis (选A vs 选N) exists in DOM and CSS');
+// v0.5 compare quote groups and quote-first cards.
+check(/class: 'quote-group', dataset: \{ option: label \}/.test(files.app), 'v0.5 quote cards are grouped by option');
 check(
-  /class: 'compare-axis-side'[\s\S]{0,120}选\$\{option\.label\}最可能后悔/.test(files.app),
-  'compare axis states 选X最可能后悔 for each option',
+  /h\('h2', \{ class: 'results-title quote-group-title'[\s\S]{0,120}`选\$\{label\}的后悔点`/.test(files.app),
+  'compare quote groups are titled 选{label}的后悔点',
 );
-check(/h\('h3', \{ class: 'regret-group-title' \}, `选\$\{group\.label\}最可能后悔`\)/.test(files.app), 'per-option regret group titles separate A/N');
-check(/h\('h3', \{ class: 'cost-group-title' \}, `选\$\{item\.option\.label\}的反悔代价`\)/.test(files.app), 'per-option 反悔代价 group titles');
-check(/class: 'cost-group', dataset: \{ option: item\.option\.label \}/.test(files.app), 'cost groups carry the option label');
-check(/class: 'evidence-group', dataset: \{ option: option\.label \}/.test(files.app), 'evidence cards are grouped by option');
 check(
   /const cardNsByOption = new Map\(\)/.test(files.app) &&
     /assigned\.has\(card\.n\)/.test(files.app) &&
     /card_ns/.test(files.app),
-  'option_regrets.card_ns assigns evidence when cards carry no option label',
+  'option_regrets.card_ns assigns quotes when cards carry no option label',
 );
 check(
   /function optionKey/.test(files.app) &&
-    /optionKey\(card\.option\) === optionKey\(option\.label\)/.test(files.app) &&
+    /optionKey\(card\.option\) === optionKey\(label\)/.test(files.app) &&
     /optionKey\(point\.option\) === optionKey\(option\.label\)/.test(files.app),
   'option labels are matched ignoring spaces/case across plan/cards/regrets',
 );
+check(
+  /const isCompare = compareOptions\.length >= 2 && groups\.length >= 2/.test(files.app) &&
+    /if \(isCompare\) \{[\s\S]{0,600}buildTopRegretCard/.test(files.app),
+  'v0.5 top section renders exactly one summary card per compare option',
+);
+check(
+  /function firstAcceptedPoint/.test(files.app) &&
+    /list\.find\(\(point\) => point && point\.user_match !== 'avoided'\)/.test(files.app),
+  'top summary uses the first accepted (not ruled-out) regret point',
+);
+check(
+  /\.top-regret-grid\.is-compare \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); \}/.test(files.css),
+  'compare summary cards sit side by side',
+);
 
-// Risk badges and avoided fold.
+// Risk badges and avoided fold (v0.4 honesty kept below the quote area).
 check(files.app.includes('贴合你的情况') && /risk-badge-hit/.test(files.css), 'hit risks are labelled 贴合你的情况 and styled');
 check(files.app.includes('需你核对') && /risk-badge-uncertain/.test(files.css), 'uncertain risks are labelled 需你核对 and styled');
 check(
@@ -480,53 +593,84 @@ check(
   /function buildAvoidedEvidence/.test(files.app) &&
     /class: 'avoided-evidence-card'/.test(files.app) &&
     /\.avoided-evidence-card/.test(files.css),
-  'expanded avoided fold carries clickable evidence cards',
+  'expanded avoided fold carries clickable original-quote cards',
 );
 check(
   /function buildAvoidedEvidence[\s\S]{0,900}openEvidence\(decision\.id, card\.n/.test(files.app),
-  'avoided-fold evidence cards open the reader',
+  'avoided-fold quote cards open the reader',
 );
 check(
   /\.avoided-fold-summary \{[\s\S]{0,320}background: #f1efe8/.test(files.css) &&
     /\.avoided-fold-text \{[\s\S]{0,200}white-space: nowrap/.test(files.css),
   'avoided fold summary is warm-gray and stays one line with truncation',
 );
+check(
+  !/risk-summary|HARD_SELL_RE/.test(files.app),
+  'v0.5 removes the model summary block and its hard-sell guard',
+);
+check(/mostlyAvoided/.test(files.mock), 'mock can still rule out most risks to exercise the fold');
 
-// Honest summary when most risks are avoided.
-check(
-  /const majorityAvoided = allPoints\.length > 0 && avoidedTotal \* 2 > allPoints\.length/.test(files.app),
-  'summary computes whether most risks were avoided',
-);
-check(
-  /const honestSummary =[\s\S]{0,220}已排除 \$\{avoidedTotal\} 个[\s\S]{0,120}不硬劝你买/.test(files.app),
-  'majority-avoided summary honestly says pitfalls were excluded, no hard sell',
-);
-check(
-  /if \(rawSummary && !HARD_SELL_RE\.test\(rawSummary\)/.test(files.app) && /HARD_SELL_RE/.test(files.app),
-  'hard-sell model summary is suppressed when the data says most pitfalls were avoided',
-);
-check(
-  /mostlyAvoided/ .test(files.mock) &&
-    /建议谨慎购买，这些风险不小，别急着下单。/.test(files.mock),
-  'mock exercises a hard-sell summary with most risks avoided',
-);
-
-// Free-form 10-round chat.
+// v0.5 future-self branches.
 check(files.app.includes('const MAX_ROUNDS = 10'), 'future chat guard is 10 rounds');
 check(!/3\s*轮对话|最多 3 轮|三句/.test(files.app), 'no stale 3-round lock copy remains');
 check(
-  /const round = Number\(chat\.round\) \+ 1;/.test(files.app) && /if \(round > MAX_ROUNDS\) return;/.test(files.app),
-  'client blocks an 11th chat round',
-);
-check(!/const (DEFAULT_)?SUGGESTIONS\s*=\s*\[/.test(files.app), 'no fixed SUGGESTIONS template array');
-check(
-  /function dynamicSuggestions/.test(files.app) && /function turnSuggestions/.test(files.app),
-  'suggestions are generated per decision/turn',
+  /const round = Number\(branch\.round\) \+ 1;/.test(files.app) && /if \(round > MAX_ROUNDS\) return;/.test(files.app),
+  'client blocks an 11th round within a branch',
 );
 check(
-  /if \(cleaned\.length >= 2\) return cleaned;/.test(files.app) &&
-    /uniqueStrings\(\[\.\.\.cleaned, \.\.\.dynamic\]\)\.slice\(0, 3\)/.test(files.app),
-  'each active chat turn shows 2–3 suggestions',
+  /const BUY_BRANCH_WIRE = 'default';/.test(files.app) &&
+    /const BUY_OR_NOT_BRANCH_WIRES = new Set\(\['buy', 'buy_or_not'/.test(files.app) &&
+    files.app.includes("'default'"),
+  'buy_or_not branch wire token is default (legacy buy tokens still normalize)',
+);
+check(
+  /function chatBranchDefs/.test(files.app) &&
+    /`选了\$\{label\}后悔的你`/.test(files.app) &&
+    /class: 'branch-tabs'/.test(files.app) &&
+    /class: 'branch-tab'/.test(files.app) &&
+    /\.branch-tab\.is-active/.test(files.css),
+  'v0.5 renders one branch tab per compare option with an active state',
+);
+check(files.app.includes("const BUY_BRANCH_LABEL = '买了后悔的你';"), 'buy_or_not gets one default branch tab');
+check(
+  /branch: def\.wire/.test(files.app) && /data-branch/.test(files.app),
+  'POST /simulate carries the selected branch token',
+);
+check(
+  /function selectChatBranch[\s\S]{0,420}renderFutureUI\(decision, state\.futureUI\.refs\)/.test(files.app) &&
+    /chatBranchState\(decision, def\)/.test(files.app),
+  'switching branches re-renders only that branch state, keeping history isolated',
+);
+check(
+  /const history = branch\.messages[\s\S]{0,900}\{ message, round, history, branch: def\.wire \}/.test(files.app),
+  'chat history is scoped to the active branch and branch is sent',
+);
+check(
+  !/suggest-chip|suggest-row|dynamicSuggestions|turnSuggestions/.test(files.app + files.css),
+  'v0.5 has no suggestion chips, rows or suggestion generators',
+);
+check(
+  files.app.includes("const GUIDE_BUY_CONSUMER = '说说你为什么想买它，或者觉得自己能避开哪个坑？';"),
+  'buy consumer first guide text is exact',
+);
+check(
+  files.app.includes("const GUIDE_BUY_NON_CONSUMER = '说说你为什么想选这条路，或者觉得自己能避开哪个坑？';"),
+  'buy non-consumer first guide text is exact',
+);
+check(
+  /const GUIDE_COMPARE = \(label\) => `说说你为什么倾向选「\$\{label\}」，或者觉得自己能避开它的坑？`;/.test(files.app) &&
+    /GUIDE_COMPARE/.test(files.app),
+  'compare first guide text is 倾向选 (never 想买)',
+);
+check(
+  /function archiveChatGroups/.test(files.app) &&
+    /class: 'disclosure archive-chat-group'/.test(files.app) &&
+    /ingestArchiveChat\(decision, messages\)/.test(files.app),
+  'archive chat messages are grouped by sim_messages[].branch',
+);
+check(
+  /function buyBranchDef\(\) \{[\s\S]{0,200}key: BUY_BRANCH_WIRE, wire: BUY_BRANCH_WIRE/.test(files.app),
+  'buy branch token is defined once and reused by defs/send/archive',
 );
 check(
   /#future-cta \{ position: sticky; bottom: 0;/.test(files.css) &&
@@ -543,6 +687,11 @@ check(!/微软小冰/.test(Object.values(productFiles).join('\n')), 'no 微软�
 check(
   /round < 1 \|\| round > 10/.test(files.mock),
   'mock server also guards the 10-round chat limit',
+);
+check(
+  /allowedBranches = branchOptions\.length[\s\S]{0,120}: \['default'\]/.test(files.mock) &&
+    /sameBranch\(item\.branch \|\| 'default', branch\)/.test(files.mock),
+  'mock validates and isolates messages per branch',
 );
 
 // Text fragments must be native or keep punctuation, never concatenated.

@@ -55,6 +55,50 @@ func ensureSuggestionsColumn(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+// ensureBranchColumn adds the per-branch conversation column to a database that
+// predates branch-isolated future-self chats. It is idempotent through
+// information_schema exactly like ensureSuggestionsColumn. Existing rows read
+// 'default', so old conversations remain the buy_or_not/default branch; a
+// compare conversation starts a fresh branch history.
+func ensureBranchColumn(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages' AND column_name = 'branch'`).Scan(&count); err != nil {
+		return fmt.Errorf("repo: inspect message branch column: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE decision_messages ADD COLUMN branch VARCHAR(64) NOT NULL DEFAULT 'default' AFTER decision_id`); err != nil {
+		return fmt.Errorf("repo: add branch column: %w", err)
+	}
+	return nil
+}
+
+// ensureBranchIndex adds the branch-history lookup index to an upgraded DB.
+// CREATE TABLE IF NOT EXISTS in schema.sql does not alter an existing table, so
+// the index needs its own idempotent information_schema check.
+func ensureBranchIndex(ctx context.Context, db *sql.DB) error {
+	if db == nil {
+		return nil
+	}
+	var count int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.statistics
+		WHERE table_schema = DATABASE() AND table_name = 'decision_messages' AND index_name = 'idx_messages_decision_branch'`).Scan(&count); err != nil {
+		return fmt.Errorf("repo: inspect message branch index: %w", err)
+	}
+	if count > 0 {
+		return nil
+	}
+	if _, err := db.ExecContext(ctx, `ALTER TABLE decision_messages ADD INDEX idx_messages_decision_branch (decision_id, branch, round, created_at)`); err != nil {
+		return fmt.Errorf("repo: add message branch index: %w", err)
+	}
+	return nil
+}
+
 // SplitStatements splits a MySQL script on top-level semicolons while respecting
 // single/double-quoted strings, backticks and MySQL comments. DELIMITER is not
 // supported on purpose: the schema must stay statement-per-semicolon.

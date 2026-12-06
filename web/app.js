@@ -23,9 +23,8 @@ const STORAGE = {
   split: 'fzs.split.ratio',
   direct: 'fzs.sidecar.direct',
 };
-const STAGE_ORDER = ['dataset', 'zhihu', 'global', 'compose', 'verify'];
+const STAGE_ORDER = ['zhihu', 'global', 'compose', 'verify'];
 const STAGE_FALLBACK = {
-  dataset: '真实反馈库',
   zhihu: '知乎体验',
   global: '全网评测',
   compose: '归纳后悔点',
@@ -61,7 +60,28 @@ const SOURCE_KIND_LABELS = {
 const REVIEW_TITLE_RE = /(深度体验|体验报告|深度评测|选购建议|选购推荐|天梯图|测评|评测|推荐|排行榜|选购指南|横评|实测|对比|闭眼入|保姆级|种草|导购|首选)/;
 const REVIEW_TITLE_FALLBACK_EXTERNAL = '外站讨论里的一条真实反馈';
 const REVIEW_TITLE_FALLBACK_DEFAULT = '一条真实使用反馈';
-const HARD_SELL_RE = /(建议(?:不要|别)|不建议|别买|不要买|谨慎购买|劝退你|风险很大|风险不小|别急着下单|先别下单)/;
+
+/* v0.5 future-self branches. buy_or_not gets one default branch (wire token
+   `default`, per the S3 contract); compare gets one branch per option, whose
+   wire token is the exact option label. `wire` is what
+   POST /simulate sends as `branch` and what GET decision returns in
+   sim_messages[].branch. */
+const BUY_BRANCH_WIRE = 'default';
+const BUY_BRANCH_LABEL = '买了后悔的你';
+const BUY_OR_NOT_BRANCH_WIRES = new Set(['buy', 'buy_or_not', 'purchase', 'default', 'main', '']);
+const GUIDE_BUY_CONSUMER = '说说你为什么想买它，或者觉得自己能避开哪个坑？';
+const GUIDE_BUY_NON_CONSUMER = '说说你为什么想选这条路，或者觉得自己能避开哪个坑？';
+const GUIDE_COMPARE = (label) => `说说你为什么倾向选「${label}」，或者觉得自己能避开它的坑？`;
+const CONSUMER_RE = /(买|购|入手|下单|剁手|换新|预算|家电|数码|手机|电脑|显卡|相机|耳机|平板|手表|扫地|洗地|家具)/;
+const NON_CONSUMER_RE = /(读研|考研|考博|留学|辞职|裸辞|转行|跳槽|搬(?:家|去|到)|城市|回老家|结婚|离婚|生(?:孩子|娃)|养(?:猫|狗|宠物)|考公|考编|编制|公务员|职业|工作|升职|创业|开店)/;
+/* v0.5 result page never shows these words, even if a legacy backend sends
+   them in a stage detail or summary string. Identifiers in code may keep them. */
+const RESULT_WORD_FIXES = [
+  [/反悔代价/g, '代价'],
+  [/退出成本/g, '退出花销'],
+  [/证据/g, '原话'],
+];
+const RESULT_BANNED_RE = /(反悔代价|退出成本|证据)/;
 const HOME_CATEGORIES = [
   { key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },
   { key: 'career', label: '职业升学', note: '工作、读研与转行' },
@@ -178,6 +198,33 @@ liveRegion.setAttribute('aria-live', 'polite');
 liveRegion.setAttribute('aria-atomic', 'true');
 document.body.append(liveRegion);
 
+/* index.html is a shared shell (not owned by this change), so the few legacy
+   证据 strings it ships are rewritten here: the split reader is part of the
+   result page and must use the v0.5 原话 vocabulary too. */
+function localizeReaderShell() {
+  const kicker = dom.reader && dom.reader.querySelector('.reader-kicker');
+  if (kicker) kicker.textContent = '原话阅读';
+  if (dom.readerTitle && dom.readerTitle.textContent.trim() === '证据') dom.readerTitle.textContent = '原句';
+  if (dom.readerPrev) {
+    dom.readerPrev.setAttribute('aria-label', '上一条原话');
+    dom.readerPrev.title = '上一条原话';
+  }
+  if (dom.readerNext) {
+    dom.readerNext.setAttribute('aria-label', '下一条原话');
+    dom.readerNext.title = '下一条原话';
+  }
+  const empty = dom.readerBody && dom.readerBody.querySelector('.reader-empty p');
+  if (empty) {
+    empty.replaceChildren(
+      '从左侧选择一条原话，或在后悔点里点 ',
+      h('span', { class: 'mono' }, '[n]'),
+      '，这里会显示原文，并把要引用的那句原话划亮。',
+    );
+  }
+}
+
+localizeReaderShell();
+
 /* ---------------------------------------------------------------------------
    State
    ------------------------------------------------------------------------- */
@@ -193,18 +240,20 @@ function emptySearch() {
     plan: null,
     summary: '',
     verification: null,
-    dataset: null,
-    exitCost: null,
     done: null,
     error: null,
     startedAt: null,
   };
 }
 
+function emptyBranch() {
+  return { messages: [], round: 0 };
+}
+
 function emptyChat() {
   return {
-    round: 0,
-    messages: [],
+    branches: Object.create(null),
+    activeBranch: '',
     busy: false,
     complete: false,
     error: null,
@@ -224,6 +273,184 @@ function emptyDecision(id) {
     outcome: null,
     feedbackSubmitted: false,
   };
+}
+
+/* Future-self chat branches: buy_or_not has one default branch; compare has
+   one branch per option. Messages, round and completion are per branch. */
+function buyBranchDef() {
+  return { key: BUY_BRANCH_WIRE, wire: BUY_BRANCH_WIRE, label: BUY_BRANCH_LABEL, optionLabel: '', isBuy: true };
+}
+
+function chatBranchDefs(decision) {
+  const search = (decision && decision.search) || {};
+  const plan = search.plan;
+  const options = plan && plan.decision_mode === 'compare' && Array.isArray(plan.options) ? plan.options : [];
+  const defs = [];
+  for (const option of options) {
+    const label = textValue(option && option.label, '');
+    if (!label) continue;
+    defs.push({
+      key: label,
+      wire: label,
+      label: `选了${label}后悔的你`,
+      optionLabel: label,
+      isBuy: false,
+    });
+  }
+  return defs.length ? defs : [buyBranchDef()];
+}
+
+function resolveChatBranch(defs, raw) {
+  const list = Array.isArray(defs) ? defs : [];
+  const value = textValue(raw, '').trim();
+  if (!value) return list[0] || buyBranchDef();
+  const key = optionKey(value);
+  const match = list.find((def) => optionKey(def.wire) === key || optionKey(def.key) === key);
+  if (match) return match;
+  if (list.length === 1 && list[0].isBuy && BUY_OR_NOT_BRANCH_WIRES.has(key)) return list[0];
+  return null;
+}
+
+function syntheticBranchDef(raw) {
+  const value = textValue(raw, '').trim();
+  if (!value || BUY_OR_NOT_BRANCH_WIRES.has(optionKey(value))) return null;
+  return { key: value, wire: value, label: `选了${value}后悔的你`, optionLabel: value, isBuy: false, synthetic: true };
+}
+
+function activeChatBranch(decision) {
+  const defs = chatBranchDefs(decision);
+  const active = resolveChatBranch(defs, decision && decision.chat && decision.chat.activeBranch);
+  const chosen = active || defs[0];
+  if (decision && decision.chat && chosen && decision.chat.activeBranch !== chosen.wire) {
+    decision.chat.activeBranch = chosen.wire;
+  }
+  return chosen;
+}
+
+function chatBranchState(decision, def) {
+  const chat = decision.chat;
+  if (!chat.branches || typeof chat.branches !== 'object') chat.branches = Object.create(null);
+  const branch = def || activeChatBranch(decision);
+  const key = branch.wire;
+  if (!chat.branches[key]) chat.branches[key] = emptyBranch();
+  if (!Array.isArray(chat.branches[key].messages)) chat.branches[key].messages = [];
+  if (!Number.isFinite(Number(chat.branches[key].round))) chat.branches[key].round = 0;
+  return chat.branches[key];
+}
+
+function normalizeChatState(rawChat, search) {
+  const chat = rawChat && typeof rawChat === 'object' ? rawChat : {};
+  const defs = chatBranchDefs({ search: search || {} });
+  const branches = Object.create(null);
+  const ensure = (key) => {
+    if (!branches[key]) branches[key] = { messages: [], round: 0 };
+    return branches[key];
+  };
+  if (chat.branches && typeof chat.branches === 'object') {
+    for (const [key, value] of Object.entries(chat.branches)) {
+      if (!value || typeof value !== 'object') continue;
+      const target = ensure(textValue(key, ''));
+      target.messages = (Array.isArray(value.messages) ? value.messages : [])
+        .filter((message) => message && typeof message === 'object')
+        .map((message) => ({ ...message, branch: textValue(message.branch, key) }));
+      target.round = Math.max(Number(value.round) || 0, target.messages.filter((m) => m.role === 'assistant').length);
+    }
+  }
+  const legacy = Array.isArray(chat.messages) ? chat.messages : [];
+  for (const message of legacy) {
+    if (!message || typeof message !== 'object') continue;
+    const def = resolveChatBranch(defs, message.branch) || syntheticBranchDef(message.branch) || defs[0];
+    ensure(def.wire).messages.push({ ...message, branch: def.wire });
+  }
+  for (const value of Object.values(branches)) {
+    value.round = Math.max(Number(value.round) || 0, value.messages.filter((m) => m.role === 'assistant').length);
+  }
+  const active = resolveChatBranch(defs, chat.activeBranch);
+  return {
+    branches,
+    activeBranch: active && branches[active.wire] ? active.wire : defs[0].wire,
+    busy: false,
+    complete: false,
+    error: null,
+  };
+}
+
+function chatGuideText(decision, def) {
+  const plan = decision && decision.search && decision.search.plan;
+  if (plan && plan.decision_mode === 'compare') {
+    const name = textValue(def && (def.optionLabel || def.wire), '这个选项');
+    return GUIDE_COMPARE(name);
+  }
+  return isConsumerDecision(decision) ? GUIDE_BUY_CONSUMER : GUIDE_BUY_NON_CONSUMER;
+}
+
+function decisionCategoryKey(decision) {
+  const plan = (decision && decision.search && decision.search.plan) || {};
+  const raw = textValue(plan.category || plan.category_key || plan.categoryKey, '');
+  return CATEGORY_ALIASES[raw] || CATEGORY_ALIASES[raw.toLowerCase()] || '';
+}
+
+function isConsumerDecision(decision) {
+  const category = decisionCategoryKey(decision);
+  if (category === 'purchase' || category === 'tech') return true;
+  if (category === 'career' || category === 'life') return false;
+  const text = textValue(decision && decision.text, '');
+  if (CONSUMER_RE.test(text)) return true;
+  if (NON_CONSUMER_RE.test(text)) return false;
+  return true;
+}
+
+/* One group per compare option (or a single group for buy_or_not). */
+function regretGroups(decision) {
+  const search = (decision && decision.search) || {};
+  const points = search.regret || [];
+  const plan = search.plan;
+  const compareOptions =
+    plan && plan.decision_mode === 'compare' && Array.isArray(plan.options) && plan.options.length >= 2
+      ? plan.options.filter((option) => option && textValue(option.label, ''))
+      : [];
+  if (Array.isArray(search.optionRegrets) && search.optionRegrets.length) {
+    const groups = search.optionRegrets
+      .filter((item) => item && item.option && textValue(item.option.label, ''))
+      .map((item) => ({ label: textValue(item.option.label, ''), points: item.regret_points || [] }));
+    if (groups.length) return { compareOptions, groups };
+  }
+  if (compareOptions.length) {
+    return {
+      compareOptions,
+      groups: compareOptions.map((option) => ({
+        label: textValue(option.label, ''),
+        points: points.filter((point) => optionKey(point.option) === optionKey(option.label)),
+      })),
+    };
+  }
+  return { compareOptions: [], groups: [{ label: '', points }] };
+}
+
+/* Backend branch replies are renumbered 1..N within the branch's own card
+   list (branch local citations). Resolution order: the branch's own cards by
+   option, then option_regrets.card_ns, then all cards, always sorted by the
+   real n so local index 1 is the first branch card. */
+function branchCardsFor(decision, def) {
+  const search = (decision && decision.search) || {};
+  const cards = (search.cards || []).slice().sort((a, b) => a.n - b.n);
+  if (!def || def.isBuy) return cards;
+  const label = def.optionLabel || def.wire;
+  const assigned = new Set();
+  for (const item of search.optionRegrets || []) {
+    if (!item || !item.option || optionKey(item.option.label) !== optionKey(label)) continue;
+    for (const n of item.card_ns || []) assigned.add(Number(n));
+  }
+  const own = cards.filter((card) =>
+    card.option ? optionKey(card.option) === optionKey(label) : assigned.has(card.n),
+  );
+  return own.length ? own : cards;
+}
+
+/* Local [n] in a branch reply maps to that branch's Nth card. */
+function branchCitationResolver(decision, def) {
+  const list = branchCardsFor(decision, def);
+  return (n) => list[Number(n) - 1] || null;
 }
 
 const state = {
@@ -366,6 +593,15 @@ function normalizeQuote(value) {
   return textValue(value).replace(/\s+/g, ' ').trim();
 }
 
+/* The result page never renders 证据/反悔代价/退出成本, even if a legacy
+   backend sends those words inside a stage detail or generated summary. */
+function resultSafeText(value) {
+  let text = textValue(value);
+  if (!RESULT_BANNED_RE.test(text)) return text;
+  for (const [pattern, replacement] of RESULT_WORD_FIXES) text = text.replace(pattern, replacement);
+  return text;
+}
+
 function normalizeSourceKind(kind, type, url) {
   const raw = String(kind || '').trim();
   if (SOURCE_KIND_LABELS[raw]) return raw;
@@ -390,61 +626,6 @@ function optionKey(value) {
   return textValue(value, '').replace(/[\s\u3000]+/g, '').toLowerCase();
 }
 
-function uniqueStrings(list) {
-  const seen = new Set();
-  const out = [];
-  for (const item of list) {
-    const value = textValue(item, '').trim();
-    if (!value || seen.has(value)) continue;
-    seen.add(value);
-    out.push(value);
-  }
-  return out;
-}
-
-/* Suggestions are generated from this decision's own evidence and the user's
-   latest correction, so the chips change as the conversation moves. There is
-   no fixed three-string template and there are always 2–3 chips. */
-function dynamicSuggestions(decision, chat) {
-  const search = (decision && decision.search) || {};
-  const points = search.regret || [];
-  const cards = search.cards || [];
-  const options = search.plan && Array.isArray(search.plan.options) ? search.plan.options : [];
-  const messages = (chat && chat.messages) || [];
-  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant' && message.content);
-  const cited = new Set((lastAssistant && lastAssistant.citations) || []);
-  const citedPoints = points.filter((point) => (point.citations || []).some((n) => cited.has(n)));
-  const pool = citedPoints.length ? citedPoints : points;
-  const hit = pool.find((point) => point.user_match === 'hit');
-  const uncertain = pool.find((point) => point.user_match === 'uncertain');
-  const avoided = pool.find((point) => point.user_match === 'avoided');
-  const suggestions = [];
-  if (hit) suggestions.push(`${shortText(hit.title, 14)}，我能避开吗？`);
-  if (uncertain) suggestions.push(`${shortText(uncertain.title, 14)}，我该怎么核对？`);
-  if (avoided) suggestions.push(`我确认能接受${shortText(avoided.title, 12)}，这个坑不用再劝`);
-  if (options.length >= 2) suggestions.push(`选${options[0].label}和选${options[1].label}，我最该怕哪个？`);
-  const citedCard = cards.find((card) => cited.has(card.n)) || cards[cards.length - 1];
-  if (citedCard) suggestions.push(`第 ${citedCard.n} 条原话，具体说了什么？`);
-  if (decision && decision.text) suggestions.push(`${shortText(decision.text, 14)}，我是不是在说服自己？`);
-  if (suggestions.length < 2) suggestions.push('先把最坏的结果说清楚？');
-  return uniqueStrings(suggestions).slice(0, 3);
-}
-
-function turnSuggestions(decision, chat) {
-  const messages = (chat && chat.messages) || [];
-  const lastAssistant = [...messages].reverse().find((message) => message.role === 'assistant');
-  const provided =
-    lastAssistant && Array.isArray(lastAssistant.suggestions) && lastAssistant.suggestions.length
-      ? lastAssistant.suggestions
-      : Array.isArray(chat && chat.suggestions)
-        ? chat.suggestions
-        : [];
-  const cleaned = uniqueStrings(provided).slice(0, 3);
-  if (cleaned.length >= 2) return cleaned;
-  const dynamic = dynamicSuggestions(decision, chat).filter((item) => !cleaned.includes(item));
-  return uniqueStrings([...cleaned, ...dynamic]).slice(0, 3);
-}
-
 /* A review/ad title is never shown as a v0.3 quote card title. Comment-rescued
    cards keep the comment, not the promotional headline. */
 function searchModePill(search) {
@@ -463,7 +644,7 @@ function searchModePill(search) {
    decided that the source's quoted sentence is usable evidence. Real external
    titles are otherwise rendered verbatim (cleaned, never a generic host label). */
 function displayEvidenceTitle(card) {
-  if (!card) return '证据';
+  if (!card) return '原话';
   const title = textValue(card.title, '');
   const reviewLike = Boolean(title) && REVIEW_TITLE_RE.test(title);
   if (title && !reviewLike) return title;
@@ -650,17 +831,14 @@ function normalizeStoredDecision(raw) {
       plan: search.plan && typeof search.plan === 'object' ? search.plan : null,
       summary: textValue(search.summary, ''),
       verification: search.verification && typeof search.verification === 'object' ? search.verification : null,
-      dataset: search.dataset || null,
-      exitCost: search.exitCost || null,
       done: search.done || null,
       error: search.error || null,
     },
-    chat: {
-      ...emptyChat(),
-      ...chat,
-      messages: Array.isArray(chat.messages) ? chat.messages : [],
-      busy: false,
-    },
+    chat: normalizeChatState(chat, {
+      ...emptySearch(),
+      ...search,
+      plan: search.plan && typeof search.plan === 'object' ? search.plan : null,
+    }),
     outcome: raw.outcome === 'dissuaded' || raw.outcome === 'committed' ? raw.outcome : null,
     feedbackSubmitted: Boolean(raw.feedbackSubmitted),
   };
@@ -714,17 +892,24 @@ function upsertDecision(patch) {
         }
       : base.search,
     chat: patch.chat
-      ? {
-          ...emptyChat(),
-          ...base.chat,
-          ...patch.chat,
-          messages: Array.isArray(patch.chat.messages) ? patch.chat.messages : base.chat.messages,
-        }
+      ? normalizeChatState(
+          {
+            ...emptyChat(),
+            ...base.chat,
+            ...patch.chat,
+          },
+          mergedSearchPlan(base.search, patch.search),
+        )
       : base.chat,
     feedbackSubmitted: patch.feedbackSubmitted !== undefined ? Boolean(patch.feedbackSubmitted) : base.feedbackSubmitted,
   };
   state.decisions[id] = merged;
   return merged;
+}
+
+function mergedSearchPlan(baseSearch, patchSearch) {
+  const plan = (patchSearch && patchSearch.plan) || (baseSearch && baseSearch.plan);
+  return plan && typeof plan === 'object' ? plan : null;
 }
 
 function normalizeCards(cards) {
@@ -734,7 +919,7 @@ function normalizeCards(cards) {
     if (!card || typeof card !== 'object') return;
     const n = Number(card.n) || index + 1;
     if (seen.has(n)) return;
-    const title = textValue(card.title, `证据 ${n}`);
+    const title = textValue(card.title, `原话 ${n}`);
     const quote = normalizeQuote(card.quote || card.highlight_quote || '');
     const contentText = textValue(card.content_text, '');
     // v0.3: never render a summary-only card. A card needs one quotable
@@ -794,7 +979,6 @@ function normalizeOptionRegrets(incoming) {
     .map((item) => ({
       option: item.option && typeof item.option === 'object' ? item.option : { label: '', expanded: '' },
       regret_points: normalizeRegret(item.regret_points || item.regretPoints),
-      regret_cost: item.regret_cost || item.regretCost || null,
       card_ns: Array.isArray(item.card_ns) ? item.card_ns.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [],
     }))
     .filter((item) => item.option && item.option.label);
@@ -1476,7 +1660,7 @@ function buildHomeView(ticket) {
     { class: 'home-hero' },
     h('p', { class: 'hero-kicker' }, 'REVERSE SEARCH / 反着搜'),
     h('h1', { class: 'home-title', id: 'view-title', tabindex: '-1' }, '买之前，先看看别人怎么后悔。'),
-    h('p', { class: 'home-sub' }, '把犹豫拆开：真实的后悔点、反悔代价，再和未来的自己接着聊。不替你决定，只把代价说清楚。'),
+    h('p', { class: 'home-sub' }, '把犹豫拆开：真实的后悔点、原话怎么说，再和未来的自己接着聊。不替你决定，只把代价说清楚。'),
   );
 
   const textarea = h('textarea', {
@@ -1955,7 +2139,7 @@ function buildClarifyView(id) {
       'div',
       { class: 'view-head with-back' },
       h('h1', { class: 'view-title', id: 'view-title', tabindex: '-1' }, '先把这件事说清楚'),
-      h('p', { class: 'view-sub' }, '回答两三个问题。选项会决定往哪一层搜，真实处境会让证据更接近你。'),
+      h('p', { class: 'view-sub' }, '回答两三个问题。选项会决定往哪一层搜，真实处境会让原话更接近你。'),
     ),
     h(
       'div',
@@ -2076,7 +2260,7 @@ function buildClarifyView(id) {
     h(
       'div',
       { class: 'clarify-foot' },
-      h('p', { class: 'clarify-note' }, '反搜只使用公开内容与本站真实反馈；反悔代价没有来源时会标注“需自行核实”。'),
+      h('p', { class: 'clarify-note' }, '反搜只使用公开内容与本站真实反馈；没有公开依据的地方会标注“需自行核实”。'),
       h(
         'div',
         { class: 'clarify-actions' },
@@ -2199,10 +2383,10 @@ async function startSearchFor(decision, options = {}) {
     if (seq === state.searchSeq && decision.search.status === 'streaming') {
       if (decision.search.cards.length) {
         decision.search.status = 'partial';
-        decision.search.error = { message: '连接提前结束，已保留部分证据。' };
+        decision.search.error = { message: '连接提前结束，已保留部分原话。' };
       } else {
         decision.search.status = 'error';
-        decision.search.error = { message: '连接提前结束，没有收到证据。' };
+        decision.search.error = { message: '连接提前结束，没有收到原话。' };
       }
       saveDecisions();
       refreshCurrentSearchView();
@@ -2260,7 +2444,8 @@ function handleSearchEvent(decision, event, data) {
     };
     if (!search.stageOrder.includes(key)) search.stageOrder.push(key);
   } else if (event === 'dataset') {
-    search.dataset = data && typeof data === 'object' ? data : null;
+    // v0.5 removed the result-page 本站真实反馈统计栏. The legacy SSE event is
+    // accepted so the v0.4 backend contract still parses, but nothing renders.
   } else if (event === 'evidence') {
     const incoming = normalizeCards(data && data.cards);
     const merged = new Map((search.cards || []).map((card) => [card.n, card]));
@@ -2295,7 +2480,7 @@ function handleSearchEvent(decision, event, data) {
       search.regret = Array.from(merged.values());
     }
   } else if (event === 'exit_cost') {
-    search.exitCost = data && typeof data === 'object' ? data : null;
+    // v0.5 removed the 反悔代价 section; keep accepting the legacy event.
   } else if (event === 'done') {
     search.done = data && typeof data === 'object' ? data : null;
     search.status = 'done';
@@ -2365,8 +2550,8 @@ function buildSearchView(decisionId) {
             { class: 'search-decision-meta' },
             h('span', { class: 'pill is-accent-dot' }, decision.source === 'zhihu' ? '知乎问题' : decision.source === 'hot' ? '热门话题' : '手动输入'),
             searchModePill(decision.search),
-            cards.length ? h('span', { class: 'mono' }, `${cards.length} 条证据`) : null,
-            h('span', {}, '证据与反悔代价均来自公开内容或真实反馈'),
+            cards.length ? h('span', { class: 'mono' }, `${cards.length} 条原话`) : null,
+            h('span', {}, '只引用公开原话与真实反馈'),
           ),
         ),
       ),
@@ -2417,13 +2602,12 @@ function buildSearchView(decisionId) {
     h('p', { class: 'eyebrow' }, 'SEARCH PROGRESS / 反搜进度'),
     stageList,
   );
-  const datasetSlot = h('div', { id: 'dataset-slot' });
-  const evidenceSlot = h('div', { id: 'evidence-slot' });
-  const regretSlot = h('div', { id: 'regret-slot' });
-  const exitSlot = h('div', { id: 'exit-slot' });
+  const topSlot = h('div', { id: 'top-regret-slot' });
+  const quoteSlot = h('div', { id: 'quote-slot' });
+  const avoidedSlot = h('div', { id: 'avoided-slot' });
   const ctaSlot = h('div', { id: 'search-cta' });
 
-  evidenceSlot.addEventListener('click', (event) => {
+  quoteSlot.addEventListener('click', (event) => {
     const original = event.target.closest('[data-orig-n]');
     if (original) {
       event.preventDefault();
@@ -2456,7 +2640,7 @@ function buildSearchView(decisionId) {
     if (state.directSidecar) openSidecarFor(card);
   }
 
-  view.append(errorSlot, stagePanel, datasetSlot, evidenceSlot, regretSlot, exitSlot, ctaSlot);
+  view.append(errorSlot, stagePanel, topSlot, quoteSlot, avoidedSlot, ctaSlot);
 
   const refs = {
     statusLine,
@@ -2464,10 +2648,9 @@ function buildSearchView(decisionId) {
     retryButton,
     stageList,
     errorSlot,
-    datasetSlot,
-    evidenceSlot,
-    regretSlot,
-    exitSlot,
+    topSlot,
+    quoteSlot,
+    avoidedSlot,
     ctaSlot,
   };
   state.searchUI = { decisionId, refs };
@@ -2504,21 +2687,21 @@ function refreshSearchUI(decision, refs) {
   if (isStreaming) {
     refs.statusLine.append(h('span', { class: 'spinner', 'aria-hidden': 'true' }));
     refs.statusLine.append(h('strong', {}, '正在反搜'));
-    refs.statusLine.append(h('span', { class: 'mono' }, cards.length ? `${cards.length} 条证据` : '连接中'));
+    refs.statusLine.append(h('span', { class: 'mono' }, cards.length ? `${cards.length} 条原话` : '连接中'));
   } else if (status === 'done') {
     refs.statusLine.append(h('strong', {}, '反搜完成'));
     const bits = [];
     if (cards.length) bits.push(`${cards.length} 条原话`);
-    else if (Number.isFinite(Number(done.evidence_count))) bits.push(`${done.evidence_count} 条证据`);
+    else if (Number.isFinite(Number(done.evidence_count))) bits.push(`${done.evidence_count} 条原话`);
     if (done.cache_hit || meta.cache_hit) bits.push('缓存命中');
     if (Number.isFinite(Number(done.elapsed_ms))) bits.push(`${(Number(done.elapsed_ms) / 1000).toFixed(1)}s`);
     if (bits.length) refs.statusLine.append(h('span', { class: 'mono' }, bits.join(' · ')));
   } else if (status === 'stopped') {
     refs.statusLine.append(h('strong', {}, '已停止'));
-    refs.statusLine.append(h('span', { class: 'mono' }, `已保留 ${cards.length} 条证据`));
+    refs.statusLine.append(h('span', { class: 'mono' }, `已保留 ${cards.length} 条原话`));
   } else if (status === 'interrupted') {
     refs.statusLine.append(h('strong', {}, '连接中断'));
-    refs.statusLine.append(h('span', { class: 'mono' }, cards.length ? `已保留 ${cards.length} 条证据` : '可以重新搜索'));
+    refs.statusLine.append(h('span', { class: 'mono' }, cards.length ? `已保留 ${cards.length} 条原话` : '可以重新搜索'));
   } else if (status === 'quota') {
     refs.statusLine.append(h('strong', {}, '免费次数用完了'));
     refs.statusLine.append(h('span', { class: 'mono' }, '填入 Key 可继续'));
@@ -2526,7 +2709,7 @@ function refreshSearchUI(decision, refs) {
     refs.statusLine.append(h('strong', {}, '反搜失败'));
   } else if (status === 'partial') {
     refs.statusLine.append(h('strong', {}, '部分结果'));
-    refs.statusLine.append(h('span', { class: 'mono' }, `${cards.length} 条证据`));
+    refs.statusLine.append(h('span', { class: 'mono' }, `${cards.length} 条原话`));
   } else {
     refs.statusLine.append(h('strong', {}, '准备反搜'));
   }
@@ -2542,10 +2725,9 @@ function refreshSearchUI(decision, refs) {
 
   renderSearchError(decision, refs.errorSlot);
   renderStages(decision, refs.stageList);
-  renderDataset(decision, refs.datasetSlot);
-  renderEvidence(decision, refs.evidenceSlot);
-  renderRegret(decision, refs.regretSlot);
-  renderExitCost(decision, refs.exitSlot);
+  renderTopRegret(decision, refs.topSlot);
+  renderQuoteCards(decision, refs.quoteSlot);
+  renderAvoidedFold(decision, refs.avoidedSlot);
   renderSearchCTA(decision, refs.ctaSlot);
   applyActiveEvidence();
 }
@@ -2554,7 +2736,7 @@ function renderSearchError(decision, slot) {
   slot.replaceChildren();
   const search = decision.search;
   if (search.status === 'quota') {
-    const message = (search.error && search.error.message) || FALLBACK_QUOTA_MESSAGE;
+    const message = resultSafeText((search.error && search.error.message) || FALLBACK_QUOTA_MESSAGE);
     slot.append(
       h(
         'div',
@@ -2590,7 +2772,7 @@ function renderSearchError(decision, slot) {
         'div',
         { class: 'error-state', role: 'alert' },
         h('p', { class: 'error-title' }, '这次没有搜完'),
-        h('p', { class: 'error-copy' }, (search.error && search.error.message) || '请求失败，请稍后重试。'),
+        h('p', { class: 'error-copy' }, resultSafeText((search.error && search.error.message) || '请求失败，请稍后重试。')),
         h(
           'div',
           { class: 'error-actions' },
@@ -2607,7 +2789,7 @@ function renderSearchError(decision, slot) {
       h(
         'div',
         { class: 'notice' },
-        h('span', {}, h('strong', {}, '已停止。'), `保留 ${search.cards.length} 条已收到的证据，可以继续阅读，也可以重新搜索。`),
+        h('span', {}, h('strong', {}, '已停止。'), `保留 ${search.cards.length} 条已收到的原话，可以继续阅读，也可以重新搜索。`),
         h(
           'button',
           { class: 'btn btn-quiet btn-small', type: 'button', on: { click: () => retrySearchFromPanel(decision) } },
@@ -2620,7 +2802,7 @@ function renderSearchError(decision, slot) {
       h(
         'div',
         { class: 'notice' },
-        h('span', {}, h('strong', {}, '连接中断。'), (search.error && search.error.message) || '可以重新搜索。'),
+        h('span', {}, h('strong', {}, '连接中断。'), resultSafeText((search.error && search.error.message) || '可以重新搜索。')),
         h(
           'button',
           { class: 'btn btn-quiet btn-small', type: 'button', on: { click: () => retrySearchFromPanel(decision) } },
@@ -2633,7 +2815,7 @@ function renderSearchError(decision, slot) {
       h(
         'div',
         { class: 'notice' },
-        h('span', {}, h('strong', {}, '只收到部分结果。'), (search.error && search.error.message) || '可以重新搜索补齐。'),
+        h('span', {}, h('strong', {}, '只收到部分结果。'), resultSafeText((search.error && search.error.message) || '可以重新搜索补齐。')),
         h(
           'button',
           { class: 'btn btn-quiet btn-small', type: 'button', on: { click: () => retrySearchFromPanel(decision) } },
@@ -2649,8 +2831,13 @@ function renderStages(decision, list) {
   const stages = search.stages || {};
   const order = [];
   for (const key of STAGE_ORDER) order.push(key);
-  for (const key of Object.keys(stages)) if (!order.includes(key)) order.push(key);
-  const hasAny = Object.keys(stages).length > 0;
+  // v0.5 removed the 本站真实反馈/dataset statistics block, including its stage:
+  // the legacy SSE stage is accepted but never rendered in the result pipeline.
+  for (const key of Object.keys(stages)) {
+    if (key === 'dataset' || order.includes(key)) continue;
+    order.push(key);
+  }
+  const hasAny = Object.keys(stages).some((key) => key !== 'dataset');
   list.replaceChildren();
 
   if (!hasAny) {
@@ -2663,11 +2850,12 @@ function renderStages(decision, list) {
   }
 
   for (const key of order) {
+    if (key === 'dataset') continue;
     const info = stages[key];
     if (!info && !STAGE_ORDER.includes(key)) continue;
     const status = info ? info.status : 'pending';
-    const label = info ? info.label : STAGE_FALLBACK[key] || key;
-    const detail = info ? info.detail : '';
+    const label = resultSafeText(info ? info.label : STAGE_FALLBACK[key] || key);
+    const detail = resultSafeText(info ? info.detail : '');
     const stateLabel =
       status === 'running'
         ? '进行中'
@@ -2692,89 +2880,117 @@ function renderStages(decision, list) {
   }
 }
 
-function renderDataset(decision, slot) {
-  const search = decision.search;
-  slot.replaceChildren();
-  const dataset = search.dataset;
-  if (dataset && Number.isFinite(Number(dataset.total)) && Number(dataset.total) > 0) {
-    slot.append(
-      h(
-        'section',
-        { class: 'results-section', 'aria-labelledby': 'dataset-title' },
-        h(
-          'div',
-          { class: 'results-head' },
-          h('h2', { class: 'results-title', id: 'dataset-title' }, '本站真实反馈'),
-          h('span', { class: 'results-count mono' }, '来自 decision_feedback'),
-        ),
-        h(
-          'div',
-          { class: 'dataset-strip' },
-          h(
-            'div',
-            { class: 'dataset-cell' },
-            h('p', { class: 'dataset-value' }, formatInt(dataset.total)),
-            h('p', { class: 'dataset-label' }, '条同主题真实反馈'),
-          ),
-          h(
-            'div',
-            { class: 'dataset-cell' },
-            h('p', { class: 'dataset-value' }, formatRatio(dataset.regret_ratio)),
-            h('p', { class: 'dataset-label' }, '后悔比例'),
-          ),
-          h(
-            'div',
-            { class: 'dataset-cell' },
-            h('p', { class: 'dataset-value' }, formatMoney(dataset.avg_exit_cost_cny)),
-            h('p', { class: 'dataset-label' }, '平均反悔代价'),
-          ),
-        ),
-        h('p', { class: 'dataset-note' }, '统计来自用户主动提交的真实反馈，样本有限，不代表所有人。'),
-      ),
-    );
-  } else if (dataset && Number.isFinite(Number(dataset.total)) && Number(dataset.total) === 0) {
-    slot.append(
-      h(
-        'p',
-        { class: 'dataset-note' },
-        '本站同主题反馈样本还不够，这次结论主要来自公开内容；不编造统计。',
-      ),
-    );
-  } else if (search.status === 'streaming') {
-    slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在查本站真实反馈…'));
-  } else if (search.status === 'done' || search.status === 'partial') {
-    slot.append(h('p', { class: 'dataset-note' }, '本次没有返回本站反馈样本。'));
-  }
+/* v0.5 top result section: one clean warm-white card per option (buy_or_not
+   has exactly one) holding a single sentence from the first accepted regret
+   point. Citation markers are stripped from the sentence; one small [n] chip
+   points at the original quote card rendered below. */
+function firstAcceptedPoint(points) {
+  const list = Array.isArray(points) ? points : [];
+  return list.find((point) => point && point.user_match !== 'avoided') || null;
 }
 
-function citationCounts(decision) {
-  const counts = new Map();
-  for (const point of decision.search.regret || []) {
-    const numbers = new Set([...(point.citations || []), ...citationNumbers(point.detail)]);
-    for (const n of numbers) counts.set(n, (counts.get(n) || 0) + 1);
-  }
-  return counts;
+function summarySentence(point) {
+  const raw = textValue(point && point.detail, '');
+  const stripped = raw
+    .replace(/[\[［]\s*\d{1,2}\s*[\]］]/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([，。！？；：、,.!?;:])/g, '$1')
+    .trim();
+  if (!stripped) return resultSafeText(textValue(point && point.title, ''));
+  const match = stripped.match(/^[\s\S]*?[。！？!?]/);
+  let sentence = (match ? match[0] : stripped).trim();
+  const runes = Array.from(sentence);
+  if (runes.length > 80) sentence = runes.slice(0, 78).join('') + '…';
+  return resultSafeText(sentence);
 }
 
-function renderEvidence(decision, slot) {
+function summaryCitation(decision, point) {
+  const cardNs = new Set(
+    ((decision && decision.search && decision.search.cards) || []).map((card) => Number(card.n)),
+  );
+  const candidates = [...((point && point.citations) || []), ...citationNumbers(point && point.detail)];
+  const unique = [];
+  for (const value of candidates) {
+    const n = Number(value);
+    if (!Number.isFinite(n) || unique.includes(n)) continue;
+    unique.push(n);
+  }
+  return unique.find((n) => cardNs.has(n)) ?? (unique.length ? unique[0] : null);
+}
+
+function buildTopRegretCard(decision, { label, point, fallback }) {
+  const card = h('article', { class: 'top-regret-card' });
+  if (label) card.append(h('p', { class: 'top-regret-label' }, `选${label}`));
+  const body = h('p', { class: 'top-regret-text' }, point ? summarySentence(point) : resultSafeText(fallback));
+  const n = point ? summaryCitation(decision, point) : null;
+  if (n !== null) {
+    body.append(document.createTextNode(' '));
+    body.append(makeCiteChip(n, decision));
+  }
+  card.append(body);
+  return card;
+}
+
+function renderTopRegret(decision, slot) {
   const search = decision.search;
-  const cards = search.cards || [];
   slot.replaceChildren();
-  const section = h('section', { class: 'results-section evidence-section', 'aria-labelledby': 'evidence-title' });
+  const points = search.regret || [];
+  if (!points.length) {
+    if (search.status === 'streaming') {
+      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在归纳你最可能后悔的点…'));
+    } else if (['done', 'partial', 'stopped', 'interrupted'].includes(search.status)) {
+      slot.append(h('p', { class: 'results-note' }, '这次没有生成能被原句支撑的后悔点，不拿空话凑数。'));
+    }
+    return;
+  }
+  const { compareOptions, groups } = regretGroups(decision);
+  const isCompare = compareOptions.length >= 2 && groups.length >= 2;
+  const section = h('section', { class: 'results-section top-regret-section', 'aria-labelledby': 'top-regret-title' });
   section.append(
     h(
       'div',
       { class: 'results-head' },
-      h('h2', { class: 'results-title', id: 'evidence-title' }, '证据'),
-      h(
-        'span',
-        { class: 'results-count mono' },
-        cards.length ? `${cards.length} 条 · 每张一句原话` : search.status === 'streaming' ? '检索中' : '0 条',
-      ),
+      h('h2', { class: 'results-title', id: 'top-regret-title' }, '你最可能后悔的点'),
+      h('span', { class: 'results-count mono' }, isCompare ? `${compareOptions.length} 个选项` : '一句话'),
     ),
   );
+  const grid = h('div', { class: `top-regret-grid${isCompare ? ' is-compare' : ' is-single'}` });
+  if (isCompare) {
+    for (const option of compareOptions) {
+      const group = groups.find((item) => optionKey(item.label) === optionKey(option.label)) || { points: [] };
+      grid.append(
+        buildTopRegretCard(decision, {
+          label: textValue(option.label, ''),
+          point: firstAcceptedPoint(group.points),
+          fallback: '按你确认的条件，这一组的常见坑基本都排除了。',
+        }),
+      );
+    }
+  } else {
+    const all = groups.flatMap((group) => group.points);
+    grid.append(
+      buildTopRegretCard(decision, {
+        point: firstAcceptedPoint(all),
+        fallback: '按你确认的条件，这次常见的坑基本都排除了。',
+      }),
+    );
+  }
+  section.append(grid);
+  slot.append(section);
+}
 
+/* v0.5 original-quote area: quote first (full text, never clamped), then a
+   one-line source row with the original title and year/votes. */
+function renderQuoteCards(decision, slot) {
+  const search = decision.search;
+  const cards = search.cards || [];
+  slot.replaceChildren();
+  const { compareOptions } = regretGroups(decision);
+  const isCompare = compareOptions.length >= 2;
+
+  const section = h('section', { class: 'results-section quote-section' });
   if (!cards.length) {
+    section.setAttribute('aria-label', '原话检索');
     if (search.status === 'streaming') {
       const skeletonList = h('div', { class: 'evidence-list', 'aria-hidden': 'true' });
       for (let i = 0; i < MAX_EVIDENCE; i += 1) {
@@ -2785,17 +3001,17 @@ function renderEvidence(decision, slot) {
             h(
               'div',
               { style: { padding: '15px 17px' } },
-              h('div', { class: 'skeleton', style: { width: '46%', height: '14px', marginBottom: '10px' } }),
-              h('div', { class: 'skeleton', style: { width: '82%', height: '20px', marginBottom: '9px' } }),
-              h('div', { class: 'skeleton', style: { width: '100%', height: '14px', marginBottom: '6px' } }),
-              h('div', { class: 'skeleton', style: { width: '70%', height: '14px' } }),
+              h('div', { class: 'skeleton', style: { width: '88%', height: '18px', marginBottom: '10px' } }),
+              h('div', { class: 'skeleton', style: { width: '96%', height: '18px', marginBottom: '9px' } }),
+              h('div', { class: 'skeleton', style: { width: '64%', height: '12px' } }),
             ),
           ),
         );
       }
       section.append(skeletonList, h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在筛出可引用的原句…'));
+      slot.append(section);
     } else if (['done', 'partial', 'stopped', 'interrupted'].includes(search.status)) {
-      const emptyTitle = search.status === 'done' ? '这次没有可引用的原句' : '还没有收到带原句的证据';
+      const emptyTitle = search.status === 'done' ? '这次没有可引用的原句' : '还没有收到带原句的反馈';
       section.append(
         h(
           'div',
@@ -2810,79 +3026,98 @@ function renderEvidence(decision, slot) {
           ),
         ),
       );
+      slot.append(section);
     }
-    slot.append(section);
     return;
   }
 
-  const list = h('div', { class: 'evidence-list', dataset: { evidenceCount: String(cards.length) } });
-  const groupMode = search.plan && search.plan.decision_mode === 'compare' && Array.isArray(search.plan.options) && search.plan.options.length > 0;
-  if (groupMode) {
+  if (isCompare) {
+    section.setAttribute('aria-label', '按选项分组的原话');
     const used = new Set();
     const cardNsByOption = new Map();
     for (const item of search.optionRegrets || []) {
       if (!item || !item.option || !item.option.label) continue;
       cardNsByOption.set(optionKey(item.option.label), new Set(item.card_ns || []));
     }
-    for (const option of search.plan.options) {
+    let index = 0;
+    for (const option of compareOptions) {
+      const label = textValue(option.label, '');
       const groupCards = cards.filter((card) => {
-        if (card.option) return optionKey(card.option) === optionKey(option.label);
+        if (card.option) return optionKey(card.option) === optionKey(label);
         // v0.4 option_regrets carry card_ns; use it when the card itself has no option.
-        const assigned = cardNsByOption.get(optionKey(option.label));
+        const assigned = cardNsByOption.get(optionKey(label));
         return Boolean(assigned && assigned.has(card.n));
       });
-      groupCards.forEach((card) => used.add(card.evidence_id || String(card.n)));
+      groupCards.forEach((card) => used.add(card.n));
       if (!groupCards.length) continue;
-      const block = h('div', { class: 'evidence-group', dataset: { option: option.label } });
+      index += 1;
+      const block = h('div', { class: 'quote-group', dataset: { option: label } });
       block.append(
         h(
           'div',
-          { class: 'evidence-group-head' },
-          h('h3', { class: 'evidence-group-title' }, `选${option.label}的证据`),
-          option.expanded ? h('span', { class: 'mono' }, option.expanded) : null,
+          { class: 'results-head quote-group-head' },
+          h('h2', { class: 'results-title quote-group-title', id: `quote-title-${index}` }, `选${label}的后悔点`),
+          h('span', { class: 'results-count mono' }, `${groupCards.length} 条原话`),
         ),
       );
       const groupList = h('div', { class: 'evidence-list' });
-      for (const card of groupCards) groupList.append(buildEvidenceCard(decision, card));
+      for (const card of groupCards) groupList.append(buildQuoteCard(decision, card));
       block.append(groupList);
       section.append(block);
     }
-    const rest = cards.filter((card) => !used.has(card.evidence_id || String(card.n)));
+    const rest = cards.filter((card) => !used.has(card.n));
     if (rest.length) {
-      section.append(h('h3', { class: 'evidence-group-title' }, '补充证据'));
-      const restList = h('div', { class: 'evidence-list' });
-      for (const card of rest) restList.append(buildEvidenceCard(decision, card));
+      const restList = h('div', { class: 'evidence-list quote-rest' });
+      for (const card of rest) restList.append(buildQuoteCard(decision, card));
       section.append(restList);
     }
   } else {
-    for (const card of cards) list.append(buildEvidenceCard(decision, card));
+    section.setAttribute('aria-labelledby', 'quote-title');
+    section.append(
+      h(
+        'div',
+        { class: 'results-head' },
+        h('h2', { class: 'results-title', id: 'quote-title' }, '知乎用户的后悔点'),
+        h('span', { class: 'results-count mono' }, `${cards.length} 条原话`),
+      ),
+    );
+    const list = h('div', { class: 'evidence-list', dataset: { evidenceCount: String(cards.length) } });
+    for (const card of cards) list.append(buildQuoteCard(decision, card));
     section.append(list);
   }
   section.append(
-    h('p', { class: 'evidence-footnote' }, '每张卡只保留一句原文；同一篇文章若支撑两条结论，会出现两张指向不同原句的卡。'),
+    h('p', { class: 'quote-footnote' }, '每张卡只保留一句原话；同一篇文章若支撑两条结论，会出现两张指向不同原句的卡。'),
   );
   slot.append(section);
 }
 
-function buildEvidenceCard(decision, card) {
+function buildQuoteCard(decision, card) {
   const title = displayEvidenceTitle(card);
   const quote = displayQuote(card);
   const validUrl = Boolean(card.url) && Boolean(safeHttpsUrl(card.url));
+  const metaBits = [];
+  const year = evidenceYear(card);
+  if (year) metaBits.push(`${year} 年`);
+  if (Number.isFinite(Number(card.votes)) && Number(card.votes) > 0) metaBits.push(`${formatInt(card.votes)} 赞同`);
   const main = h(
     'div',
     { class: 'card-main', dataset: { openCard: String(card.n) } },
-    h('p', { class: 'card-meta-line' }, evidenceMetaParts(card).join(' · ')),
-    h(
-      'button',
-      {
-        class: 'card-title',
-        type: 'button',
-        dataset: { openCard: String(card.n) },
-        'aria-label': `打开证据 ${card.n}：${title}`,
-      },
-      title,
-    ),
     h('blockquote', { class: 'card-quote', title: quote }, quote),
+    h(
+      'p',
+      { class: 'card-source' },
+      h(
+        'button',
+        {
+          class: 'card-title',
+          type: 'button',
+          dataset: { openCard: String(card.n) },
+          'aria-label': `打开原话 ${card.n}：${title}`,
+        },
+        title,
+      ),
+      metaBits.length ? h('span', { class: 'card-source-meta' }, `· ${metaBits.join(' · ')}`) : null,
+    ),
   );
   const actions = h('div', { class: 'card-actions' });
   if (validUrl) {
@@ -2894,6 +3129,7 @@ function buildEvidenceCard(decision, card) {
           type: 'button',
           dataset: { origN: String(card.n) },
           title: state.directSidecar ? '打开原文并联动右侧附属窗口' : '打开原文（右侧阅读）',
+          'aria-label': `打开原话 ${card.n}：${title}`,
         },
         '原文',
       ),
@@ -2902,121 +3138,38 @@ function buildEvidenceCard(decision, card) {
   return h('article', { class: 'evidence-card', dataset: { cardN: String(card.n) } }, main, actions);
 }
 
-function renderRegret(decision, slot) {
-  const search = decision.search;
+/* v0.4 honesty kept in a compact, collapsed fold: once the user's confirmed
+   conditions rule most common pitfalls out, say how many were excluded instead
+   of silently dropping them. It sits after the original-quote area and never
+   adds badges to the top summary card. */
+function renderAvoidedFold(decision, slot) {
   slot.replaceChildren();
-  const points = search.regret || [];
-  if (!points.length) {
-    if (search.status === 'streaming') {
-      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在整理已被逐句核验的后悔点…'));
-    } else if (search.status === 'done' || search.status === 'partial') {
-      slot.append(h('p', { class: 'dataset-note' }, '本次没有生成能被原句支撑的后悔点，不拿空话凑数。'));
-    }
-    return;
-  }
-  const section = h('section', { class: 'results-section', 'aria-labelledby': 'regret-title' });
-  section.append(
+  const points = decision.search.regret || [];
+  const avoided = points.filter((point) => point && point.user_match === 'avoided');
+  if (!avoided.length) return;
+  const labels =
+    shortText(avoided.slice(0, 2).map((point) => point.title).join('、'), 30) + (avoided.length > 2 ? ' 等' : '');
+  const details = h('details', { class: 'avoided-fold', dataset: { avoidedCount: String(avoided.length) } });
+  details.append(
     h(
-      'div',
-      { class: 'results-head' },
-      h('h2', { class: 'results-title', id: 'regret-title' }, '最可能后悔的地方'),
-      h('span', { class: 'results-count mono' }, `${points.length} 条 · 点 [n] 看原句`),
+      'summary',
+      { class: 'avoided-fold-summary' },
+      h('span', { class: 'avoided-fold-text' }, `✓ 按你选的条件，已为你排除 ${avoided.length} 个常见坑（${labels}）`),
+      h('span', { class: 'avoided-fold-action' }, '· 展开核对'),
     ),
   );
-  const compareOptions = search.plan && search.plan.decision_mode === 'compare' && Array.isArray(search.plan.options)
-    ? search.plan.options
-    : [];
-  const groups = search.optionRegrets && search.optionRegrets.length > 0
-    ? search.optionRegrets.map((item) => ({ label: item.option.label, expanded: item.option.expanded, points: item.regret_points }))
-    : compareOptions.length
-      ? compareOptions.map((option) => ({
-          label: option.label,
-          expanded: option.expanded,
-          points: points.filter((point) => optionKey(point.option) === optionKey(option.label)),
-        }))
-      : [{ label: '', expanded: '', points }];
-
-  // Honest summary: when the user's confirmed conditions rule out most of the
-  // common pitfalls, say so instead of keeping a hard-sell summary from the
-  // model. The original summary is only kept when it already agrees.
-  const allPoints = groups.flatMap((group) => group.points);
-  const avoidedTotal = allPoints.filter((point) => point.user_match === 'avoided').length;
-  const visibleTotal = allPoints.length - avoidedTotal;
-  const majorityAvoided = allPoints.length > 0 && avoidedTotal * 2 > allPoints.length;
-  const honestSummary =
-    `按你确认的条件，这次常见坑大部分都排除了（${allPoints.length} 个里已排除 ${avoidedTotal} 个）；` +
-    `剩下 ${visibleTotal} 个才值得核对，不硬劝你买。`;
-  const rawSummary = textValue(search.summary, '').trim();
-  if (majorityAvoided) {
-    section.append(h('p', { class: 'risk-summary risk-summary-honest' }, honestSummary));
-    if (rawSummary && !HARD_SELL_RE.test(rawSummary) && /(避|排除|大多|少了)/.test(rawSummary)) {
-      section.append(h('p', { class: 'risk-summary-source' }, rawSummary));
-    }
-  } else if (rawSummary) {
-    section.append(h('p', { class: 'risk-summary' }, rawSummary));
+  const inner = h('div', { class: 'avoided-fold-body' });
+  for (const point of avoided) {
+    inner.append(buildRegretPoint(decision, point));
+    const refs = buildAvoidedEvidence(decision, point);
+    if (refs) inner.append(refs);
   }
-
-  if (compareOptions.length >= 2) {
-    const axis = h('div', {
-      class: 'compare-axis',
-      role: 'group',
-      'aria-label': `对比：${compareOptions.map((option) => `选${option.label}最可能后悔`).join(' vs ')}`,
-    });
-    compareOptions.forEach((option, index) => {
-      if (index > 0) axis.append(h('span', { class: 'compare-axis-vs', 'aria-hidden': 'true' }, 'vs'));
-      axis.append(h('span', { class: 'compare-axis-side' }, `选${option.label}最可能后悔`));
-    });
-    section.append(axis);
-  }
-
-  for (const group of groups) {
-    const block = h('div', { class: 'regret-group', dataset: { option: group.label || 'all' } });
-    if (group.label) {
-      block.append(
-        h(
-          'div',
-          { class: 'regret-group-head' },
-          h('h3', { class: 'regret-group-title' }, `选${group.label}最可能后悔`),
-          group.expanded ? h('span', { class: 'regret-group-expanded mono' }, group.expanded) : null,
-        ),
-      );
-    }
-    const visible = group.points.filter((point) => point.user_match !== 'avoided');
-    const avoided = group.points.filter((point) => point.user_match === 'avoided');
-    const panel = h('div', { class: 'regret-panel' });
-    for (const point of visible) panel.append(buildRegretPoint(decision, point));
-    if (visible.length === 0) {
-      panel.append(h('p', { class: 'dataset-note' }, '按你已确认的条件，这一组的高频翻车点基本都避开了；没有硬凑劝退理由。'));
-    }
-    block.append(panel);
-    if (avoided.length) {
-      const labels =
-        shortText(avoided.slice(0, 2).map((point) => point.title).join('、'), 30) + (avoided.length > 2 ? ' 等' : '');
-      const details = h('details', { class: 'avoided-fold', dataset: { avoidedCount: String(avoided.length) } });
-      details.append(
-        h(
-          'summary',
-          { class: 'avoided-fold-summary' },
-          h('span', { class: 'avoided-fold-text' }, `✓ 按你选的条件，已为你排除 ${avoided.length} 个常见坑（${labels}）`),
-          h('span', { class: 'avoided-fold-action' }, '· 展开核对'),
-        ),
-      );
-      const inner = h('div', { class: 'avoided-fold-body' });
-      for (const point of avoided) {
-        inner.append(buildRegretPoint(decision, point));
-        const refs = buildAvoidedEvidence(decision, point);
-        if (refs) inner.append(refs);
-      }
-      details.append(inner);
-      block.append(details);
-    }
-    section.append(block);
-  }
-  slot.append(section);
+  details.append(inner);
+  slot.append(h('section', { class: 'results-section avoided-section', 'aria-label': '已排除的常见坑' }, details));
 }
 
 /* The fold is not a dead end: each ruled-out risk keeps a compact, clickable
-   evidence card so the user can check the sentence that supported it. */
+   original-quote card so the user can check the sentence behind it. */
 function buildAvoidedEvidence(decision, point) {
   const numbers = new Set([...(point.citations || []), ...citationNumbers(point.detail)]);
   const cards = (decision.search.cards || []).filter((card) => numbers.has(card.n));
@@ -3029,7 +3182,7 @@ function buildAvoidedEvidence(decision, point) {
         {
           class: 'avoided-evidence-card',
           type: 'button',
-          'aria-label': `打开证据 ${card.n}：${displayEvidenceTitle(card)}`,
+          'aria-label': `打开原话 ${card.n}：${displayEvidenceTitle(card)}`,
           on: {
             click: (event) => {
               event.preventDefault();
@@ -3049,7 +3202,7 @@ function buildAvoidedEvidence(decision, point) {
 
 function buildRegretPoint(decision, point) {
   const detail = h('p', { class: 'regret-point-detail' });
-  renderRichText(detail, point.detail || '', decision);
+  renderRichText(detail, resultSafeText(point.detail || ''), decision);
   const missingCitations = (point.citations || []).filter((n) => !citationNumbers(point.detail).includes(n));
   if (missingCitations.length) {
     detail.append(h('span', { class: 'point-cites' }, ' 引用 ', ...missingCitations.map((n) => makeCiteChip(n, decision))));
@@ -3060,16 +3213,16 @@ function buildRegretPoint(decision, point) {
     h(
       'div',
       { class: 'regret-point-head' },
-      h('h3', { class: 'regret-point-title' }, point.title),
+      h('h3', { class: 'regret-point-title' }, resultSafeText(point.title)),
       riskBadge(point),
     ),
     detail,
   );
   if (point.match_reason) {
-    row.append(h('p', { class: 'risk-match-reason' }, `对应你的回答：${point.match_reason}`));
+    row.append(h('p', { class: 'risk-match-reason' }, `对应你的回答：${resultSafeText(point.match_reason)}`));
   }
   if (point.support_reason) {
-    row.append(h('p', { class: 'risk-support-reason' }, `原句依据：${point.support_reason}`));
+    row.append(h('p', { class: 'risk-support-reason' }, `原句依据：${resultSafeText(point.support_reason)}`));
   }
   return row;
 }
@@ -3091,73 +3244,6 @@ function evidenceYear(card) {
     if (!Number.isNaN(date.getTime())) return String(date.getFullYear());
   }
   return '';
-}
-
-function renderExitCost(decision, slot) {
-  const search = decision.search;
-  slot.replaceChildren();
-  const exitCost = search.exitCost;
-  const optionCosts = Array.isArray(search.optionRegrets) && search.optionRegrets.length > 1 ? search.optionRegrets : [];
-  if (!exitCost && !optionCosts.length) {
-    if (search.status === 'streaming') {
-      slot.append(h('div', { class: 'loading-row' }, h('span', { class: 'spinner' }), '正在整理反悔代价…'));
-    } else if (search.status === 'done' || search.status === 'partial') {
-      slot.append(h('p', { class: 'dataset-note' }, '本次没有返回可核验的反悔代价。'));
-    }
-    return;
-  }
-  const section = h('section', { class: 'results-section', 'aria-labelledby': 'exit-title' });
-  section.append(
-    h(
-      'div',
-      { class: 'results-head' },
-      h('h2', { class: 'results-title', id: 'exit-title' }, '反悔代价'),
-      h('span', { class: 'results-count mono' }, '反悔亏多少钱 · 白搭多少时间 · 得多折腾啥'),
-    ),
-  );
-  if (optionCosts.length) {
-    for (const item of optionCosts) {
-      const block = h('div', { class: 'cost-group', dataset: { option: item.option.label } });
-      block.append(h('h3', { class: 'cost-group-title' }, `选${item.option.label}的反悔代价`));
-      block.append(buildCostGrid(item.regret_cost || {}, item.option.label));
-      section.append(block);
-    }
-  } else {
-    section.append(buildCostGrid(exitCost || {}, ''));
-  }
-  section.append(h('p', { class: 'fine-print' }, '没有公开依据的金额与时间已标“需自行核实”；不编造具体数字。'));
-  slot.append(section);
-}
-
-function buildCostGrid(cost, optionLabel) {
-  const values = [
-    { key: 'money', label: '反悔亏多少钱', value: cost.money, hint: '转卖折价、耗材与维修', evidence: cost.money_evidence },
-    { key: 'time', label: '白搭多少时间', value: cost.time, hint: '每周清理与等待', evidence: cost.time_evidence },
-    { key: 'effort', label: '得多折腾啥', value: cost.effort, hint: '拆洗、搬运、申诉', evidence: cost.effort_evidence },
-  ];
-  const grid = h('div', { class: 'exit-grid' });
-  for (const item of values) {
-    const hasValue = item.value !== null && item.value !== undefined && String(item.value).trim() !== '';
-    const valueText = hasValue ? textValue(item.value) : '暂未查到公开实例，需自行核实';
-    const hint = h('p', { class: 'exit-hint' }, item.hint);
-    if (hasValue && item.evidence) {
-      hint.append(document.createTextNode(' · '));
-      hint.append(riskBadge(item.evidence));
-    }
-    const cell = h(
-      'div',
-      { class: 'exit-cell' },
-      h('p', { class: 'exit-label' }, item.label),
-      h('p', { class: 'exit-value' }, valueText),
-      hint,
-    );
-    grid.append(cell);
-  }
-  const wrap = h('div', { class: 'cost-grid-wrap' });
-  if (optionLabel) wrap.append(h('p', { class: 'cost-option-label mono' }, optionLabel));
-  wrap.append(grid);
-  if (cost.notes) wrap.append(h('p', { class: 'fine-print' }, `口径：${textValue(cost.notes)}`));
-  return wrap;
 }
 
 function renderSearchCTA(decision, slot) {
@@ -3187,7 +3273,7 @@ function renderSearchCTA(decision, slot) {
       'div',
       { class: 'next-step' },
       h('h2', { class: 'next-step-title' }, '下一步：和未来的自己聊明白'),
-      h('p', { class: 'next-step-copy' }, '它只根据上面的证据回应你，不会固定三问；你纠正过的坑会被划掉。随时可以停下来建档。'),
+      h('p', { class: 'next-step-copy' }, '它只根据上面的原话回应你，不会固定三问；你纠正过的坑会被划掉。随时可以停下来建档。'),
       h(
         'div',
         { class: 'next-step-actions' },
@@ -3208,11 +3294,15 @@ function renderSearchCTA(decision, slot) {
    Rich text + citations
    --------------------------------------------------------------------------- */
 
-function makeCiteChip(n, decision) {
-  const card = decision && decision.search.cards.find((item) => item.n === n);
-  const label = `[${n}]`;
+function makeCiteChip(n, decision, resolveN) {
+  const local = Number(n);
+  const card =
+    typeof resolveN === 'function'
+      ? resolveN(local)
+      : decision && decision.search.cards.find((item) => item.n === local);
+  const label = `[${local}]`;
   if (!card) {
-    return h('span', { class: 'cite-chip is-missing', title: '证据编号没有找到' }, label);
+    return h('span', { class: 'cite-chip is-missing', title: '原话编号没有找到' }, label);
   }
   const title = displayEvidenceTitle(card);
   return h(
@@ -3220,18 +3310,18 @@ function makeCiteChip(n, decision) {
     {
       class: 'cite-chip',
       type: 'button',
-      dataset: { citeN: String(n) },
-      'aria-label': `查看证据 ${n}：${title}`,
-      title: `证据 ${n}：${title}`,
+      dataset: { citeN: String(card.n) },
+      'aria-label': `查看原话 ${card.n}：${title}`,
+      title: `原话 ${card.n}：${title}`,
       on: {
-        click: () => openEvidence(decision.id, n),
+        click: () => openEvidence(decision.id, card.n),
       },
     },
     label,
   );
 }
 
-function renderRichText(container, text, decision) {
+function renderRichText(container, text, decision, resolveN) {
   container.replaceChildren();
   const raw = String(text || '');
   const re = /[\[［](\d{1,2})[\]］]/g;
@@ -3239,7 +3329,7 @@ function renderRichText(container, text, decision) {
   let match;
   while ((match = re.exec(raw)) !== null) {
     if (match.index > lastIndex) container.append(document.createTextNode(raw.slice(lastIndex, match.index)));
-    container.append(makeCiteChip(Number(match[1]), decision));
+    container.append(makeCiteChip(Number(match[1]), decision, resolveN));
     lastIndex = match.index + match[0].length;
   }
   if (lastIndex < raw.length) container.append(document.createTextNode(raw.slice(lastIndex)));
@@ -3324,7 +3414,7 @@ function openEvidence(decisionId, n, trigger) {
   if (!decision) return;
   const card = decision.search.cards.find((item) => item.n === Number(n));
   if (!card) {
-    showToast('没有找到这条证据。');
+    showToast('没有找到这条原话。');
     return;
   }
   const isSame = state.reader.open && state.reader.decisionId === decision.id && Number(state.reader.n) === Number(n);
@@ -3344,7 +3434,7 @@ function openEvidence(decisionId, n, trigger) {
   applyReaderPresentation();
   renderReader(card);
   applyActiveEvidence();
-  announce(`已在右侧打开证据 ${n}：${displayEvidenceTitle(card)}`);
+  announce(`已在右侧打开原话 ${n}：${displayEvidenceTitle(card)}`);
   if (!isSplitAvailable()) {
     requestAnimationFrame(() => dom.readerClose.focus());
   }
@@ -3380,7 +3470,7 @@ function renderReader(card) {
     ? zhihu
       ? '在新的命名窗口打开知乎原页，并用文本片段定位到这句原话'
       : '在命名附属窗口打开原文，并定位到这句原话'
-    : '这条证据没有有效的 https 原文链接';
+    : '这条原话没有有效的 https 原文链接';
 
   dom.directToggle.checked = state.directSidecar;
   dom.readerBody.replaceChildren(buildReaderDocument(card, decision));
@@ -3626,7 +3716,7 @@ function openSidecarFor(card) {
   const zhihu = Boolean(cleanZhihuUrl(card.url));
   const clean = buildTextFragmentUrl(card.url, card.quote);
   if (!clean) {
-    showToast('这条证据没有可打开的有效 https 原文链接。');
+    showToast('这条原话没有可打开的有效 https 原文链接。');
     return;
   }
   const name = zhihu ? SIDECAR_NAME : SOURCE_SIDECAR_NAME;
@@ -3799,6 +3889,16 @@ function bindReaderEvents() {
    Future self chat
    --------------------------------------------------------------------------- */
 
+function streamingChatBranch(decision) {
+  const branches = (decision && decision.chat && decision.chat.branches) || {};
+  for (const [key, value] of Object.entries(branches)) {
+    if (!value || !Array.isArray(value.messages)) continue;
+    const last = value.messages[value.messages.length - 1];
+    if (last && last.role === 'assistant' && last.status === 'streaming') return { key, branch: value, last };
+  }
+  return null;
+}
+
 function abortChat(reason) {
   const controller = state.chatAbort;
   if (!controller) return;
@@ -3808,13 +3908,12 @@ function abortChat(reason) {
   state.chatDecisionId = null;
   const decision = getDecision(decisionId);
   if (decision) {
-    const chat = decision.chat;
-    const last = chat.messages[chat.messages.length - 1];
-    if (last && last.role === 'assistant' && last.status === 'streaming') {
-      last.status = last.content ? 'partial' : 'error';
-      if (reason === 'route') last.error = '离开页面后，这轮回复中断了。';
+    const streaming = streamingChatBranch(decision);
+    if (streaming) {
+      streaming.last.status = streaming.last.content ? 'partial' : 'error';
+      if (reason === 'route') streaming.last.error = '离开页面后，这轮回复中断了。';
     }
-    chat.busy = false;
+    decision.chat.busy = false;
     saveDecisions();
   }
   controller.abort();
@@ -3830,23 +3929,31 @@ function buildFutureView(decisionId) {
 
   const chat = decision.chat;
   if (chat.busy && !state.chatAbort) {
-    const last = chat.messages[chat.messages.length - 1];
-    if (last && last.role === 'assistant' && last.status === 'streaming') {
-      last.status = last.content ? 'partial' : 'error';
-      last.error = '页面刷新后连接中断了。';
+    const streaming = streamingChatBranch(decision);
+    if (streaming) {
+      streaming.last.status = streaming.last.content ? 'partial' : 'error';
+      streaming.last.error = '页面刷新后连接中断了。';
     }
     chat.busy = false;
     saveDecisions();
   }
 
+  const defs = chatBranchDefs(decision);
+  const active = activeChatBranch(decision);
+  chatBranchState(decision, active);
+
   const roundMeter = h('div', { class: 'round-meter', id: 'round-indicator' });
   const copyChatButton = h('button', { class: 'btn btn-quiet btn-small', type: 'button' }, '复制对话');
   copyChatButton.addEventListener('click', () => {
-    const transcript = (decision.chat.messages || [])
-      .filter((message) => message.content)
-      .map((message) => `${message.role === 'user' ? '你' : '未来的你'}：${message.content}`)
-      .join('\n\n');
-    copyText(transcript, '对话已复制。');
+    const chunks = [];
+    for (const def of defs) {
+      const branch = chatBranchState(decision, def);
+      const messages = branch.messages.filter((message) => message.content);
+      if (!messages.length) continue;
+      const lines = messages.map((message) => `${message.role === 'user' ? '你' : '未来的你'}：${message.content}`);
+      chunks.push(`${def.label}\n${lines.join('\n\n')}`);
+    }
+    copyText(chunks.join('\n\n\n') || '还没有可复制的对话。', '对话已复制。');
   });
 
   const head = h(
@@ -3868,12 +3975,28 @@ function buildFutureView(decisionId) {
     h(
       'span',
       { style: { marginLeft: '8px' } },
-      h('button', { class: 'btn btn-ghost btn-small', type: 'button', on: { click: () => go(`/search/${truncateHashId(decision.id)}`) } }, '查看证据'),
+      h('button', { class: 'btn btn-ghost btn-small', type: 'button', on: { click: () => go(`/search/${truncateHashId(decision.id)}`) } }, '查看原话'),
     ),
   );
 
+  const tabs = h('div', { class: 'branch-tabs', id: 'branch-tabs', role: 'group', 'aria-label': '后悔分支' });
+  for (const def of defs) {
+    tabs.append(
+      h(
+        'button',
+        {
+          class: 'branch-tab',
+          type: 'button',
+          dataset: { branch: def.wire },
+          'aria-pressed': String(def.wire === active.wire),
+          on: { click: () => selectChatBranch(decision, def.wire) },
+        },
+        def.label,
+      ),
+    );
+  }
+
   const log = h('div', { class: 'chat-log', id: 'chat-log', 'aria-label': '未来自我对话' });
-  const suggestRow = h('div', { class: 'suggest-row', id: 'suggest-row' });
   const chatInput = h('textarea', {
     id: 'chat-input',
     rows: 1,
@@ -3889,8 +4012,8 @@ function buildFutureView(decisionId) {
     sendButton,
   );
   const composerNote = h('div', { class: 'chat-composer-note', id: 'chat-composer-note' });
-  const composer = h('div', { class: 'chat-composer' }, suggestRow, chatForm, composerNote);
-  const shell = h('div', { class: 'chat-shell' }, context, log, composer);
+  const composer = h('div', { class: 'chat-composer' }, chatForm, composerNote);
+  const shell = h('div', { class: 'chat-shell' }, tabs, context, log, composer);
   const cta = h('div', { id: 'future-cta' });
   const warning = h('div', { id: 'future-warning' });
   const view = h('div', { class: 'view future-view' }, buildBackLink('回到反搜结果', `/search/${truncateHashId(decision.id)}`), head, warning, shell, cta);
@@ -3912,19 +4035,41 @@ function buildFutureView(decisionId) {
     sendFutureMessage(decision, text);
   });
 
-  const refs = { log, suggestRow, chatInput, sendButton, chatForm, composerNote, cta, roundMeter, warning, copyChatButton };
+  const refs = { log, tabs, chatInput, sendButton, chatForm, composerNote, cta, roundMeter, warning, copyChatButton };
   state.futureUI = { decisionId, refs };
   renderFutureUI(decision, refs);
   return view;
 }
 
+function selectChatBranch(decision, wire) {
+  const defs = chatBranchDefs(decision);
+  const def = resolveChatBranch(defs, wire);
+  if (!decision || !def) return;
+  decision.chat.activeBranch = def.wire;
+  chatBranchState(decision, def);
+  saveDecisions();
+  if (state.futureUI && state.futureUI.decisionId === decision.id) {
+    renderFutureUI(decision, state.futureUI.refs);
+  }
+}
+
 function renderFutureUI(decision, refs) {
   const chat = decision.chat;
   const cards = decision.search.cards || [];
-  const round = Number(chat.round) || 0;
-  const complete = chat.complete || round >= MAX_ROUNDS;
+  const def = activeChatBranch(decision);
+  const branch = chatBranchState(decision, def);
+  const round = Number(branch.round) || 0;
+  const complete = round >= MAX_ROUNDS;
   const canChat = cards.length > 0;
   const busy = Boolean(chat.busy);
+
+  if (refs.tabs) {
+    for (const tab of refs.tabs.querySelectorAll('[data-branch]')) {
+      const isActive = optionKey(tab.dataset.branch) === optionKey(def.wire);
+      tab.classList.toggle('is-active', isActive);
+      tab.setAttribute('aria-pressed', String(isActive));
+    }
+  }
 
   refs.roundMeter.replaceChildren();
   refs.roundMeter.append(
@@ -3938,8 +4083,8 @@ function renderFutureUI(decision, refs) {
       h(
         'div',
         { class: 'error-state', role: 'alert' },
-        h('p', { class: 'error-title' }, '还没有可引用的证据'),
-        h('p', { class: 'error-copy' }, '先完成一次反搜，未来的自己才能围绕真实证据追问。'),
+        h('p', { class: 'error-title' }, '还没有可引用的原话'),
+        h('p', { class: 'error-copy' }, '先完成一次反搜，未来的自己才能围绕真实原话追问。'),
         h(
           'div',
           { class: 'error-actions' },
@@ -3950,38 +4095,19 @@ function renderFutureUI(decision, refs) {
   }
 
   refs.log.replaceChildren();
-  if (!chat.messages.length) {
+  if (!branch.messages.length) {
     refs.log.append(
       h(
         'div',
         { class: 'chat-intro' },
-        h('p', { class: 'serif' }, '先说说：为什么现在想买它？'),
+        h('p', { class: 'serif' }, chatGuideText(decision, def)),
         h('p', { style: { marginTop: '3px' } }, '别急着说服自己。说真实的那一句，后面的追问才有用。'),
       ),
     );
   }
-  chat.messages.forEach((message, index) => {
-    refs.log.append(buildChatMessage(decision, message, index));
+  branch.messages.forEach((message, index) => {
+    refs.log.append(buildChatMessage(decision, message, index, def));
   });
-
-  refs.suggestRow.replaceChildren();
-  if (!complete && !busy && canChat) {
-    const suggestions = turnSuggestions(decision, chat);
-    for (const suggestion of suggestions) {
-      refs.suggestRow.append(
-        h(
-          'button',
-          {
-            class: 'suggest-chip',
-            type: 'button',
-            disabled: busy || complete || !canChat,
-            on: { click: () => sendFutureMessage(decision, suggestion) },
-          },
-          suggestion,
-        ),
-      );
-    }
-  }
 
   const inputDisabled = busy || complete || !canChat;
   refs.chatInput.disabled = inputDisabled;
@@ -3989,9 +4115,9 @@ function renderFutureUI(decision, refs) {
   refs.chatInput.placeholder = complete ? `已到 ${MAX_ROUNDS} 轮上限` : busy ? '正在回复…' : !canChat ? '先完成反搜' : '说真实想法，或者直接反驳它…';
   refs.composerNote.replaceChildren();
   if (complete) {
-    refs.composerNote.append(h('span', {}, `已聊 ${round} 轮，到上限了。`), h('span', { class: 'mono' }, `${cards.length} 条证据引用可用`));
+    refs.composerNote.append(h('span', {}, `已聊 ${round} 轮，到上限了。`), h('span', { class: 'mono' }, `${cards.length} 条原话引用可用`));
   } else if (busy) {
-    refs.composerNote.append(h('span', { class: 'loading-row', style: { padding: '0' } }, h('span', { class: 'spinner' }), '正在按证据回复…'));
+    refs.composerNote.append(h('span', { class: 'loading-row', style: { padding: '0' } }, h('span', { class: 'spinner' }), '正在按原话回复…'));
   } else {
     refs.composerNote.append(
       h('span', {}, `第 ${round + 1} 轮 · 最多 ${MAX_ROUNDS} 轮，不强制问句。`),
@@ -4006,7 +4132,7 @@ function renderFutureUI(decision, refs) {
         'div',
         { class: 'outcome-panel outcome-panel-sticky' },
         h('p', { class: 'outcome-panel-title' }, complete ? '聊完了，劝退还是决定冲？' : '随时可以收口：劝退自己，还是决定冲？'),
-        h('p', { class: 'outcome-panel-copy' }, '记录不是评判，只是给下一次犹豫留一份证据；查看档案与反馈都不消耗额度。'),
+        h('p', { class: 'outcome-panel-copy' }, '记录不是评判，只是给下一次犹豫留一份记录；查看档案与反馈都不消耗额度。'),
         buildOutcomeActions(decision),
       ),
     );
@@ -4033,7 +4159,7 @@ function renderFutureUI(decision, refs) {
   }
 }
 
-function buildChatMessage(decision, message, index) {
+function buildChatMessage(decision, message, index, def) {
   if (message.role === 'user') {
     return h(
       'div',
@@ -4042,7 +4168,7 @@ function buildChatMessage(decision, message, index) {
     );
   }
   const body = h('div', { class: 'assistant-body' });
-  renderRichText(body, message.content || '', decision);
+  renderRichText(body, message.content || '', decision, branchCitationResolver(decision, def));
   if (message.status === 'streaming') {
     if (!message.content) {
       body.append(h('span', { class: 'typing-dots', 'aria-label': '正在回复' }, h('span'), h('span'), h('span')));
@@ -4064,7 +4190,7 @@ function buildChatMessage(decision, message, index) {
             { class: 'assistant-meta' },
             h('span', {}, `第 ${message.round || ''} 轮`),
             message.citations && message.citations.length
-              ? h('span', {}, '引用 ' + message.citations.length + ' 条证据')
+              ? h('span', {}, '引用 ' + message.citations.length + ' 条原话')
               : h('span', {}, '本轮没有引用'),
           )
         : null,
@@ -4092,19 +4218,20 @@ function buildChatMessage(decision, message, index) {
 }
 
 function retryChatMessage(decision, messageIndex) {
-  const chat = decision.chat;
-  const assistant = chat.messages[messageIndex];
+  const def = activeChatBranch(decision);
+  const branch = chatBranchState(decision, def);
+  const assistant = branch.messages[messageIndex];
   if (!assistant || assistant.role !== 'assistant') return;
-  const user = chat.messages[messageIndex - 1];
+  const user = branch.messages[messageIndex - 1];
   if (!user || user.role !== 'user') {
     showToast('这一轮缺少你的原话，无法重试。');
     return;
   }
   const text = user.content;
-  chat.messages.splice(messageIndex - 1, 2);
-  chat.round = Math.max(0, (Number(assistant.round) || chat.round) - 1);
-  chat.busy = false;
-  chat.complete = false;
+  branch.messages.splice(messageIndex - 1, 2);
+  branch.round = Math.max(0, (Number(assistant.round) || branch.round) - 1);
+  decision.chat.busy = false;
+  decision.chat.complete = false;
   saveDecisions();
   sendFutureMessage(decision, text);
 }
@@ -4113,23 +4240,25 @@ async function sendFutureMessage(decision, text) {
   if (!decision || !text || !text.trim()) return;
   const chat = decision.chat;
   if (chat.busy) return;
-  const round = Number(chat.round) + 1;
+  const def = activeChatBranch(decision);
+  const branch = chatBranchState(decision, def);
+  const round = Number(branch.round) + 1;
   if (round > MAX_ROUNDS) return;
   const cards = decision.search.cards || [];
   if (!cards.length) {
-    showToast('还没有可引用的证据，先完成反搜。');
+    showToast('还没有可引用的原话，先完成反搜。');
     return;
   }
   const message = text.trim();
   if (!state.futureUI || state.futureUI.decisionId !== decision.id) return;
 
-  const userMessage = { role: 'user', content: message, round };
-  const assistant = { role: 'assistant', content: '', round, status: 'streaming', citations: [] };
-  const history = chat.messages
+  const userMessage = { role: 'user', content: message, round, branch: def.wire };
+  const assistant = { role: 'assistant', content: '', round, branch: def.wire, status: 'streaming', citations: [] };
+  const history = branch.messages
     .filter((item) => item.content)
     .map((item) => ({ role: item.role, content: item.content }));
-  chat.messages.push(userMessage, assistant);
-  chat.round = round;
+  branch.messages.push(userMessage, assistant);
+  branch.round = round;
   chat.busy = true;
   chat.complete = false;
   chat.error = null;
@@ -4142,11 +4271,12 @@ async function sendFutureMessage(decision, text) {
   const controller = new AbortController();
   state.chatAbort = controller;
   state.chatDecisionId = decision.id;
+  const isActiveBranch = () => optionKey(chat.activeBranch) === optionKey(def.wire);
 
   try {
     await streamSSE(
       `/decisions/${truncateHashId(decision.id)}/simulate`,
-      { message, round, history },
+      { message, round, history, branch: def.wire },
       (event, data) => {
         if (seq !== state.chatSeq) return;
         if (event === 'meta') {
@@ -4160,9 +4290,10 @@ async function sendFutureMessage(decision, text) {
                 : '';
           if (!token) return;
           assistant.content += token;
-          const messageRow = refs.log.querySelector(`[data-message-index="${chat.messages.length - 1}"] .assistant-body`);
+          if (!isActiveBranch()) return;
+          const messageRow = refs.log.querySelector(`[data-message-index="${branch.messages.length - 1}"] .assistant-body`);
           if (messageRow) {
-            renderRichText(messageRow, assistant.content, decision);
+            renderRichText(messageRow, assistant.content, decision, branchCitationResolver(decision, def));
             messageRow.append(h('span', { class: 'typing-caret', 'aria-hidden': 'true' }));
           }
         } else if (event === 'done') {
@@ -4176,16 +4307,17 @@ async function sendFutureMessage(decision, text) {
               : Array.isArray(data && data.citations_done)
                 ? data.citations_done
                 : citationNumbers(assistant.content);
-          if (data && Number.isFinite(Number(data.round))) chat.round = Number(data.round);
-          assistant.suggestions = Array.isArray(data && data.suggestions)
-            ? data.suggestions.map((item) => textValue(item)).filter(Boolean)
-            : [];
-          chat.complete = chat.round >= MAX_ROUNDS;
+          // v0.5: backend suggestions are accepted by the contract but never
+          // rendered as chips; the conversation keeps its own momentum.
+          // Per-branch round: never let another branch's counter advance this
+          // one. The client's round is the branch-local round from the contract.
+          branch.round = round;
+          chat.complete = false;
           chat.busy = false;
           updateQuotaFromPayload(data);
           saveDecisions();
           renderFutureUI(decision, refs);
-          announce(`第 ${chat.round} 轮回复完成。`);
+          announce(`第 ${branch.round} 轮回复完成。`);
           refreshQuota();
         } else if (event === 'error') {
           assistant.status = 'error';
@@ -4386,7 +4518,7 @@ async function loadArchiveList(ticket, slot) {
               { class: 'archive-meta' },
               item.createdAt ? h('span', { class: 'mono' }, formatDate(item.createdAt)) : null,
               item.status ? h('span', { class: 'pill' }, archiveStatusLabel(item.status)) : null,
-              item.evidenceCount !== null ? h('span', { class: 'mono' }, `${item.evidenceCount} 条证据`) : null,
+              item.evidenceCount !== null ? h('span', { class: 'mono' }, `${item.evidenceCount} 条原话`) : null,
               item.outcome ? outcomePill(item.outcome) : h('span', { class: 'pill' }, '未记录结果'),
             ),
           ),
@@ -4509,7 +4641,6 @@ function buildArchiveDetailContent(decision) {
   const view = h('div', { class: 'view' });
   const cards = decision.search.cards || [];
   const points = decision.search.regret || [];
-  const exitCost = decision.search.exitCost;
   view.append(
     buildBackLink('回我的档案', '/archive'),
     h(
@@ -4521,7 +4652,7 @@ function buildArchiveDetailContent(decision) {
         { class: 'quote-meta' },
         h('span', { class: 'mono' }, formatDate(decision.createdAt)),
         decision.outcome ? outcomePill(decision.outcome) : h('span', { class: 'pill' }, '还没记录结果'),
-        h('span', { class: 'pill' }, `${cards.length} 条证据`),
+        h('span', { class: 'pill' }, `${cards.length} 条原话`),
       ),
     ),
     h(
@@ -4562,33 +4693,9 @@ function buildArchiveDetailContent(decision) {
     view.append(section);
   }
 
-  if (exitCost) {
-    const section = h('section', { class: 'archive-section' });
-    section.append(h('h2', { class: 'archive-section-title' }, '反悔代价'));
-    const grid = h('div', { class: 'exit-grid' });
-    const values = [
-      ['反悔亏多少钱', exitCost.money],
-      ['白搭多少时间', exitCost.time],
-      ['得多折腾啥', exitCost.effort],
-    ];
-    for (const [label, value] of values) {
-      grid.append(
-        h(
-          'div',
-          { class: 'exit-cell' },
-          h('p', { class: 'exit-label' }, label),
-          h('p', { class: 'exit-value' }, textValue(value, '需自行核实')),
-        ),
-      );
-    }
-    section.append(grid);
-    if (exitCost.notes) section.append(h('p', { class: 'fine-print' }, `口径：${textValue(exitCost.notes)}`));
-    view.append(section);
-  }
-
   if (cards.length) {
     const section = h('section', { class: 'archive-section' });
-    section.append(h('h2', { class: 'archive-section-title' }, '证据'));
+    section.append(h('h2', { class: 'archive-section-title' }, '原话'));
     const panel = h('div', { class: 'summary-panel' });
     const list = h('ol', { class: 'archive-evidence' });
     for (const card of cards.slice(0, MAX_EVIDENCE)) {
@@ -4624,29 +4731,31 @@ function buildArchiveDetailContent(decision) {
     view.append(section);
   }
 
-  const chatMessages = (decision.chat.messages || []).filter((message) => message.content);
-  if (chatMessages.length) {
+  const chatGroups = archiveChatGroups(decision);
+  if (chatGroups.length) {
     const section = h('section', { class: 'archive-section' });
     section.append(h('h2', { class: 'archive-section-title' }, '未来自我对话'));
-    const details = h('details', { class: 'disclosure' });
-    details.append(
-      h('summary', {}, `展开 ${chatMessages.length} 条对话`),
-      h(
-        'div',
-        { class: 'disclosure-body' },
-        ...chatMessages.map((message) => {
-          const body = h('p', { class: 'regret-point-detail', style: { marginTop: '8px' } });
-          renderRichText(body, message.content, decision);
-          return h(
-            'div',
-            {},
-            h('p', { class: 'card-meta', style: { marginTop: '8px' } }, message.role === 'user' ? '你' : '未来的你'),
-            body,
-          );
-        }),
-      ),
-    );
-    section.append(details);
+    for (const group of chatGroups) {
+      const details = h('details', { class: 'disclosure archive-chat-group', dataset: { branch: group.key } });
+      details.append(
+        h('summary', {}, `${group.label} · 展开 ${group.messages.length} 条对话`),
+        h(
+          'div',
+          { class: 'disclosure-body' },
+          ...group.messages.map((message) => {
+            const body = h('p', { class: 'regret-point-detail', style: { marginTop: '8px' } });
+            renderRichText(body, message.content, decision, branchCitationResolver(decision, group.def));
+            return h(
+              'div',
+              {},
+              h('p', { class: 'card-meta', style: { marginTop: '8px' } }, message.role === 'user' ? '你' : '未来的你'),
+              body,
+            );
+          }),
+        ),
+      );
+      section.append(details);
+    }
     view.append(section);
   }
 
@@ -4713,8 +4822,15 @@ function applyArchivePayload(decision, data) {
   else if (source.search && Array.isArray(source.search.cards)) decision.search.cards = normalizeCards(source.search.cards);
   const regret = result.regret_points || source.regret_points || source.regret || (source.search && source.search.regret);
   if (Array.isArray(regret)) decision.search.regret = normalizeRegret(regret);
-  const exitCost = result.exit_cost || source.exit_cost || (source.search && source.search.exitCost);
-  if (exitCost && typeof exitCost === 'object') decision.search.exitCost = exitCost;
+  const decisionMode = textValue(result.decision_mode || source.decision_mode, '');
+  const planOptions = Array.isArray(result.options) ? result.options : Array.isArray(source.options) ? source.options : null;
+  if (decisionMode || planOptions) {
+    decision.search.plan = {
+      ...(decision.search.plan || {}),
+      ...(decisionMode ? { decision_mode: decisionMode } : {}),
+      ...(planOptions ? { options: planOptions } : {}),
+    };
+  }
   const messages =
     source.sim_messages ||
     result.sim_messages ||
@@ -4722,20 +4838,60 @@ function applyArchivePayload(decision, data) {
     source.chat_messages ||
     (source.chat && source.chat.messages);
   if (Array.isArray(messages) && messages.length) {
-    decision.chat.messages = messages
-      .filter((message) => message && ['user', 'assistant', 'future_self'].includes(message.role))
-      .map((message, index) => ({
-        role: message.role === 'future_self' ? 'assistant' : message.role,
-        content: textValue(message.content),
-        round: Number(message.round) || Math.ceil((index + 1) / 2),
-        status: message.role === 'future_self' || message.role === 'assistant' ? 'done' : undefined,
-        citations: Array.isArray(message.citations) ? message.citations : [],
-      }));
-    const assistantRounds = decision.chat.messages.filter((message) => message.role === 'assistant').length;
-    decision.chat.round = assistantRounds;
-    decision.chat.complete = assistantRounds >= MAX_ROUNDS;
+    ingestArchiveChat(decision, messages);
   }
   return decision;
+}
+
+/* Archive chat is grouped by sim_messages[].branch: one disclosure per branch
+   (the buy default branch, or each compare option). */
+function ingestArchiveChat(decision, messages) {
+  const defs = chatBranchDefs(decision);
+  const branches = Object.create(null);
+  const usable = messages.filter(
+    (message) => message && ['user', 'assistant', 'future_self'].includes(message.role),
+  );
+  usable.forEach((message, index) => {
+    const def = resolveChatBranch(defs, message.branch) || syntheticBranchDef(message.branch) || defs[0];
+    const key = def.wire;
+    if (!branches[key]) branches[key] = emptyBranch();
+    branches[key].messages.push({
+      role: message.role === 'future_self' ? 'assistant' : message.role,
+      content: textValue(message.content),
+      round: Number(message.round) || Math.ceil((index + 1) / 2),
+      status: message.role === 'future_self' || message.role === 'assistant' ? 'done' : undefined,
+      citations: Array.isArray(message.citations) ? message.citations : [],
+      branch: key,
+    });
+  });
+  for (const value of Object.values(branches)) {
+    value.round = Math.max(value.round, value.messages.filter((message) => message.role === 'assistant').length);
+  }
+  decision.chat.branches = branches;
+  decision.chat.activeBranch = branches[defs[0].wire] ? defs[0].wire : Object.keys(branches)[0] || defs[0].wire;
+}
+
+function archiveChatGroups(decision) {
+  const defs = chatBranchDefs(decision);
+  const groups = [];
+  const seen = new Set();
+  const branchMessages = (key) => {
+    const branch = decision.chat.branches && decision.chat.branches[key];
+    return branch && Array.isArray(branch.messages) ? branch.messages.filter((message) => message.content) : [];
+  };
+  for (const def of defs) {
+    seen.add(optionKey(def.wire));
+    const messages = branchMessages(def.wire);
+    if (messages.length) groups.push({ key: def.wire, label: def.label, def, messages });
+  }
+  for (const [key, value] of Object.entries(decision.chat.branches || {})) {
+    if (seen.has(optionKey(key))) continue;
+    const messages = value && Array.isArray(value.messages) ? value.messages.filter((message) => message.content) : [];
+    if (!messages.length) continue;
+    const def = syntheticBranchDef(key);
+    groups.push({ key, label: def ? def.label : BUY_BRANCH_LABEL, def: def || buyBranchDef(), messages });
+  }
+  return groups;
 }
 
 /* ---------------------------------------------------------------------------

@@ -189,6 +189,7 @@ func (s *Server) handleSearch(c *gin.Context) {
 type simulateRequest struct {
 	Message string             `json:"message"`
 	Round   int                `json:"round"`
+	Branch  string             `json:"branch"`
 	History []model.SimMessage `json:"history"`
 }
 
@@ -196,18 +197,61 @@ type simulateMeta struct {
 	DecisionID string `json:"decision_id"`
 	Round      int    `json:"round"`
 	Mode       string `json:"mode"`
+	Branch     string `json:"branch"`
 }
 
+// simulateDone is the final SSE payload of one future-self turn. v0.5 removed
+// the per-round quick-reply chips: this struct deliberately has no `suggestions`
+// field, so the value can never ship even if the engine still derives one (the
+// engine's third return value is ignored on purpose and nothing is persisted).
 type simulateDone struct {
-	Round          int      `json:"round"`
-	Reply          string   `json:"reply"`
-	Citations      []int    `json:"citations"`
-	Suggestions    []string `json:"suggestions"`
-	CitationsDone  bool     `json:"citations_done"`
-	QuotaRemaining int      `json:"quota_remaining"`
+	Round          int    `json:"round"`
+	Branch         string `json:"branch"`
+	Reply          string `json:"reply"`
+	Citations      []int  `json:"citations"`
+	CitationsDone  bool   `json:"citations_done"`
+	QuotaRemaining int    `json:"quota_remaining"`
 }
 
 const maxSimulationRounds = 10
+
+// maxSimulationBranchRunes matches decision_messages.branch VARCHAR(64).
+const maxSimulationBranchRunes = 64
+
+const defaultSimulationBranch = "default"
+
+// normalizeSimulationBranch validates the optional request branch against the
+// persisted result. compare requires an exact option label; buy_or_not only
+// accepts the default branch and normalizes an omitted branch to it.
+func normalizeSimulationBranch(result model.SearchResult, raw string) (string, bool) {
+	branch := strings.TrimSpace(raw)
+	if runeLen(branch) > maxSimulationBranchRunes {
+		return "", false
+	}
+	if strings.EqualFold(strings.TrimSpace(result.Mode), "compare") {
+		if branch == "" {
+			return "", false
+		}
+		for _, option := range result.Options {
+			if label := strings.TrimSpace(option.Label); label != "" && label == branch {
+				return branch, true
+			}
+		}
+		return "", false
+	}
+	if branch == "" || branch == defaultSimulationBranch {
+		return defaultSimulationBranch, true
+	}
+	return "", false
+}
+
+func normalizeSimulationMessageBranch(branch string) string {
+	branch = strings.TrimSpace(branch)
+	if branch == "" {
+		return defaultSimulationBranch
+	}
+	return branch
+}
 
 // handleSimulate streams one free-form future-self Agent turn. It never charges
 // quota: the 10-round cap is the limit.
@@ -235,12 +279,32 @@ func (s *Server) handleSimulate(c *gin.Context) {
 		return
 	}
 
+	var result model.SearchResult
+	if raw := strings.TrimSpace(d.ResultJSON); raw != "" && raw != "{}" {
+		if err := json.Unmarshal([]byte(raw), &result); err != nil || len(result.Evidence) == 0 {
+			c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
+			return
+		}
+	} else {
+		c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
+		return
+	}
+
+	branch, ok := normalizeSimulationBranch(result, req.Branch)
+	if !ok {
+		c.JSON(http.StatusBadRequest, gin.H{"code": "bad_branch", "message": "branch 必须是该决策的一个有效选项"})
+		return
+	}
+
 	existing, err := s.store.ListMessages(ctx, d.ID)
 	if err != nil {
 		s.logger.Error("load messages failed", "decision_id", d.ID, "error", err)
 	}
 	futureSelf := 0
 	for _, m := range existing {
+		if normalizeSimulationMessageBranch(m.Branch) != branch {
+			continue
+		}
 		if m.Role == "future_self" {
 			futureSelf++
 		}
@@ -258,17 +322,6 @@ func (s *Server) handleSimulate(c *gin.Context) {
 		return
 	}
 
-	var result model.SearchResult
-	if raw := strings.TrimSpace(d.ResultJSON); raw != "" && raw != "{}" {
-		if err := json.Unmarshal([]byte(raw), &result); err != nil || len(result.Evidence) == 0 {
-			c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
-			return
-		}
-	} else {
-		c.JSON(http.StatusConflict, gin.H{"code": "no_search", "message": "先完成一次反向搜索，再来和未来的自己聊"})
-		return
-	}
-
 	mode := quota.ModeFree
 	if byok {
 		mode = quota.ModeByok
@@ -279,7 +332,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	}
 
 	if ms, ok := s.store.(messageStore); ok {
-		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Content: message, Round: round}); err != nil {
+		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{Role: "user", Branch: branch, Content: message, Round: round}); err != nil {
 			s.logger.Warn("save user message failed", "decision_id", d.ID, "error", err)
 		}
 	}
@@ -287,9 +340,9 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	c.Header("X-Decision-ID", d.ID)
 	stream := s.newSSE(c)
 	defer stream.close()
-	_ = stream.send("meta", simulateMeta{DecisionID: d.ID, Round: round, Mode: mode})
+	_ = stream.send("meta", simulateMeta{DecisionID: d.ID, Round: round, Mode: mode, Branch: branch})
 
-	reply, citations, suggestions, simErr := s.engine.Simulate(ctx, d, result, message, round, key)
+	reply, citations, _, simErr := s.engine.Simulate(ctx, d, result, branch, message, round, key)
 	if simErr != nil {
 		s.logger.Warn("simulate failed", "decision_id", d.ID, "error", simErr)
 		msg := "对话服务暂时不可用，请重试"
@@ -310,7 +363,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 
 	if ms, ok := s.store.(messageStore); ok {
 		if err := ms.SaveMessageFor(ctx, d.ID, &model.SimMessage{
-			Role: "future_self", Content: reply, Citations: citations, Suggestions: suggestions, Round: round,
+			Role: "future_self", Branch: branch, Content: reply, Citations: citations, Round: round,
 		}); err != nil {
 			s.logger.Warn("save reply failed", "decision_id", d.ID, "error", err)
 		}
@@ -334,7 +387,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	}
 
 	_ = stream.send("done", simulateDone{
-		Round: round, Reply: reply, Citations: citations, Suggestions: suggestions, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,
+		Round: round, Branch: branch, Reply: reply, Citations: citations, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,
 	})
 }
 

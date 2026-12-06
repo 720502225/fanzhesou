@@ -211,9 +211,6 @@ func TestSearchBuyEndToEnd(t *testing.T) {
 	if result.RegretPoints[0].UserMatch != "hit" || result.RegretPoints[2].UserMatch != "uncertain" {
 		t.Errorf("user_match lost: %+v", result.RegretPoints)
 	}
-	if result.ExitCost.MoneyEvidence == nil || len(result.ExitCost.MoneyEvidence.EvidenceIDs) == 0 {
-		t.Errorf("money evidence companion missing: %+v", result.ExitCost)
-	}
 }
 
 func TestAtomicPoolAndMinimumCoveringSetKeepsSameSourceSentenceCards(t *testing.T) {
@@ -231,7 +228,7 @@ func TestAtomicPoolAndMinimumCoveringSetKeepsSameSourceSentenceCards(t *testing.
 			{ID: "p2", Title: "清理", Detail: "清理也占时间 [2]。", EvidenceIDs: []string{"P1_S2"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "还没确认"},
 		},
 	}
-	cards, points, _, _, _, _ := finalizeBuild(QueryPlan{Mode: "buy_or_not", CoreEntity: "扫地机器人"}, accepted, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
+	cards, points, _, _, _ := finalizeBuild(QueryPlan{Mode: "buy_or_not", CoreEntity: "扫地机器人"}, accepted, pool, time.Now(), model.VerificationStats{})
 	if len(cards) != 2 || len(points) != 2 {
 		t.Fatalf("cards/points = %d/%d, want 2/2", len(cards), len(points))
 	}
@@ -302,7 +299,6 @@ func TestComputeGapsOnlyForMissingCompareCoverage(t *testing.T) {
 			{Option: "A卡", EvidenceIDs: []string{"P1_S1"}}, {Option: "A卡", EvidenceIDs: []string{"P1_S2"}},
 			{Option: "N卡", EvidenceIDs: []string{"P2_S1"}},
 		},
-		Costs: []generatedCost{{Option: "A卡", Kind: "money", EvidenceIDs: []string{"P1_S1"}}},
 	}
 	gap := computeGaps(plan, accepted, []string{"NVIDIA RTX 显卡 真实后悔"})
 	if len(gap.Queries) == 0 || len(gap.Queries) > 2 {
@@ -339,85 +335,17 @@ func v04TestCandidate(contentID, option, text string) search.Candidate {
 	}
 }
 
-func TestFillMissingComparePointsAndVerifierOmission(t *testing.T) {
-	plan := v04TestComparePlan()
-	pool := search.BuildAtomicPool([]search.Candidate{
-		{
-			ContentID: "a", Option: "A卡", Title: "A卡掉驱动记录", URL: "https://example.test/a",
-			SourceKind: "zhihu_argument", FromZhihu: true,
-			Sentences: []search.SplitSentence{
-				{ID: "S1", Text: "A卡更新驱动后黑屏，折腾了两天。"},
-				{ID: "S2", Text: "A卡光追画质糊，最后还是换回N卡。"},
-			},
-		},
-		{
-			ContentID: "n", Option: "N卡", Title: "N卡显存与供电记录", URL: "https://example.test/n",
-			SourceKind: "zhihu_argument", FromZhihu: true,
-			Sentences: []search.SplitSentence{
-				{ID: "S1", Text: "N卡同价位只有8G显存，新游戏容易爆显存。"},
-				{ID: "S2", Text: "N卡12VHPWR接口没插紧，烧了接口售后扯皮。"},
-			},
-		},
-	})
-	accepted := level1Result{Points: []generatedPoint{
-		{ID: "p1", Option: "A卡", Title: "驱动折腾", Detail: "A卡更新驱动后黑屏，折腾了两天。", EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "你怕掉驱动"},
-		{ID: "p2", Option: "A卡", Title: "光追画质", Detail: "A卡光追画质糊，最后还是换回N卡。", EvidenceIDs: []string{"P1_S2"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "还没确认"},
-	}}
-	filled := fillMissingPoints(plan, pool, accepted)
-	if got := countPointsForOption(filled.Points, "N卡"); got != 2 {
-		t.Fatalf("N卡 fill points = %d, want 2: %+v", got, filled.Points)
-	}
-	for _, point := range filled.Points {
-		if point.Option != "N卡" {
-			continue
-		}
-		if !strings.Contains(strings.ToLower(point.ID), "fill") {
-			t.Errorf("fill point id = %q, want deterministic fill id", point.ID)
-		}
-		if len(point.EvidenceIDs) != 1 || !strings.HasPrefix(point.EvidenceIDs[0], "P2_") {
-			t.Errorf("fill point evidence = %v, want one N卡 pool id", point.EvidenceIDs)
-		}
-	}
-	if again := fillMissingPoints(plan, pool, filled); len(again.Points) != len(filled.Points) {
-		t.Fatalf("fill is not idempotent: %d -> %d", len(filled.Points), len(again.Points))
-	}
-
-	// A batch verifier that returns rows only for the original A卡 points must not
-	// erase the deterministic fill points. This is the f877 failure mode.
-	llm := newFakeLLM(t, func(system, user string) string {
-		if strings.Contains(system, "语义核验器") {
-			return `{"checks":[{"id":"p1","status":"SUPPORTED","reason":"原句支撑结论。","narrowed":""},{"id":"p2","status":"SUPPORTED","reason":"原句支撑结论。","narrowed":""}],"gap_queries":[]}`
-		}
-		return defaultLLMReply(system, user)
-	})
-	svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-	verified, _, _, err := svc.verifyClaims(context.Background(), testDecision("显卡 A卡还是N卡"), nil, plan, filled, search.AtomicByID(pool), "")
-	if err != nil {
-		t.Fatalf("verifyClaims: %v", err)
-	}
-	if got := countPointsForOption(verified.Points, "N卡"); got != 2 {
-		t.Fatalf("verifier row omission erased N卡 fill points: %d left: %+v", got, verified.Points)
-	}
-}
-
 func TestComputeGapsTargetsMissingOptionBeforeVerifierQueries(t *testing.T) {
 	plan := v04TestComparePlan()
-	completeCosts := make([]generatedCost, 0, 6)
-	for _, option := range []string{"A卡", "N卡"} {
-		for _, kind := range []string{"money", "time", "effort"} {
-			completeCosts = append(completeCosts, generatedCost{Option: option, Kind: kind, Value: "x", EvidenceIDs: []string{"P1_S1"}})
-		}
-	}
 	missingN := level1Result{
 		Points: []generatedPoint{
 			{Option: "A卡", EvidenceIDs: []string{"P1_S1"}},
 			{Option: "A卡", EvidenceIDs: []string{"P1_S2"}},
 		},
-		Costs: completeCosts,
 	}
 	gap := computeGaps(plan, missingN, []string{"A卡 掉驱动 换卡 经历", "A卡 排查 多久"})
-	if len(gap.Queries) != 2 {
-		t.Fatalf("gap queries = %v, want 2", gap.Queries)
+	if len(gap.Queries) == 0 || len(gap.Queries) > 2 {
+		t.Fatalf("gap queries = %v, want 1..2 for the only deficient option", gap.Queries)
 	}
 	for _, query := range gap.Queries {
 		if !strings.Contains(query, "N卡") {
@@ -431,7 +359,6 @@ func TestComputeGapsTargetsMissingOptionBeforeVerifierQueries(t *testing.T) {
 	// Both sides short: one slot each so a single option cannot eat both calls.
 	bothShort := level1Result{
 		Points: []generatedPoint{{Option: "A卡", EvidenceIDs: []string{"P1_S1"}}},
-		Costs:  completeCosts,
 	}
 	gapBoth := computeGaps(plan, bothShort, []string{"verifier 建议"})
 	if len(gapBoth.Queries) != 2 {
@@ -441,33 +368,14 @@ func TestComputeGapsTargetsMissingOptionBeforeVerifierQueries(t *testing.T) {
 	if !strings.Contains(joined, "A卡") || !strings.Contains(joined, "N卡") {
 		t.Fatalf("both-short gap queries must cover both options: %v", gapBoth.Queries)
 	}
-
-	// 0-point N卡 plus A卡 cost gap: N卡 must still get its own query, with the
-	// 0-point option first. Both options are deficient, so one slot each.
-	costGapA := level1Result{
-		Points: []generatedPoint{
-			{Option: "A卡", EvidenceIDs: []string{"P1_S1"}},
-			{Option: "A卡", EvidenceIDs: []string{"P1_S2"}},
-		},
-	}
-	gapMixed := computeGaps(plan, costGapA, []string{"verifier 建议"})
-	if len(gapMixed.Queries) != 2 {
-		t.Fatalf("mixed gap queries = %v, want 2", gapMixed.Queries)
-	}
-	if !containsAny(gapMixed.Queries[0], []string{"N卡", "NVIDIA", "英伟达"}) {
-		t.Fatalf("0-point N卡 must get the first gap slot: %v", gapMixed.Queries)
-	}
-	if !strings.Contains(gapMixed.Queries[1], "A卡") {
-		t.Fatalf("A卡 cost gap lost its slot: %v", gapMixed.Queries)
-	}
-	if strings.Contains(strings.Join(gapMixed.Queries, " "), "verifier 建议") {
-		t.Fatalf("verifier suggestion displaced a planned deficient-option query: %v", gapMixed.Queries)
-	}
 }
 
 func TestGapSearchTargetsMissingOptionAndReportsActualQueries(t *testing.T) {
 	// Only A卡 sources exist. The N卡 option can never be filled from this pool,
-	// so the one gap round must actually search the N卡 planned queries.
+	// so the one gap round must actually search the N卡 planned queries. The fake
+	// generator emits nothing for the gap prompt, so the round adds no evidence:
+	// the queries are still spent and audited in zhihu_calls, but the result must
+	// not report gap_search_used for an increment that never happened.
 	items := []map[string]any{
 		fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
 		fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
@@ -477,26 +385,140 @@ func TestGapSearchTargetsMissingOptionAndReportsActualQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
-	if !result.Verification.GapSearchUsed {
-		t.Fatalf("gap search not used: %+v", result.Verification)
+	if result.Verification.GapSearchUsed {
+		t.Fatalf("gap round added no evidence but reported gap_search_used: %+v", result.Verification)
 	}
-	if len(result.Verification.GapQueries) != 2 {
-		t.Fatalf("gap queries = %v, want 2", result.Verification.GapQueries)
-	}
-	for index, query := range result.Verification.GapQueries {
-		if index == 0 && !containsAny(query, []string{"N卡", "NVIDIA", "英伟达"}) {
-			t.Fatalf("first gap query %q does not target the 0-point N卡 option: %v", query, result.Verification.GapQueries)
-		}
-		if index == 1 && !containsAny(query, []string{"A卡", "AMD", "Radeon"}) {
-			t.Fatalf("second gap query %q does not cover the A卡 cost gap: %v", query, result.Verification.GapQueries)
-		}
+	if len(result.Verification.GapQueries) != 0 || result.Verification.GapCalls != 0 {
+		t.Fatalf("gap round added no evidence but reported queries/calls: %+v", result.Verification)
 	}
 	records := planQueriesFromRecords(zhihuFake.recordsSnapshot())
-	used := records[len(records)-len(result.Verification.GapQueries):]
-	for index := range used {
-		if used[index] != result.Verification.GapQueries[index] {
-			t.Fatalf("stats report %q but Zhihu actually searched %q", result.Verification.GapQueries, used)
+	if len(records) < 2 {
+		t.Fatalf("zhihu records = %v, want the first-pass queries plus the 2 gap queries", records)
+	}
+	// The top-level counter must still charge the gap queries: they really hit
+	// Zhihu, so hiding them would under-report retrieval cost.
+	if result.ZhihuCalls != len(records) {
+		t.Fatalf("zhihu_calls = %d, records = %d: spent gap calls must stay audited", result.ZhihuCalls, len(records))
+	}
+	used := records[len(records)-2:]
+	for _, query := range used {
+		if !containsAny(query, []string{"N卡", "NVIDIA", "英伟达"}) {
+			t.Fatalf("gap query %q does not target the deficient N卡 option: %v", query, used)
 		}
+	}
+}
+
+// gapGenerationJSON is the fake model's incremental-round answer: it only emits
+// claims that cite the G1_ gap sentences the prompt carries.
+func gapGenerationJSON(user string) string {
+	ids := uniquePattern(user, `G1_P[0-9]+_[SC][0-9]+`, 4)
+	if len(ids) < 2 {
+		return `{}`
+	}
+	points := []map[string]any{
+		{"id": "gp1", "option": "N卡", "title": "同价位显存更小", "detail": "N 卡同价位只有 8G 显存，新游戏一开材质就爆显存。", "evidence_ids": []string{ids[0]}, "support_reason": "原句直接描述显存不足。", "user_match": "hit", "match_reason": "你主要玩光追 3A"},
+		{"id": "gp2", "option": "N卡", "title": "供电接口风险", "detail": "供电接口没插紧会烧，售后扯皮很久。", "evidence_ids": []string{ids[1]}, "support_reason": "原句描述了供电接口翻车。", "user_match": "uncertain", "match_reason": "你还没有确认电源接口"},
+	}
+	data, _ := json.Marshal(map[string]any{"points": points, "summary": "补搜到的 N 卡代价。"})
+	return string(data)
+}
+
+// stanceCallCount counts how many batch stance-gate calls the fake model saw.
+func stanceCallCount(llm *fakeLLM) int {
+	llm.mu.Lock()
+	defer llm.mu.Unlock()
+	count := 0
+	for _, system := range llm.systems {
+		if strings.Contains(system, "立场判定器") {
+			count++
+		}
+	}
+	return count
+}
+
+// TestGapRoundThatAddsEvidenceReportsGapSearchUsed is the positive half of the
+// gap contract: when the incremental round really contributes N卡 evidence, the
+// stats advertise it, the Zhihu queries/calls are reported, and the new G1_
+// sentences went through a second (and final) batch stance gate whose counts are
+// surfaced in the verify stage detail.
+func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
+	cache := newFakeCache()
+	zhihuFake := newFakeZhihu(t)
+	zhihuFake.setCustom([]map[string]any{
+		fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
+		fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
+	})
+	// The N卡 planned queries are executed once by the first pass (which returns
+	// only A卡 sources, so N卡 is deficient) and again by the gap round (which
+	// returns the missing N卡 sources).
+	zhihuFake.setQuerySequence(map[string][][]map[string]any{
+		"英伟达 NVIDIA RTX 显卡 后悔 踩坑": {
+			{
+				fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
+				fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
+			},
+			{
+				fakeZhihuItem("n-1", "N卡 同价位 显存小 后悔", "https://www.zhihu.com/question/2001/answer/1", 2026, 460, "N卡同价位只有 8G 显存，新游戏一开材质就爆显存。"),
+			},
+		},
+		"英伟达 NVIDIA RTX 显卡 缺点 真实体验": {
+			{
+				fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
+				fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
+			},
+			{
+				fakeZhihuItem("n-2", "N卡 12VHPWR 供电 踩坑", "https://www.zhihu.com/question/2002/answer/1", 2026, 410, "N卡 12VHPWR 接口没插紧，烧了接口，售后扯皮很久。"),
+			},
+		},
+	})
+	llm := newFakeLLM(t, func(system, user string) string {
+		switch {
+		case strings.Contains(system, "检索规划器"):
+			return `{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 后悔 踩坑","AMD Radeon 显卡 缺点 真实体验"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 后悔 踩坑","英伟达 NVIDIA RTX 显卡 缺点 真实体验"]}],"global_query":"显卡 后悔 吐槽 避雷 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["主要玩什么","电源够不够"]}`
+		case strings.Contains(system, "立场判定器"):
+			return stanceGateJSON(user)
+		case strings.Contains(system, "证据生成器"):
+			if strings.Contains(user, "增量补搜任务") {
+				return gapGenerationJSON(user)
+			}
+			return v04GenerationJSON(user)
+		case strings.Contains(system, "语义核验器"):
+			return v04VerifierJSON(user)
+		default:
+			return defaultLLMReply(system, user)
+		}
+	})
+	svc := newService(t, newFakeStore(), cache, llm, newZhihuClient(t, zhihuFake, cache))
+	emit, captured := captureEvents()
+	result, err := svc.Search(context.Background(), testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", emit)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	if !result.Verification.GapSearchUsed {
+		t.Fatalf("gap round added N卡 evidence but did not report gap_search_used: %+v", result.Verification)
+	}
+	if len(result.Verification.GapQueries) != 2 || result.Verification.GapCalls != 2 {
+		t.Fatalf("gap stats = %+v, want 2 queries / 2 calls", result.Verification)
+	}
+	perOption := map[string]int{}
+	for _, card := range result.Evidence {
+		perOption[card.Option]++
+	}
+	if perOption["A卡"] == 0 || perOption["N卡"] == 0 {
+		t.Fatalf("final cards per option = %+v, want both sides present", perOption)
+	}
+	// One batch for the first pass plus one batch for the new G1_ sentences.
+	if got := stanceCallCount(llm); got != 2 {
+		t.Fatalf("stance gate calls = %d, want exactly 2 (first pass + one gap batch)", got)
+	}
+	gapGateSurfaced := false
+	for _, stage := range captured.stages {
+		if stage.Stage == "verify" && stage.Status == "running" && strings.Contains(stage.Detail, "语义闸门判定") {
+			gapGateSurfaced = true
+		}
+	}
+	if !gapGateSurfaced {
+		t.Fatalf("gap gate stats were not surfaced in a stage detail: %+v", captured.stages)
 	}
 }
 
@@ -525,7 +547,7 @@ func TestEvidenceIDsCappedAtTwoEverywhere(t *testing.T) {
 		ID: "p1", Title: "维护成本", Detail: "原句提到维修、清理和耗材都要花钱。", EvidenceIDs: []string{"P1_S1", "P1_S2", "P1_S3", "P1_S4"},
 		SupportReason: "原句", UserMatch: "hit", MatchReason: "你说过怕维护",
 	}}}
-	cards, points, _, _, _, _ := finalizeBuild(plan, raw, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
+	cards, points, _, _, _ := finalizeBuild(plan, raw, pool, time.Now(), model.VerificationStats{})
 	if len(cards) != 2 || len(points) != 1 || len(points[0].EvidenceIDs) > 2 || len(points[0].Citations) > 2 {
 		t.Fatalf("finalize cards/points = %d/%d ids=%v citations=%v, want 2/1 with <=2", len(cards), len(points), points[0].EvidenceIDs, points[0].Citations)
 	}
@@ -540,7 +562,7 @@ func TestSearchCacheKeySeparatesPlanQueries(t *testing.T) {
 	if keyA == keyB {
 		t.Fatal("cache key must change when the planned queries change")
 	}
-	if !strings.Contains(keyA, "engine:search:v9:") {
+	if !strings.Contains(keyA, "engine:search:v10:") {
 		t.Fatalf("cache key version not bumped: %q", keyA)
 	}
 }
@@ -563,7 +585,7 @@ func TestFinalizeBuildHasNoOrphanCards(t *testing.T) {
 		})
 	}
 	pool := search.BuildAtomicPool(candidates)
-	cards, finalPoints, _, optionRegrets, _, buildStats := finalizeBuild(plan, level1Result{Points: points}, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
+	cards, finalPoints, optionRegrets, _, buildStats := finalizeBuild(plan, level1Result{Points: points}, pool, time.Now(), model.VerificationStats{})
 	if buildStats.DroppedPoints == 0 {
 		t.Errorf("dropped points not reported when >6 compare points are truncated")
 	}
@@ -601,6 +623,9 @@ func TestFinalizeBuildHasNoOrphanCards(t *testing.T) {
 }
 
 func TestGenerationPayloadNormalizesRealModelSchema(t *testing.T) {
+	// A real v0.4-era model reply still carries a grouped cost block; the v0.5
+	// payload has no cost field, so encoding/json ignores it and only the point
+	// is normalized. Legacy `points` is still accepted as an alias.
 	raw := `{
 		"regret_points":[{"id":"p1","option":"A卡（AMD Radeon 显卡）","title":"驱动折腾","detail":"A卡更新驱动后黑屏，折腾了两天。","evidence_ids":["P1_S1"],"support_reason":"原句描述了驱动翻车。","user_match":"hit","match_reason":"你怕掉驱动"}],
 		"costs":[{"option":"A卡（AMD Radeon 显卡）","money":"暂未查到公开实例，需自行核实","time":"暂未查到公开实例，需自行核实","effort":"暂未查到公开实例，需自行核实"}]
@@ -609,13 +634,15 @@ func TestGenerationPayloadNormalizesRealModelSchema(t *testing.T) {
 	if err := decodeJSONObject(raw, &payload); err != nil {
 		t.Fatalf("decode payload: %v", err)
 	}
-	if len(payload.Points) != 1 || len(payload.Costs) != 3 {
-		t.Fatalf("points/costs = %d/%d, want 1/3 grouped-cost rows: %+v", len(payload.Points), len(payload.Costs), payload.Costs)
+	if len(payload.Points) != 1 {
+		t.Fatalf("points = %d, want 1: %+v", len(payload.Points), payload.Points)
 	}
-	for _, cost := range payload.Costs {
-		if cost.Option != "A卡（AMD Radeon 显卡）" || (cost.Kind != "money" && cost.Kind != "time" && cost.Kind != "effort") {
-			t.Fatalf("grouped cost not normalized into a flat row: %+v", cost)
-		}
+	legacy := generationPayload{}
+	if err := decodeJSONObject(`{"points":[{"id":"p1","title":"旧别名","detail":"旧别名细节够八个汉字。"}]}`, &legacy); err != nil {
+		t.Fatalf("decode legacy points alias: %v", err)
+	}
+	if len(legacy.LegacyPoints) != 1 {
+		t.Fatalf("legacy points alias not decoded: %+v", legacy)
 	}
 	plan := v04TestComparePlan()
 	pool := search.BuildAtomicPool([]search.Candidate{{
@@ -626,14 +653,6 @@ func TestGenerationPayloadNormalizesRealModelSchema(t *testing.T) {
 	level1 := level1Filter(payload, plan, pool)
 	if len(level1.Points) != 1 || level1.Points[0].Option != "A卡" {
 		t.Fatalf("expanded option label not normalized: %+v", level1.Points)
-	}
-	if len(level1.Costs) != 3 {
-		t.Fatalf("honest grouped costs = %d, want 3: %+v", len(level1.Costs), level1.Costs)
-	}
-	for _, cost := range level1.Costs {
-		if cost.Option != "A卡" {
-			t.Errorf("cost option = %q, want A卡", cost.Option)
-		}
 	}
 }
 
@@ -689,60 +708,6 @@ func TestVerifierCaveatDowngradesOverclaimToExactQuote(t *testing.T) {
 	}
 }
 
-func TestBackfillCostsLinksAcceptedPointEvidence(t *testing.T) {
-	plan := v04TestComparePlan()
-	pool := search.BuildAtomicPool([]search.Candidate{
-		{ContentID: "a", Option: "A卡", Title: "A卡成本记录", URL: "https://example.test/a", SourceKind: "zhihu_argument", FromZhihu: true,
-			Sentences: []search.SplitSentence{
-				{ID: "S1", Text: "A卡用了半年，二手折价一半，维修还花了钱。"},
-				{ID: "S2", Text: "折腾了两天，每天都要排查驱动，时间成本不低。"},
-			}},
-		{ContentID: "n", Option: "N卡", Title: "N卡价格记录", URL: "https://example.test/n", SourceKind: "zhihu_argument", FromZhihu: true,
-			Sentences: []search.SplitSentence{{ID: "S1", Text: "N卡价格普遍很贵，同价位显存还更小。"}}},
-	})
-	accepted := level1Result{Points: []generatedPoint{
-		{ID: "p1", Option: "A卡", Title: "折价与维修", Detail: "原句提到折价和维修。", EvidenceIDs: []string{"P1_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "你怕超支"},
-		{ID: "p2", Option: "A卡", Title: "排查时间", Detail: "原句提到每天排查。", EvidenceIDs: []string{"P1_S2"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "你怕折腾"},
-		{ID: "p3", Option: "N卡", Title: "价格更贵", Detail: "原句提到价格贵。", EvidenceIDs: []string{"P2_S1"}, SupportReason: "原句", UserMatch: "uncertain", MatchReason: "没回答预算"},
-	}}
-	filled := backfillCosts(plan, accepted, search.AtomicByID(pool))
-	for _, kind := range []string{"money", "time", "effort"} {
-		if !hasCostBucket(filled.Costs, "A卡", kind) {
-			t.Errorf("A卡 %s cost not backfilled: %+v", kind, filled.Costs)
-		}
-	}
-	if !hasCostBucket(filled.Costs, "N卡", "money") {
-		t.Errorf("N卡 money cost not backfilled: %+v", filled.Costs)
-	}
-	if hasCostBucket(filled.Costs, "N卡", "time") || hasCostBucket(filled.Costs, "N卡", "effort") {
-		t.Errorf("N卡 time/effort has no marker and must stay unsourced: %+v", filled.Costs)
-	}
-	for _, cost := range filled.Costs {
-		if len(cost.EvidenceIDs) == 0 {
-			continue
-		}
-		if !strings.Contains(cost.Value, "有用户提到") || !strings.Contains(cost.Value, "需自行核实") {
-			t.Errorf("backfilled value not conservative: %q", cost.Value)
-		}
-		if cost.SupportReason == "" || cost.MatchReason == "" || cost.UserMatch == "" {
-			t.Errorf("backfilled cost missing companion fields: %+v", cost)
-		}
-	}
-	_, _, _, optionRegrets, _, _ := finalizeBuild(plan, filled, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
-	for _, option := range optionRegrets {
-		cost := option.RegretCost
-		for name, value := range map[string]string{"money": cost.Money, "time": cost.Time, "effort": cost.Effort} {
-			link := map[string]*model.CostEvidence{"money": cost.MoneyEvidence, "time": cost.TimeEvidence, "effort": cost.EffortEvidence}[name]
-			if value == "暂未查到公开实例，需自行核实" {
-				continue
-			}
-			if link == nil || len(link.EvidenceIDs) == 0 {
-				t.Errorf("%s %s value %q has no evidence link", option.Option.Label, name, value)
-			}
-		}
-	}
-}
-
 func TestFinalizeBuildDropsEvidenceIDsMissingFromPool(t *testing.T) {
 	plan := QueryPlan{Mode: "buy_or_not", CoreEntity: "扫地机器人"}
 	pool := search.BuildAtomicPool([]search.Candidate{{
@@ -766,7 +731,7 @@ func TestFinalizeBuildDropsEvidenceIDsMissingFromPool(t *testing.T) {
 			SupportReason: "原句", UserMatch: "uncertain", MatchReason: "占位",
 		},
 	}}
-	cards, points, _, _, _, stats := finalizeBuild(plan, raw, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
+	cards, points, _, _, stats := finalizeBuild(plan, raw, pool, time.Now(), model.VerificationStats{})
 	if len(cards) != 1 || len(points) != 1 {
 		t.Fatalf("cards/points = %d/%d, want 1/1 and no orphan: cards=%+v points=%+v", len(cards), len(points), cards, points)
 	}
@@ -782,16 +747,6 @@ func TestFinalizeBuildDropsEvidenceIDsMissingFromPool(t *testing.T) {
 }
 
 func TestEmitGapAppendRefreshesFullLists(t *testing.T) {
-	first := model.SearchResult{
-		Evidence: []model.EvidenceCard{
-			{N: 1, EvidenceID: "P1_S1", Title: "旧卡片"},
-			{N: 2, EvidenceID: "P1_S2", Title: "会被重排的卡片"},
-		},
-		RegretPoints: []model.RegretPoint{
-			{ID: "p1", Title: "第一轮结论"},
-			{ID: "p2", Title: "第一轮会被收窄的结论"},
-		},
-	}
 	final := model.SearchResult{
 		Evidence: []model.EvidenceCard{
 			{N: 1, EvidenceID: "P1_S1", Title: "旧卡片"},
@@ -805,7 +760,7 @@ func TestEmitGapAppendRefreshesFullLists(t *testing.T) {
 		},
 	}
 	events := map[string]any{}
-	emitGapAppend(func(event string, data any) { events[event] = data }, first, final)
+	emitGapAppend(func(event string, data any) { events[event] = data }, final)
 
 	evidence, ok := events["evidence_append"].(evidenceAppendEvent)
 	if !ok || !evidence.Replace {
@@ -842,7 +797,7 @@ func TestFinalizeBuildCapsCompareOptionAtThree(t *testing.T) {
 		{ID: "n2", Option: "N卡", Title: "接口", Detail: "N卡电源接口要换。", EvidenceIDs: []string{"P6_S1"}, SupportReason: "原句", UserMatch: "hit", MatchReason: "你电源旧"},
 	}
 	pool := search.BuildAtomicPool(candidates)
-	_, finalPoints, _, _, _, stats := finalizeBuild(plan, level1Result{Points: points}, pool, model.DatasetStats{}, time.Now(), model.VerificationStats{})
+	_, finalPoints, _, _, stats := finalizeBuild(plan, level1Result{Points: points}, pool, time.Now(), model.VerificationStats{})
 	counts := map[string]int{}
 	for _, point := range finalPoints {
 		counts[point.Option]++

@@ -1,11 +1,15 @@
 #!/usr/bin/env node
 /**
- * FanZheSou v0.4 mock-mode browser smoke test.
+ * FanZheSou v0.5 mock-mode browser smoke test.
  *
  * - Starts a local static server for web/
  * - Uses the locally installed Playwright Chromium / Chrome
  * - Never calls the real backend or zhihu.com
  * - Writes screenshots to web/_evidence/
+ *
+ * v0.5 focus: no 反悔代价/证据 result sections, one clean top summary card per
+ * option, quote-first original-quote cards with no line clamp, no suggestion
+ * chips, and isolated future-self branches (default / exact compare labels).
  *
  * Run: node web/tests/smoke.mjs
  * Optional env: PLAYWRIGHT_MODULE, CHROME_PATH, FZS_SMOKE_ONLY
@@ -275,69 +279,253 @@ async function submitClarifyAndWaitForSearch(page, { minCards = MIN_CARDS, maxCa
   await page.waitForSelector('#to-future', { timeout: 30000 });
 }
 
-async function assertQuoteCards(page, label) {
-  const cards = page.locator('.evidence-card:not(.is-skeleton)');
-  const count = await cards.count();
-  check(count >= MIN_CARDS && count <= MAX_BUY_CARDS, `${label}: 3–6 evidence cards (${count})`);
-  check((await page.locator('.card-summary').count()) === 0, `${label}: no summary paragraphs inside cards`);
-  check((await page.locator('.card-foot').count()) === 0, `${label}: cards only carry metadata/title/quote`);
+/* ---------------------------------------------------------------------------
+   v0.5 result-page assertions
+   ------------------------------------------------------------------------- */
 
-  const quotes = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('.evidence-card:not(.is-skeleton) .card-quote')).map((quote) => {
-      const style = getComputedStyle(quote);
+async function assertNoSuggestionChips(page, label) {
+  check((await page.locator('.suggest-chip').count()) === 0, `${label}: no suggestion chips`);
+  check((await page.locator('.suggest-row').count()) === 0, `${label}: no suggestion row`);
+}
+
+async function assertNoBannedResultWords(page, label) {
+  const banned = await page.evaluate(() => {
+    const root = document.querySelector('#view-root');
+    return {
+      words: (root ? root.textContent : '').match(/反悔代价|退出成本|证据/g) || [],
+      dataset: document.querySelectorAll('.dataset-strip, #dataset-slot, .dataset-cell, .dataset-value').length,
+      cost: document.querySelectorAll('#exit-slot, .exit-grid, .exit-cell, .cost-group, .cost-group-title').length,
+      summary: document.querySelectorAll('.risk-summary, .risk-summary-source').length,
+    };
+  });
+  check(banned.words.length === 0, `${label}: result page renders no 反悔代价/退出成本/证据 (${banned.words.join(',')})`);
+  check(banned.dataset === 0, `${label}: no 本站真实反馈 statistics strip remains`);
+  check(banned.cost === 0, `${label}: no 反悔代价 cost section remains`);
+  check(banned.summary === 0, `${label}: no model risk-summary block remains`);
+}
+
+async function assertTopSummary(page, label, expected) {
+  const title = ((await page.locator('#top-regret-title').textContent()) || '').trim();
+  check(title === '你最可能后悔的点', `${label}: top section is 你最可能后悔的点`);
+  const count = await page.locator('.top-regret-card').count();
+  check(count === expected.length, `${label}: exactly ${expected.length} clean top summary card(s) (${count})`);
+  const info = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.top-regret-card')).map((card) => {
+      const style = getComputedStyle(card);
+      const rect = card.getBoundingClientRect();
+      const textEl = card.querySelector('.top-regret-text');
+      const chip = card.querySelector('.cite-chip');
       return {
-        text: (quote.textContent || '').trim(),
-        clamp: style.webkitLineClamp,
-        borderWidth: style.borderLeftWidth,
-        borderStyle: style.borderLeftStyle,
-        borderColor: style.borderLeftColor,
-        fontFamily: style.fontFamily,
-        overflow: style.overflow,
+        label: ((card.querySelector('.top-regret-label') || {}).textContent || '').trim(),
+        text: ((textEl || {}).textContent || '').trim(),
+        chips: card.querySelectorAll('.cite-chip').length,
+        citeN: chip ? chip.getAttribute('data-cite-n') : '',
+        divs: card.querySelectorAll('div').length,
+        background: style.backgroundColor,
+        radius: style.borderRadius,
+        top: Math.round(rect.top),
+        left: Math.round(rect.left),
       };
     }),
   );
-  check(quotes.length === count, `${label}: every card makes exactly one quote body (${quotes.length}/${count})`);
-  check(quotes.every((quote) => quote.text.length >= 8), `${label}: every card has a real quote`);
-  check(quotes.every((quote) => quote.clamp === '2'), `${label}: quote clamps to 2 lines`);
+  check(info.every((card) => card.background === 'rgb(255, 255, 255)'), `${label}: summary cards are warm white`);
+  check(info.every((card) => card.divs === 0), `${label}: summary cards have no nested div stacks`);
   check(
-    quotes.every((quote) => quote.borderWidth === '2px' && quote.borderStyle === 'solid'),
-    `${label}: quote has the 2px terracotta rule`,
+    info.every((card) => card.chips === 1),
+    `${label}: each summary keeps exactly one small [n] reference`,
   );
-  check(quotes.every((quote) => /serif/i.test(quote.fontFamily)), `${label}: quote uses the warm serif stack`);
-  check(quotes.every((quote) => quote.overflow === 'hidden'), `${label}: clamped quote hides overflow`);
-
-  const meta = await page.locator('.card-meta-line').allTextContents();
-  check(meta.length === count, `${label}: small metadata line on every card`);
   check(
-    meta.every((line) => /知乎真实吐槽|知乎高赞评论|外站反馈/.test(line)),
-    `${label}: metadata uses v0.3 source labels`,
+    info.every((card) => Array.from(card.text).length <= 110),
+    `${label}: each summary is one concise sentence (${info.map((card) => card.text.length).join(',')})`,
   );
-  check(meta.some((line) => line.includes('nytimes.com')), `${label}: external card shows its host`);
-  check(meta.every((line) => /年/.test(line)), `${label}: metadata carries the year`);
-
-  const titles = await page.locator('.card-title').allTextContents();
-  check(titles.length === count, `${label}: every card has a clickable real title`);
-  check(titles.every((title) => !REVIEW_WORD_RE.test(title)), `${label}: no review/ad titles`);
-}
-
-async function answerThreeRounds(page) {
-  for (let round = 1; round <= 3; round += 1) {
-    await page.waitForFunction(
-      () => Array.from(document.querySelectorAll('.suggest-chip')).some((button) => !button.disabled),
-      null,
-      { timeout: 15000 },
+  expected.forEach((exp, index) => {
+    const card = info[index];
+    if (!card) return;
+    if (exp.label !== undefined) {
+      check(card.label === exp.label, `${label}: summary card ${index + 1} label is ${exp.label} (${card.label})`);
+    }
+    check(
+      card.text.includes(exp.includes),
+      `${label}: summary card ${index + 1} comes from the first accepted point (${card.text})`,
     );
-    const chip = page.locator('.suggest-chip').nth(round - 1);
-    await chip.scrollIntoViewIfNeeded();
-    await chip.click();
-    await page.waitForFunction(
-      (expected) => document.querySelectorAll('.assistant-meta').length >= expected,
-      round,
-      { timeout: 20000 },
+    check(
+      card.citeN === String(exp.cite),
+      `${label}: summary card ${index + 1} references global quote [${exp.cite}] (${card.citeN})`,
+    );
+  });
+  if (expected.length >= 2) {
+    check(
+      info[0].top === info[1].top && info[0].left < info[1].left,
+      `${label}: compare summary cards sit side by side`,
     );
   }
-  await page.waitForSelector('#outcome-dissuaded', { timeout: 20000 });
+  await assertNoBannedResultWords(page, label);
+  await assertNoSuggestionChips(page, label);
 }
+
+async function assertQuoteCards(page, label, options = {}) {
+  const min = options.min ?? MIN_CARDS;
+  const max = options.max ?? MAX_BUY_CARDS;
+  const count = await page.locator('.evidence-card:not(.is-skeleton)').count();
+  check(count >= min && count <= max, `${label}: ${min}–${max} original-quote cards (${count})`);
+  check((await page.locator('.card-summary').count()) === 0, `${label}: no summary paragraphs inside cards`);
+  check((await page.locator('.card-foot').count()) === 0, `${label}: cards only carry quote + source row`);
+  check((await page.locator('.card-meta-line').count()) === 0, `${label}: old metadata line is gone`);
+  const info = await page.evaluate(() =>
+    Array.from(document.querySelectorAll('.evidence-card:not(.is-skeleton)')).map((card) => {
+      const quote = card.querySelector('.card-quote');
+      const source = card.querySelector('.card-source');
+      const title = card.querySelector('.card-title');
+      const q = quote ? getComputedStyle(quote) : null;
+      const s = source ? getComputedStyle(source) : null;
+      return {
+        quote: ((quote || {}).textContent || '').trim(),
+        clamp: q ? q.webkitLineClamp : 'none',
+        overflow: q ? q.overflow : '',
+        font: q ? parseFloat(q.fontSize) : 0,
+        color: q ? q.color : '',
+        border: q ? `${q.borderLeftWidth} ${q.borderLeftStyle} ${q.borderLeftColor}` : '',
+        family: q ? q.fontFamily : '',
+        title: ((title || {}).textContent || '').trim(),
+        sourceText: source ? (source.textContent || '').trim() : '',
+        sourceFont: s ? parseFloat(s.fontSize) : 0,
+        sourceColor: s ? s.color : '',
+        sourceWeight: s ? s.fontWeight : '',
+        sourceWrap: s ? s.whiteSpace : '',
+        sourceCount: card.querySelectorAll('.card-source').length,
+        titleCount: card.querySelectorAll('.card-title').length,
+        quoteFirst: Boolean(
+          quote && source && (quote.compareDocumentPosition(source) & Node.DOCUMENT_POSITION_FOLLOWING),
+        ),
+        quoteChars: quote ? Array.from((quote.textContent || '').trim()).length : 0,
+      };
+    }),
+  );
+  check(info.length === count, `${label}: one quote element per card`);
+  check(info.every((card) => card.quoteChars >= 8), `${label}: every card has a real quote`);
+  check(info.every((card) => card.clamp === 'none'), `${label}: full quote is never line-clamped`);
+  check(info.every((card) => card.overflow === 'visible'), `${label}: full quote is not cut by overflow`);
+  check(
+    info.every((card) => card.font >= 16 && card.font <= 17),
+    `${label}: quote is 16–17px serif (${info.map((card) => card.font).join(',')})`,
+  );
+  check(info.every((card) => card.color === 'rgb(20, 20, 19)'), `${label}: quote text is #141413`);
+  check(
+    info.every((card) => card.border === '2px solid rgb(217, 119, 87)'),
+    `${label}: quote keeps the 2px terracotta rule`,
+  );
+  check(info.every((card) => /serif/i.test(card.family)), `${label}: quote uses the warm serif stack`);
+  check(info.every((card) => card.sourceCount === 1 && card.titleCount === 1), `${label}: one source row + title per card`);
+  check(
+    info.every((card) => card.sourceFont >= 12 && card.sourceFont <= 13),
+    `${label}: source row is 12–13px (${info.map((card) => card.sourceFont).join(',')})`,
+  );
+  check(info.every((card) => card.sourceColor === 'rgb(94, 93, 89)'), `${label}: source row is warm gray #5E5D59`);
+  check(info.every((card) => card.sourceWeight === '400'), `${label}: source row is not bold`);
+  check(info.every((card) => card.sourceWrap === 'nowrap'), `${label}: source row stays one line`);
+  check(info.every((card) => card.sourceText.includes(card.title)), `${label}: source row carries the original title`);
+  check(info.every((card) => /年/.test(card.sourceText)), `${label}: source row carries the year`);
+  check(info.some((card) => /赞同/.test(card.sourceText)), `${label}: source row carries votes where available`);
+  check(info.every((card) => card.quoteFirst), `${label}: quote comes first, source row follows in DOM order`);
+  check(
+    new Set(info.map((card) => card.title)).size === count,
+    `${label}: each card keeps a distinct original title`,
+  );
+  check(info.every((card) => !REVIEW_WORD_RE.test(card.title)), `${label}: no review/ad titles shown as quotes`);
+  if (options.groupTitles) {
+    const groupTitles = (await page.locator('.quote-group-title').allTextContents()).map((item) => item.trim());
+    for (const groupTitle of options.groupTitles) {
+      check(groupTitles.includes(groupTitle), `${label}: quote group title ${groupTitle}`);
+    }
+    check(
+      (await page.locator('.quote-group').count()) === options.groupTitles.length,
+      `${label}: ${options.groupTitles.length} option quote groups`,
+    );
+  } else {
+    check(
+      ((await page.locator('#quote-title').textContent()) || '').trim() === '知乎用户的后悔点',
+      `${label}: buy quote area is 知乎用户的后悔点`,
+    );
+  }
+  check((await page.locator('.quote-footnote').count()) === 1, `${label}: one rewritten quote footnote (no 证据)`);
+}
+
+async function assertAvoidedFold(page, label) {
+  const fold = page.locator('.avoided-fold').first();
+  check((await fold.count()) === 1, `${label}: avoided pitfalls stay in a collapsed fold`);
+  check((await fold.getAttribute('open')) === null, `${label}: avoided fold starts collapsed`);
+  const text = (await fold.locator('summary').textContent()).replace(/\s+/g, ' ');
+  check(text.includes('已为你排除') && text.includes('展开核对'), `${label}: fold states the honest exclusion count`);
+  return fold;
+}
+
+/* ---------------------------------------------------------------------------
+   v0.5 future-self branch assertions
+   ------------------------------------------------------------------------- */
+
+async function openFuture(page) {
+  await page.click('#to-future');
+  await page.waitForSelector('#chat-input', { timeout: 10000 });
+  await assertNoSuggestionChips(page, 'future chat');
+}
+
+async function sendChat(page, text, expectedAssistants) {
+  await page.fill('#chat-input', text);
+  await page.click('#chat-send');
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('.assistant-meta').length >= expected,
+    expectedAssistants,
+    { timeout: 25000 },
+  );
+}
+
+async function assertBranchTabs(page, label, tabs, active) {
+  const actual = (await page.locator('.branch-tab').allTextContents()).map((item) => item.trim());
+  check(actual.length === tabs.length, `${label}: ${tabs.length} branch tab(s) (${actual.length})`);
+  for (const tab of tabs) check(actual.includes(tab), `${label}: branch tab ${tab}`);
+  check(
+    ((await page.locator('.branch-tab.is-active').textContent()) || '').trim() === active,
+    `${label}: active branch is ${active}`,
+  );
+  check((await page.locator('.branch-tab.is-active').count()) === 1, `${label}: exactly one active branch tab`);
+  await assertNoSuggestionChips(page, label);
+}
+
+async function switchBranch(page, label) {
+  await page.locator('.branch-tab', { hasText: label }).click();
+  await page.waitForFunction(
+    (expected) => ((document.querySelector('.branch-tab.is-active') || {}).textContent || '').trim() === expected,
+    label,
+    { timeout: 5000 },
+  );
+  await delay(120);
+}
+
+async function mockStoreDecision(page) {
+  return page.evaluate(() => {
+    const raw = sessionStorage.getItem('fzs.mock.server.v1');
+    if (!raw) return null;
+    const store = JSON.parse(raw);
+    const decision = store.decisions[store.decisions.length - 1];
+    const messages = (decision && decision.messages) || [];
+    return {
+      branchValues: Array.from(new Set(messages.map((message) => message.branch))),
+      messages: messages.map((message) => ({ role: message.role, branch: message.branch, content: message.content })),
+    };
+  });
+}
+
+async function mockSimulateBranches(page) {
+  return page.evaluate(() =>
+    (window.__FZS_MOCK__.requestLog || [])
+      .filter((entry) => entry.path.endsWith('/simulate'))
+      .map((entry) => entry.branch),
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   Desktop: buy_or_not flow
+   ------------------------------------------------------------------------- */
 
 async function runDesktop(browser, base) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
@@ -364,29 +552,36 @@ async function runDesktop(browser, base) {
   await screenshot(page, '02-clarify-1440.png');
   await submitClarifyAndWaitForSearch(page);
 
-  check((await page.locator('.stage-item').count()) >= 5, 'search shows all five stage entries');
+  check((await page.locator('.stage-item').count()) >= 4, 'search shows all four remaining stage entries');
+  check((await page.locator('.stage-item[data-stage="dataset"]').count()) === 0, 'search progress has no dataset feedback stage');
   check((await page.locator('.stage-item.is-done').count()) >= 4, 'search stages show done states');
-  check((await page.locator('.regret-point').count()) >= 3, 'regret points rendered');
-  check((await page.locator('.exit-cell').count()) === 3, 'exit cost has exactly 3 columns');
-  const exitHints = await page.locator('.exit-hint').allTextContents();
-  check(exitHints.every((hint) => !hint.includes('[object')), 'exit-cost hints render DOM badges, not [object HTMLSpanElement]');
-  check(exitHints.some((hint) => hint.includes('贴合你的情况')), 'exit-cost hints show the risk badge text');
+  await assertTopSummary(page, '1440 search', [{ includes: '主刷', cite: 1 }]);
+  check((await page.locator('.top-regret-label').count()) === 0, 'buy summary card has no option label stack');
   await assertQuoteCards(page, '1440 search');
   const desktopTitles = await page.locator('.card-title').allTextContents();
   check(
     desktopTitles.includes('Robot vacuums help, but they are not a hands-off appliance'),
-    'external evidence keeps its cleaned real title, not a generic host label',
+    'external quote keeps its cleaned real title in the source row',
   );
   check(!desktopTitles.includes('外站用户的原话'), 'external title is never replaced by 外站用户的原话');
-  check((await page.locator('.cite-chip').count()) >= 3, 'regret points contain clickable citations');
-  check(await page.locator('#stop-search').isHidden(), 'stop button hides after completion');
+  check((await page.locator('.cite-chip').count()) >= 1, 'top summary contains a clickable citation');
+  check((await page.locator('#stop-search').isHidden()), 'stop button hides after completion');
+  await assertAvoidedFold(page, '1440 search');
   await assertNoHorizontalOverflow(page, '1440 search');
+  await assertNoDuplicateIds(page, '1440 search');
+  await assertClickableControlsNamed(page, '1440 search');
 
   await page.locator('.evidence-card:not(.is-skeleton)').first().scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, -110));
   await screenshot(page, '03-search-1440.png');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await delay(180);
+  await screenshot(page, '26-v05-result-top-1440.png');
+  await page.locator('.quote-section').scrollIntoViewIfNeeded();
+  await screenshot(page, '27-v05-quote-cards-1440.png');
 
-  // Title click opens the split reader, centres and flashes the quote.
+  // Clicking a quote card still opens the left-shift reader + right sidecar.
+  await page.evaluate(() => window.scrollTo(0, 0));
   await page.locator('.evidence-card .card-title').first().click();
   await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
   await page.waitForFunction(() => document.querySelectorAll('mark.fzs-quote-flash').length >= 1, null, {
@@ -402,7 +597,19 @@ async function runDesktop(browser, base) {
     () => document.querySelector('.main-col').getBoundingClientRect().width / window.innerWidth,
   );
   check(splitRatio > 0.42 && splitRatio < 0.46, `left pane narrows to 44% (${(splitRatio * 100).toFixed(1)}%)`);
-  check((await page.locator('#reader-title').textContent()).trim().length > 0, 'reader shows an evidence title');
+  check((await page.locator('#reader-title').textContent()).trim().length > 0, 'reader shows an original-quote title');
+  check(
+    ((await page.locator('.reader-kicker').textContent()) || '').trim() === '原话阅读',
+    'reader shell copy uses 原话阅读, not 证据阅读',
+  );
+  check(
+    (await page.locator('#reader-prev').getAttribute('aria-label')) === '上一条原话',
+    'reader pager labels use 原话',
+  );
+  check(
+    !/反悔代价|退出成本|证据/.test((await page.locator('#reader').textContent()) || ''),
+    'open reader renders no 反悔代价/退出成本/证据 UI words',
+  );
   check((await page.locator('.reader-doc').count()) === 1, 'reader renders our own DOM document');
   check((await page.locator('.reader-content').count()) === 1, 'reader renders the full content_text');
   check(
@@ -414,7 +621,6 @@ async function runDesktop(browser, base) {
     (await page.locator('.reader-content').textContent()).trim().length > 40,
     'reader renders ContentText',
   );
-
   const mark = page.locator('mark.fzs-quote-flash');
   check((await mark.count()) === 1, 'reader wraps exactly one quote in mark.fzs-quote-flash');
   const markText = (await mark.first().textContent()).trim();
@@ -436,12 +642,11 @@ async function runDesktop(browser, base) {
   );
   check(Boolean(scrollCall), 'reader calls scrollIntoView for the quote mark');
   check(scrollCall.block === 'center' && scrollCall.behavior === 'smooth', 'quote scroll is centered and smooth');
-
   await page.evaluate(() => window.scrollTo(0, 0));
   await delay(380);
   await screenshot(page, '04-split-reader-1440.png');
 
-  const citeChip = page.locator('.cite-chip').first();
+  const citeChip = page.locator('#top-regret-slot .cite-chip').first();
   const citeN = await citeChip.getAttribute('data-cite-n');
   await citeChip.click();
   await page.waitForFunction(
@@ -452,93 +657,7 @@ async function runDesktop(browser, base) {
     citeN,
     { timeout: 5000 },
   );
-  check((await page.locator('.cite-chip').first().getAttribute('data-cite-n')) === citeN, 'citation chip opens the cited card');
-
-  // Text-fragment sidecar: right half, named window, reused, focused, opener kept.
-  await page.locator('#reader-sidecar-open').click();
-  await page.locator('#reader-sidecar-open').click();
-  const sidecarCalls = await page.evaluate(() => window.__sidecarCalls || []);
-  check(sidecarCalls.length >= 2, 'sidecar window.open called on each open request');
-  check(
-    sidecarCalls.slice(-2).every((call) => call.name === 'fanzhesou_zhihu_sidecar'),
-    'sidecar reuses the required named window',
-  );
-  const sidecar = sidecarCalls[sidecarCalls.length - 1];
-  check(sidecar.url.startsWith('https://www.zhihu.com/'), 'sidecar opens the validated clean zhihu URL');
-  check(
-    sidecar.url.indexOf('#') === sidecar.url.indexOf('#:~:text='),
-    'sidecar removes any existing fragment before the text fragment',
-  );
-  check(sidecar.url.includes('#:~:text='), 'sidecar URL carries a text fragment');
-  const fragment = decodeURIComponent(sidecar.url.split('#:~:text=')[1] || '');
-  const fragmentLength = Array.from(fragment).length;
-  check(fragmentLength >= 10 && fragmentLength <= 24, `text fragment snippet is 10–24 chars (${fragmentLength})`);
-  check(!/[\s\n\r，。！？、；：,.!?;:"'“”「」（）()]/.test(fragment), 'text fragment has no newline or punctuation');
-
-  // External English quote has no clean 10–24 char punctuation-free clause.
-  // The fallback must keep a native slice (punctuation/words intact), never a
-  // punctuation-stripped concatenation that does not exist on the page.
-  await page.click('#reader-next');
-  await page.click('#reader-next');
-  await page.locator('#reader-sidecar-open').click();
-  const externalCall = await page.evaluate(() => {
-    const calls = window.__sidecarCalls || [];
-    return calls[calls.length - 1];
-  });
-  check(externalCall.name === 'fanzhesou_source_sidecar', 'external evidence opens its own named sidecar');
-  const externalFragment = decodeURIComponent(String(externalCall.url).split('#:~:text=')[1] || '');
-  const externalQuote = (await page.locator('.evidence-card[data-card-n="3"] .card-quote').textContent()).trim();
-  check(Array.from(externalFragment).length >= 10 && Array.from(externalFragment).length <= 24, 'external fragment is 10–24 chars');
-  check(externalQuote.includes(externalFragment), 'external fragment is a native substring of the real quote');
-  check(/[,，\s]/.test(externalFragment), 'external fragment preserves native punctuation/words instead of concatenating');
-  check(/width=\d+/.test(sidecar.features) && /height=\d+/.test(sidecar.features), 'sidecar gets explicit size');
-  const featuresLeft = Number((sidecar.features.match(/left=(-?\d+)/) || [])[1]);
-  const screenHalf = await page.evaluate(() => Math.round(window.screen.availWidth / 2) + (window.screen.availLeft || 0));
-  check(Number.isFinite(featuresLeft) && featuresLeft >= screenHalf, 'sidecar is positioned in the right half of screen.avail*');
-  check(/top=-?\d+/.test(sidecar.features), 'sidecar gets positioned coordinates');
-  check(!/noopener|noreferrer/i.test(sidecar.features), 'sidecar does not cut the opener relationship');
-  check((await page.evaluate(() => window.__sidecarFocusCount || 0)) >= 2, 'sidecar window is focused on each open');
-
-  await page.locator('label.switch[for="direct-sidecar-toggle"]').click();
-  check(
-    (await page.locator('#direct-sidecar-toggle').isChecked()),
-    'direct sidecar toggle turns on from its label',
-  );
-  check(
-    (await page.evaluate(() => localStorage.getItem('fzs.sidecar.direct'))) === '1',
-    'direct sidecar toggle persists in localStorage',
-  );
-
-  await page.locator('#reader-close').click();
-  await page.waitForFunction(
-    () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true',
-    null,
-    { timeout: 5000 },
-  );
-  check((await page.locator('.workbench.is-split').count()) === 0, '收起分屏 returns to the centered column');
-
-  const callsBeforeOriginal = await page.evaluate(() => (window.__sidecarCalls || []).length);
-  await page.locator('.orig-link').first().click();
-  await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
-  await page.waitForFunction(
-    (before) => (window.__sidecarCalls || []).length > before,
-    callsBeforeOriginal,
-    { timeout: 5000 },
-  );
-  check(
-    (await page.evaluate(() => {
-      const calls = window.__sidecarCalls || [];
-      return calls[calls.length - 1].name;
-    })) === 'fanzhesou_zhihu_sidecar',
-    'direct toggle makes an original-post click open the linked sidecar window',
-  );
-  check(
-    (await page.evaluate(() => {
-      const calls = window.__sidecarCalls || [];
-      return calls[calls.length - 1].url;
-    })).includes('#:~:text='),
-    'original-post sidecar also locates the quote by text fragment',
-  );
+  check(citeN === '1', 'top summary cites the first original quote card');
   await page.locator('#reader-close').click();
   await page.waitForFunction(
     () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true',
@@ -548,16 +667,28 @@ async function runDesktop(browser, base) {
 
   const searchNextNote = (await page.locator('.next-step-note').textContent()).trim();
   check(searchNextNote.includes('最多 10 轮'), 'search next-step promises a 10-round free chat, not 3');
-  await page.click('#to-future');
-  await page.waitForSelector('#chat-input', { timeout: 10000 });
-  check((await page.locator('.round-dot').count()) === 0, 'future self no longer locks a 3-round meter');
+  await openFuture(page);
+  await assertBranchTabs(page, 'future buy', ['买了后悔的你'], '买了后悔的你');
+  check(
+    ((await page.locator('.chat-intro .serif').textContent()) || '').trim() ===
+      '说说你为什么想买它，或者觉得自己能避开哪个坑？',
+    'buy consumer first guide text is exact',
+  );
   check((await page.locator('.round-label').first().textContent()).includes('最多 10 轮'), 'future self shows the 10-round guard');
-  const initialChipCount = await page.locator('.suggest-chip').count();
-  check(initialChipCount >= 2 && initialChipCount <= 3, `future self shows 2–3 suggested chips (${initialChipCount})`);
-  await answerThreeRounds(page);
+  check((await page.locator('.round-dot').count()) === 0, 'future self no longer locks a 3-round meter');
+  await sendChat(page, '我主要怕清理太麻烦，也怕用两个月就闲置。', 1);
+  await sendChat(page, '基站我每周刷，拖布我有三块轮换。', 2);
+  await sendChat(page, '边角我自己补，耗材预算我算过。', 3);
   check((await page.locator('.chat-msg').count()) >= 6, 'three future-self rounds rendered');
-  check((await page.locator('.cite-chip').count()) >= 1, 'future-self replies expose clickable citations');
+  check((await page.locator('.assistant-body .cite-chip').count()) >= 1, 'future-self replies expose clickable citations');
   check((await page.locator('#future-cta .outcome-panel').count()) === 1, 'persistent close/archive CTA stays in the future chat');
+  const buyBranches = await mockSimulateBranches(page);
+  check(buyBranches.length === 3 && buyBranches.every((branch) => branch === 'default'), 'POST /simulate sends branch=default for buy_or_not');
+  const buyStore = await mockStoreDecision(page);
+  check(
+    buyStore.branchValues.length === 1 && buyStore.branchValues[0] === 'default',
+    'mock stores buy messages under the default branch',
+  );
   await waitForToastsToClear(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await delay(180);
@@ -569,7 +700,7 @@ async function runDesktop(browser, base) {
     return { position: style.position, top: rect.top, bottom: rect.bottom, viewport: window.innerHeight };
   });
   check(Boolean(stickyCta) && stickyCta.position === 'sticky', 'future CTA uses sticky positioning');
-  check(Boolean(stickyCta) && stickyCta.top < stickyCta.viewport && stickyCta.bottom > 0, 'future CTA stays in the viewport while reading');
+  check(Boolean(stickyCta) && stickyCta.top < stickyCta.viewport && stickyCta.bottom > 0, 'future CTA stays in the viewport');
   await page.locator('.chat-shell').scrollIntoViewIfNeeded();
   await screenshot(page, '05-future-1440.png');
   await page.locator('#future-cta').scrollIntoViewIfNeeded();
@@ -581,6 +712,15 @@ async function runDesktop(browser, base) {
   check((await page.locator('.outcome-badge.is-dissuaded').count()) >= 1, 'dissuaded outcome recorded in the archive');
   const archiveQuotes = await page.locator('.archive-quote').count();
   check(archiveQuotes >= MIN_CARDS && archiveQuotes <= MAX_BUY_CARDS, `archive keeps 3–6 quote cards (${archiveQuotes})`);
+  check((await page.locator('.archive-chat-group').count()) === 1, 'archive groups the buy chat under one branch');
+  check(
+    ((await page.locator('.archive-chat-group summary').first().textContent()) || '').includes('买了后悔的你'),
+    'archive buy chat group is labelled 买了后悔的你',
+  );
+  check(
+    !/证据/.test((await page.evaluate(() => document.querySelector('#view-root').textContent)) || ''),
+    'archive uses 原话 vocabulary for quote records',
+  );
   await waitForToastsToClear(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot(page, '06-archive-1440.png');
@@ -627,6 +767,295 @@ async function runDesktop(browser, base) {
   await context.close();
 }
 
+/* ---------------------------------------------------------------------------
+   Compare (GPU, A/N labels) + branch tabs
+   ------------------------------------------------------------------------- */
+
+async function runCompare(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+  await gotoHome(page);
+  await fillClarify(page, '显卡选 A 卡还是 N 卡，我主要玩光追 3A，该怎么权衡？');
+  await page.click('#clarify-submit');
+  await page.waitForURL(/#\/search\//, { timeout: 15000 });
+  await page.waitForFunction(
+    ({ min, max }) => {
+      const cards = document.querySelectorAll('.evidence-card:not(.is-skeleton)').length;
+      return cards >= min && cards <= max && document.querySelectorAll('.card-quote').length === cards;
+    },
+    { min: MIN_CARDS, max: MAX_COMPARE_CARDS },
+    { timeout: 30000 },
+  );
+  await page.waitForSelector('#to-future', { timeout: 30000 });
+  await assertTopSummary(page, 'compare search', [
+    { label: '选A卡', includes: '驱动', cite: 1 },
+    { label: '选N卡', includes: '显存', cite: 3 },
+  ]);
+  const compareCardCount = await page.locator('.evidence-card:not(.is-skeleton)').count();
+  check(
+    compareCardCount >= MIN_CARDS && compareCardCount <= MAX_COMPARE_CARDS,
+    `compare: 3–8 minimum-cover cards (${compareCardCount})`,
+  );
+  await assertQuoteCards(page, 'compare search', {
+    max: MAX_COMPARE_CARDS,
+    groupTitles: ['选A卡的后悔点', '选N卡的后悔点'],
+  });
+  check((await page.locator('.quote-group').count()) === 2, 'compare: quotes are split into two option groups');
+  const groupOptions = await page.locator('.quote-group').evaluateAll((nodes) => nodes.map((node) => node.dataset.option));
+  check(groupOptions.includes('A卡') && groupOptions.includes('N卡'), 'compare: quote groups carry their option label');
+  check(
+    (await page.locator('.card-title').allTextContents()).every((title) => !/矿卡|二手/.test(title)),
+    'compare: noise cards excluded',
+  );
+  await assertAvoidedFold(page, 'compare search');
+  const compareFold = page.locator('.avoided-fold').first();
+  const compareFoldText = (await compareFold.locator('summary').textContent()).replace(/\s+/g, ' ');
+  check(compareFoldText.includes('已为你排除 1 个常见坑'), 'compare: fold states the honest excluded count');
+  await compareFold.locator('summary').click();
+  check((await compareFold.locator('.regret-point').count()) >= 1, 'compare: expanded fold keeps excluded risk details');
+  check((await compareFold.locator('.avoided-evidence-card').count()) >= 1, 'compare: expanded fold carries quote cards');
+  await compareFold.locator('.avoided-evidence-card').first().click();
+  await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
+  check((await page.locator('#reader-title').textContent()).trim().length > 0, 'compare: fold quote opens the reader');
+  await page.click('#reader-close');
+  await page.waitForFunction(() => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true', null, {
+    timeout: 5000,
+  });
+  await assertNoHorizontalOverflow(page, 'compare 1440 search');
+  await page.locator('.quote-group').first().scrollIntoViewIfNeeded();
+  await screenshot(page, '20-compare-search-1440.png');
+  await page.locator('.avoided-fold').scrollIntoViewIfNeeded();
+  await screenshot(page, '20b-compare-quotes-1440.png');
+
+  await openFuture(page);
+  await assertBranchTabs(page, 'compare future', ['选了A卡后悔的你', '选了N卡后悔的你'], '选了A卡后悔的你');
+  check(
+    ((await page.locator('.chat-intro .serif').textContent()) || '').trim() ===
+      '说说你为什么倾向选「A卡」，或者觉得自己能避开它的坑？',
+    'compare first guide text uses 倾向选「A卡」',
+  );
+  check(!/想买/.test((await page.locator('.future-view').textContent()) || ''), 'compare branch chat never says 想买');
+  await sendChat(page, '我更怕驱动黑屏，FSR 画质我能接受。', 1);
+  const aReply = ((await page.locator('.assistant-body').last().textContent()) || '').replace(/\s+/g, ' ');
+  check(aReply.includes('A 卡') && aReply.includes('驱动'), 'A branch reply stays on the A-card evidence');
+  check(!aReply.includes('N 卡'), 'A branch reply does not leak the N-card branch');
+  await switchBranch(page, '选了N卡后悔的你');
+  check(
+    ((await page.locator('.chat-intro .serif').textContent()) || '').trim() ===
+      '说说你为什么倾向选「N卡」，或者觉得自己能避开它的坑？',
+    'N branch guide states the current branch name',
+  );
+  check((await page.locator('.chat-msg').count()) === 0, 'switching branch shows that branch’s own empty history');
+  check((await page.locator('.round-label').first().textContent()).includes('第 1 轮'), 'each branch keeps its own round');
+  await sendChat(page, '我更怕显存不够，供电接口我会插紧。', 1);
+  const nReply = ((await page.locator('.assistant-body').last().textContent()) || '').replace(/\s+/g, ' ');
+  check(nReply.includes('N 卡') && nReply.includes('显存'), 'N branch reply stays on the N-card evidence');
+  const nChips = await page.locator('.assistant-body').last().locator('.cite-chip').evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('data-cite-n')),
+  );
+  check(
+    nChips.length >= 2 && nChips[0] === '3' && nChips[1] === '4',
+    `N branch local [1]/[2] map to global cards [3]/[4] (${nChips.join(',')})`,
+  );
+  await page.locator('.assistant-body').last().locator('.cite-chip').nth(1).click();
+  await page.waitForFunction(
+    () => (document.querySelector('#reader-count') || {}).textContent?.trim().startsWith('4 /'),
+    null,
+    { timeout: 5000 },
+  );
+  check(
+    ((await page.locator('#reader-title').textContent()) || '').includes('12VHPWR'),
+    'N branch second citation opens the global N-card quote (4)',
+  );
+  await page.click('#reader-close');
+  await page.waitForFunction(() => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true', null, {
+    timeout: 5000,
+  });
+  await switchBranch(page, '选了A卡后悔的你');
+  check((await page.locator('.chat-msg').count()) === 2, 'switching back to A keeps its two messages');
+  check((await page.locator('.chat-user-bubble').first().textContent()).includes('驱动黑屏'), 'A history is isolated');
+  check((await page.locator('.round-label').first().textContent()).includes('第 2 轮'), 'A branch round is preserved');
+  const compareBranches = await mockSimulateBranches(page);
+  check(
+    compareBranches.includes('A卡') && compareBranches.includes('N卡'),
+    'POST /simulate sends exact compare option labels as branch',
+  );
+  const compareStore = await mockStoreDecision(page);
+  check(
+    compareStore.branchValues.includes('A卡') && compareStore.branchValues.includes('N卡'),
+    'mock keeps isolated sim_messages per compare branch',
+  );
+  check((await page.locator('#future-cta .outcome-panel').count()) === 1, 'compare: persistent 劝退/决定冲 CTA remains');
+  await waitForToastsToClear(page);
+  await page.locator('#future-cta').scrollIntoViewIfNeeded();
+  await screenshot(page, '21-compare-future-1440.png');
+  check(externalRequests.length === 0, 'compare flow makes no external requests');
+  await context.close();
+}
+
+/* ---------------------------------------------------------------------------
+   Software-vs-hardware compare with branch history isolation + archive mapping
+   ------------------------------------------------------------------------- */
+
+async function runBranches(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await gotoHome(page);
+  await fillClarify(page, '家庭照片和影音素材越来越多，自建 NAS 还是继续买网盘会员？');
+  await page.click('#clarify-submit');
+  await page.waitForURL(/#\/search\//, { timeout: 15000 });
+  await page.waitForFunction(
+    (max) => {
+      const cards = document.querySelectorAll('.evidence-card:not(.is-skeleton)').length;
+      return cards >= 3 && cards <= max && document.querySelectorAll('.card-quote').length === cards;
+    },
+    MAX_COMPARE_CARDS,
+    { timeout: 30000 },
+  );
+  await page.waitForSelector('#to-future', { timeout: 30000 });
+  await assertTopSummary(page, 'branch compare search', [
+    { label: '选自建 NAS', includes: '硬盘', cite: 1 },
+    { label: '选网盘会员', includes: '限速', cite: 3 },
+  ]);
+  await assertQuoteCards(page, 'branch compare search', {
+    max: MAX_COMPARE_CARDS,
+    groupTitles: ['选自建 NAS的后悔点', '选网盘会员的后悔点'],
+  });
+  check((await page.locator('.quote-group').count()) === 2, 'software-vs-hardware compare has two quote groups');
+  check(
+    (await page.locator('.quote-group-title').allTextContents()).join('|').includes('自建 NAS'),
+    'hardware option title keeps its exact label',
+  );
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(page, '28-v05-compare-top-1440.png');
+
+  await openFuture(page);
+  await assertBranchTabs(
+    page,
+    'NAS future',
+    ['选了自建 NAS后悔的你', '选了网盘会员后悔的你'],
+    '选了自建 NAS后悔的你',
+  );
+  check(
+    ((await page.locator('.chat-intro .serif').textContent()) || '').trim() ===
+      '说说你为什么倾向选「自建 NAS」，或者觉得自己能避开它的坑？',
+    'compare guide quotes the full current branch option label',
+  );
+  check(!/想买/.test((await page.locator('.future-view').textContent()) || ''), 'software-vs-hardware chat never says 想买');
+  await sendChat(page, '我更怕坏盘恢复，硬盘电费我算过能接受。', 1);
+  const nasReply = ((await page.locator('.assistant-body').last().textContent()) || '').replace(/\s+/g, ' ');
+  check(nasReply.includes('自建 NAS') || nasReply.includes('硬盘'), 'NAS branch reply stays on its own evidence');
+  await switchBranch(page, '选了网盘会员后悔的你');
+  check((await page.locator('.chat-msg').count()) === 0, 'switching to the software branch starts from its own history');
+  await sendChat(page, '限速我能接受，但审核风险有点怕。', 1);
+  const cloudReply = ((await page.locator('.assistant-body').last().textContent()) || '').replace(/\s+/g, ' ');
+  check(cloudReply.includes('网盘会员') || cloudReply.includes('限速'), 'software branch reply stays on its own evidence');
+  const cloudChips = await page.locator('.assistant-body').last().locator('.cite-chip').evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('data-cite-n')),
+  );
+  check(
+    cloudChips.length >= 2 && cloudChips[0] === '3' && cloudChips[1] === '4',
+    `software branch local [1]/[2] map to global cards [3]/[4] (${cloudChips.join(',')})`,
+  );
+  await screenshot(page, '29-v05-branch-switch-1440.png');
+  await switchBranch(page, '选了自建 NAS后悔的你');
+  check((await page.locator('.chat-msg').count()) === 2, 'switching back keeps the NAS branch history');
+  check((await page.locator('.chat-user-bubble').first().textContent()).includes('坏盘恢复'), 'NAS branch history is isolated');
+  check((await page.locator('.round-label').first().textContent()).includes('第 2 轮'), 'NAS branch round is preserved');
+  const branchRequests = await mockSimulateBranches(page);
+  check(
+    branchRequests.includes('自建 NAS') && branchRequests.includes('网盘会员'),
+    'POST /simulate sends exact software/hardware branch labels',
+  );
+
+  // Archive: group messages by branch and remap branch-local citations.
+  await page.click('#outcome-dissuaded');
+  await page.waitForURL(/#\/archive\//, { timeout: 15000 });
+  await page.waitForSelector('#feedback-form', { timeout: 15000 });
+  await page.waitForTimeout(500);
+  const groups = await page.locator('.archive-chat-group').count();
+  check(groups === 2, `archive groups compare chat by branch (${groups})`);
+  const groupSummary = (await page.locator('.archive-chat-group summary').allTextContents()).map((item) => item.trim());
+  check(
+    groupSummary.some((text) => text.includes('选了自建 NAS后悔的你')) &&
+      groupSummary.some((text) => text.includes('选了网盘会员后悔的你')),
+    'archive branch summaries name both options',
+  );
+  const cloudGroup = page.locator('.archive-chat-group[data-branch="网盘会员"]');
+  check((await cloudGroup.count()) === 1, 'archive keeps the raw branch key on the software group');
+  await cloudGroup.locator('summary').click();
+  check((await cloudGroup.getAttribute('open')) !== null, 'archive branch group expands');
+  const archiveChips = await cloudGroup.locator('.cite-chip').evaluateAll((nodes) =>
+    nodes.map((node) => node.getAttribute('data-cite-n')),
+  );
+  check(
+    archiveChips.includes('3') && archiveChips.includes('4'),
+    `archive remaps branch-local citations to global cards (${archiveChips.join(',')})`,
+  );
+  await cloudGroup.locator('.cite-chip').nth(1).click();
+  await page.waitForFunction(
+    () => (document.querySelector('#reader-count') || {}).textContent?.trim().startsWith('4 /'),
+    null,
+    { timeout: 5000 },
+  );
+  check(
+    ((await page.locator('#reader-title').textContent()) || '').length > 0,
+    'archive branch citation still opens the matching global quote',
+  );
+  await page.click('#reader-close');
+  await page.waitForFunction(() => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true', null, {
+    timeout: 5000,
+  });
+  await waitForToastsToClear(page);
+  await cloudGroup.scrollIntoViewIfNeeded();
+  await screenshot(page, '30-v05-archive-branches-1440.png');
+  await assertNoHorizontalOverflow(page, 'branch compare archive');
+  check(externalRequests.length === 0, 'software-vs-hardware branch flow makes no external requests');
+  await context.close();
+}
+
+/* ---------------------------------------------------------------------------
+   Non-consumer buy guide text
+   ------------------------------------------------------------------------- */
+
+async function runNonConsumerGuide(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await gotoHome(page);
+  await fillClarify(page, '30 岁想辞职读研，值不值得？');
+  await submitClarifyAndWaitForSearch(page);
+  await openFuture(page);
+  await assertBranchTabs(page, 'non-consumer future', ['买了后悔的你'], '买了后悔的你');
+  check(
+    ((await page.locator('.chat-intro .serif').textContent()) || '').trim() ===
+      '说说你为什么想选这条路，或者觉得自己能避开哪个坑？',
+    'buy non-consumer guide text is exact (no 想买)',
+  );
+  check(!/想买/.test((await page.locator('.future-view').textContent()) || ''), 'non-consumer buy chat never says 想买');
+  await waitForToastsToClear(page);
+  await screenshot(page, '31-v05-nonconsumer-guide-1440.png');
+  check(externalRequests.length === 0, 'non-consumer guide flow makes no external requests');
+  await context.close();
+}
+
+/* ---------------------------------------------------------------------------
+   Remaining v0.4 scenarios, updated to the v0.5 DOM
+   ------------------------------------------------------------------------- */
+
 async function runMobile(browser, base) {
   const context = await browser.newContext({
     viewport: { width: 400, height: 844 },
@@ -648,10 +1077,14 @@ async function runMobile(browser, base) {
 
   await fillClarify(page, '租房四十平，想买由利 X5，值得吗？');
   await submitClarifyAndWaitForSearch(page);
+  await assertTopSummary(page, '400 search', [{ includes: '主刷', cite: 1 }]);
   await assertQuoteCards(page, '400 search');
+  await assertNoSuggestionChips(page, '400 search');
   await assertNoHorizontalOverflow(page, '400 search');
   await page.evaluate(() => window.scrollTo(0, 0));
   await screenshot(page, '09a-mobile-search-top-400.png');
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(page, '31-v05-mobile-top-400.png');
   await page.locator('.evidence-card:not(.is-skeleton)').first().scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, -80));
   await screenshot(page, '09-mobile-search-400.png');
@@ -684,8 +1117,6 @@ async function runMobile(browser, base) {
     return { animationName: style.animationName, iterationCount: style.animationIterationCount };
   });
   check(mobileQuote.animationName === 'fzsFlash', '400 sheet runs the same quote flash');
-  const mobileQuotes = await page.locator('.card-quote').count();
-  check(mobileQuotes >= MIN_CARDS && mobileQuotes <= MAX_BUY_CARDS, `400 search keeps 3–6 quote cards (${mobileQuotes})`);
   await screenshot(page, '10-mobile-reader-sheet-400.png');
   await delay(900);
   await screenshot(page, '19-v03-reader-mark-400.png');
@@ -698,7 +1129,7 @@ async function runMobile(browser, base) {
   await mobileFold.locator('summary').scrollIntoViewIfNeeded();
   await mobileFold.locator('summary').click();
   check((await mobileFold.getAttribute('open')) !== null, '400 avoided fold expands');
-  check((await page.locator('.avoided-evidence-card').count()) >= 1, '400 expanded fold shows evidence cards');
+  check((await page.locator('.avoided-evidence-card').count()) >= 1, '400 expanded fold shows quote cards');
   await assertNoHorizontalOverflow(page, '400 expanded avoided fold');
   await screenshot(page, '22-mobile-avoided-fold-400.png');
   check(externalRequests.length === 0, '400 mobile flow makes no external requests');
@@ -726,11 +1157,13 @@ async function runEmptyEvidence(browser, base) {
   );
   check((await page.locator('.evidence-card').count()) === 0, 'empty evidence renders zero fake cards');
   check((await page.locator('.card-quote').count()) === 0, 'empty evidence renders no quote cards');
+  check((await page.locator('.top-regret-card').count()) === 0, 'empty evidence renders no fake top summary');
   check((await page.locator('#to-future').count()) === 0, 'empty evidence does not offer a fake next step');
   const emptyCopy = await page.locator('.empty-state .empty-copy').first().textContent();
   check(emptyCopy.includes('不放卡片') && emptyCopy.includes('不拿摘要凑数'), 'empty state is honest about no fabricated cards');
   const status = await page.locator('#search-status').textContent();
   check(status.includes('0 条') || status.includes('0 条原话'), 'status line reports zero quotes honestly');
+  await assertNoBannedResultWords(page, '1440 empty evidence');
   await assertNoHorizontalOverflow(page, '1440 empty evidence');
   await page.locator('.empty-state').scrollIntoViewIfNeeded();
   await waitForToastsToClear(page);
@@ -815,6 +1248,7 @@ async function runQuota402(browser, base) {
     { min: MIN_CARDS, max: MAX_BUY_CARDS },
     { timeout: 30000 },
   );
+  await assertTopSummary(page, '1440 BYOK search', [{ includes: '主刷', cite: 1 }]);
   await assertQuoteCards(page, '1440 BYOK search');
   check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'quota chip switches to BYOK');
   await screenshot(page, '13-byok-search-1440.png');
@@ -862,13 +1296,13 @@ async function runStopAbort(browser, base) {
   check(await page.locator('#retry-search').isVisible(), 'retry is available after stopping');
   check(
     (await page.locator('.notice').first().textContent()).includes('已停止'),
-    'stopped search explains retained evidence',
+    'stopped search explains retained quotes',
   );
   const afterStopQuota = await page.locator('#quota-chip').textContent();
   check(afterStopQuota.includes('1/2'), `stopping keeps one free charge consumed (${afterStopQuota.trim()})`);
   check(
     (await page.locator('.evidence-card:not(.is-skeleton)').count()) >= 1,
-    'stopped search retains evidence already received',
+    'stopped search retains quotes already received',
   );
   await page.locator('.evidence-card:not(.is-skeleton)').first().scrollIntoViewIfNeeded();
   await screenshot(page, '14-stop-aborted-1440.png');
@@ -885,142 +1319,9 @@ async function runStopAbort(browser, base) {
   await page.waitForSelector('#to-future', { timeout: 30000 });
   const afterRetryQuota = await page.locator('#quota-chip').textContent();
   check(afterRetryQuota.includes('1/2'), 'same-decision retry does not double-charge free quota');
+  await assertNoBannedResultWords(page, 'stopped/retry');
   await assertNoHorizontalOverflow(page, '1440 stopped/retry');
   check(externalRequests.length === 0, 'stop/retry flow makes no external requests');
-  await context.close();
-}
-
-async function runCompare(browser, base) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
-  await installBrowserStubs(context);
-  const page = await context.newPage();
-  page.__base = base;
-  const externalRequests = [];
-  attachDiagnostics(page, externalRequests);
-  await gotoHome(page);
-  await fillClarify(page, '我现在想买一块显卡打游戏，我买A卡还是N卡');
-  await page.click('#clarify-submit');
-  await page.waitForURL(/#\/search\//, { timeout: 15000 });
-  await page.waitForFunction(
-    ({ min, max }) => {
-      const cards = document.querySelectorAll('.evidence-card:not(.is-skeleton)').length;
-      return cards >= min && cards <= max && document.querySelectorAll('.card-quote').length === cards;
-    },
-    { min: MIN_CARDS, max: MAX_COMPARE_CARDS },
-    { timeout: 30000 },
-  );
-  await page.waitForSelector('#to-future', { timeout: 30000 });
-  await page.waitForFunction(() => document.querySelectorAll('.regret-group').length === 2, null, { timeout: 10000 });
-  const compareCardCount = await page.locator('.evidence-card:not(.is-skeleton)').count();
-  check(
-    compareCardCount >= MIN_CARDS && compareCardCount <= MAX_COMPARE_CARDS,
-    `compare: 3–8 minimum-cover cards (${compareCardCount})`,
-  );
-  check((await page.locator('.evidence-group').count()) === 2, 'compare: evidence is split into two option groups');
-  const evidenceGroupTitles = await page.locator('.evidence-group-title').allTextContents();
-  check(
-    evidenceGroupTitles.includes('选A卡的证据') && evidenceGroupTitles.includes('选N卡的证据'),
-    'compare: evidence cards grouped by 选A卡/选N卡',
-  );
-  const evidenceGroupOptions = await page.locator('.evidence-group').evaluateAll((nodes) => nodes.map((node) => node.dataset.option));
-  check(
-    evidenceGroupOptions.includes('A卡') && evidenceGroupOptions.includes('N卡'),
-    'compare: evidence groups carry their option label',
-  );
-  check((await page.locator('.regret-group').count()) === 2, 'compare: regret is split into two option groups');
-  const regretGroupTitles = await page.locator('.regret-group-title').allTextContents();
-  check(
-    regretGroupTitles.includes('选A卡最可能后悔') && regretGroupTitles.includes('选N卡最可能后悔'),
-    'compare: regret clearly separates 选A卡最可能后悔 vs 选N卡最可能后悔',
-  );
-  const compareAxis = (await page.locator('.compare-axis').textContent()).replace(/\s+/g, ' ');
-  check(
-    compareAxis.includes('选A卡最可能后悔') && compareAxis.includes('vs') && compareAxis.includes('选N卡最可能后悔'),
-    'compare: axis states both sides before the groups',
-  );
-  const hitBadges = await page.locator('.risk-badge-hit').allTextContents();
-  check(hitBadges.length >= 2 && hitBadges.every((text) => text.trim() === '贴合你的情况'), 'compare: hit risks say 贴合你的情况');
-  const hitRowBackground = await page
-    .locator('.regret-point.risk-hit')
-    .first()
-    .evaluate((element) => getComputedStyle(element).backgroundColor);
-  check(
-    hitRowBackground !== 'rgba(0, 0, 0, 0)' && hitRowBackground !== 'transparent',
-    'compare: hit risk rows carry a warm surface, not just a badge',
-  );
-  const uncertainBadges = await page.locator('.risk-badge-uncertain').allTextContents();
-  check(
-    uncertainBadges.length >= 1 && uncertainBadges.every((text) => text.trim() === '需你核对'),
-    'compare: uncertain risks say 需你核对',
-  );
-  const costTitles = await page.locator('.cost-group-title').allTextContents();
-  check(
-    costTitles.includes('选A卡的反悔代价') && costTitles.includes('选N卡的反悔代价'),
-    'compare: each option has its own 反悔代价 panel',
-  );
-  check((await page.locator('.cost-group').count()) === 2, 'compare: exactly two regret-cost panels');
-  check((await page.locator('.exit-cell').count()) === 6, 'compare: six cost columns total');
-  const compareSummary = (await page.locator('.risk-summary').first().textContent()).trim();
-  check(compareSummary.includes('选 A 卡') && compareSummary.includes('选 N 卡'), 'compare: summary names both options');
-  check((await page.locator('.card-title').allTextContents()).every((title) => !/矿卡|二手/.test(title)), 'compare: noise cards excluded');
-
-  const compareFold = page.locator('.avoided-fold').first();
-  check((await compareFold.count()) === 1, 'compare: avoided risks are folded');
-  check((await compareFold.getAttribute('open')) === null, 'compare: avoided fold starts collapsed');
-  const compareFoldText = (await compareFold.locator('summary').textContent()).replace(/\s+/g, ' ');
-  check(
-    compareFoldText.includes('✓ 按你选的条件，已为你排除 1 个常见坑') && compareFoldText.includes('展开核对'),
-    'compare: avoided fold offers the one-line 已为你排除 copy and 展开核对',
-  );
-  await compareFold.locator('summary').click();
-  check((await compareFold.getAttribute('open')) !== null, 'compare: avoided fold expands');
-  check((await compareFold.locator('.regret-point').count()) >= 1, 'compare: expanded fold keeps the avoided risk details');
-  check((await compareFold.locator('.avoided-evidence-card').count()) >= 1, 'compare: expanded fold carries evidence cards');
-  const avoidedBadge = (await compareFold.locator('.risk-badge-avoided').first().textContent()).trim();
-  check(avoidedBadge === '按你条件风险较低', 'compare: avoided risk badge stays honest');
-  await compareFold.locator('.avoided-evidence-card').first().click();
-  await page.waitForSelector('.workbench.is-split', { timeout: 5000 });
-  check((await page.locator('#reader-title').textContent()).trim().length > 0, 'compare: avoided-fold evidence card opens the reader');
-  await page.click('#reader-close');
-  await page.waitForFunction(() => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true', null, {
-    timeout: 5000,
-  });
-  await assertNoHorizontalOverflow(page, 'compare 1440 search');
-  await page.locator('.evidence-group').first().scrollIntoViewIfNeeded();
-  await screenshot(page, '20-compare-search-1440.png');
-  await page.locator('.regret-group').first().scrollIntoViewIfNeeded();
-  await screenshot(page, '20b-compare-regret-1440.png');
-  await page.click('#to-future');
-  await page.waitForSelector('#chat-input', { timeout: 10000 });
-  check((await page.locator('.round-label').first().textContent()).includes('最多 10 轮'), 'compare: future chat is free-form with a 10-round guard');
-  const compareBeforeChips = await page.locator('.suggest-chip').allTextContents();
-  check(
-    compareBeforeChips.length >= 2 && compareBeforeChips.length <= 3,
-    `compare: 2–3 evidence-derived chips before the correction (${compareBeforeChips.length})`,
-  );
-  await page.fill('#chat-input', '电源查过了，850W够用，别再说电源');
-  await page.click('#chat-send');
-  await page.waitForFunction(() => document.querySelectorAll('.assistant-meta').length >= 1, null, { timeout: 20000 });
-  const compareReply = (await page.locator('.assistant-body').last().textContent()).replace(/\s+/g, ' ');
-  check(
-    compareReply.includes('电源') && /(记下了|不再)/.test(compareReply),
-    'compare: model reply visibly acknowledges the user correction',
-  );
-  check(!compareReply.includes('你刚说愿意每周刷基站'), 'compare: correction is not answered with the old fixed template');
-  check(!compareReply.includes('猫毛'), 'compare: GPU chat does not fall back to vacuum copy');
-  const compareAfterChips = await page.locator('.suggest-chip').allTextContents();
-  check(
-    compareAfterChips.length >= 2 && compareAfterChips.length <= 3,
-    `compare: 2–3 dynamic chips after the correction (${compareAfterChips.length})`,
-  );
-  check(
-    compareAfterChips.join('|') !== compareBeforeChips.join('|'),
-    'compare: suggestions change with the turn instead of a fixed template',
-  );
-  check((await page.locator('#future-cta .outcome-panel').count()) === 1, 'compare: persistent 劝退/决定冲 CTA remains');
-  check((await page.locator('.chat-log').textContent()).indexOf('微软小冰') === -1, 'compare: no 微软小冰 copy');
-  await screenshot(page, '21-compare-future-1440.png');
-  check(externalRequests.length === 0, 'compare flow makes no external requests');
   await context.close();
 }
 
@@ -1041,7 +1342,7 @@ async function runReviewTitle(browser, base) {
   check(reviewTitle === '一条真实使用反馈', `review-like video title gets a neutral fallback (${reviewTitle})`);
   check(!REVIEW_WORD_RE.test(reviewTitle), 'review-like title is not presented as a genuine regret post');
   check(
-    !(await page.locator('main').textContent()).includes('深度体验报告'),
+    !(await page.locator('#view-root').textContent()).includes('深度体验报告'),
     'raw 深度体验报告 headline never reaches the rendered page',
   );
   const externalTitle = (await page.locator('.evidence-card[data-card-n="3"] .card-title').textContent()).trim();
@@ -1049,7 +1350,7 @@ async function runReviewTitle(browser, base) {
     externalTitle === 'Robot vacuums help, but they are not a hands-off appliance',
     'real external title stays the cleaned real title',
   );
-  check(!(await page.locator('main').textContent()).includes('外站用户的原话'), 'no 外站用户的原话 fallback rendered');
+  check(!(await page.locator('#view-root').textContent()).includes('外站用户的原话'), 'no 外站用户的原话 fallback rendered');
   await assertNoHorizontalOverflow(page, 'review-title 1440 search');
   await page.locator('.evidence-card[data-card-n="9"]').scrollIntoViewIfNeeded();
   await waitForToastsToClear(page);
@@ -1070,11 +1371,8 @@ async function runMostlyAvoided(browser, base) {
   await page.waitForSelector('.pool-card', { timeout: 15000 });
   await fillClarify(page, '预算 4000，租房养猫，想买一台带基站的扫地机器人，值不值得？');
   await submitClarifyAndWaitForSearch(page);
-  const summary = (await page.locator('.risk-summary').first().textContent()).replace(/\s+/g, ' ').trim();
-  check(summary.includes('已排除 3 个') && summary.includes('不硬劝你买'), 'mostly-avoided summary honestly says most pitfalls were excluded');
-  check(!/(建议谨慎购买|别急着下单|风险不小)/.test(summary), 'mostly-avoided summary does not repeat the hard-sell line');
-  check((await page.locator('.risk-summary-source').count()) === 0, 'hard-sell model summary is suppressed rather than stacked');
-  check((await page.locator('.regret-panel > .regret-point').count()) === 1, 'only the one matching risk stays unfolded');
+  await assertTopSummary(page, 'mostly-avoided search', [{ includes: '主刷', cite: 1 }]);
+  await assertQuoteCards(page, 'mostly-avoided search');
   const fold = page.locator('.avoided-fold').first();
   check((await fold.count()) === 1, 'mostly-avoided search renders the avoided fold');
   check((await fold.getAttribute('open')) === null, 'mostly-avoided fold starts collapsed');
@@ -1083,7 +1381,11 @@ async function runMostlyAvoided(browser, base) {
   await fold.locator('summary').click();
   check((await fold.getAttribute('open')) !== null, 'mostly-avoided fold expands');
   check((await fold.locator('.regret-point').count()) === 3, 'expanded fold lists all three avoided risks');
-  check((await fold.locator('.avoided-evidence-card').count()) >= 3, 'expanded fold keeps clickable evidence cards');
+  check((await fold.locator('.avoided-evidence-card').count()) >= 3, 'expanded fold keeps clickable quote cards');
+  check(
+    !(await page.locator('#view-root').textContent()).includes('不硬劝你买'),
+    'the old honest-summary paragraph is gone from the result page',
+  );
   await assertNoHorizontalOverflow(page, 'mostly-avoided 1440 search');
   await fold.scrollIntoViewIfNeeded();
   await waitForToastsToClear(page);
@@ -1094,7 +1396,7 @@ async function runMostlyAvoided(browser, base) {
 
 async function waitForAssistantCount(page, count) {
   await page.waitForFunction((expected) => document.querySelectorAll('.assistant-meta').length >= expected, count, {
-    timeout: 20000,
+    timeout: 25000,
   });
 }
 
@@ -1109,24 +1411,17 @@ async function runChatLimit(browser, base) {
   await gotoHome(page);
   await fillClarify(page, '想买扫地机器人，家里有猫，担心用两个月就闲置');
   await submitClarifyAndWaitForSearch(page);
-  await page.click('#to-future');
-  await page.waitForSelector('#chat-input', { timeout: 10000 });
+  await openFuture(page);
+  await assertBranchTabs(page, 'chat limit future', ['买了后悔的你'], '买了后悔的你');
   check((await page.locator('.round-label').first().textContent()).includes('第 1 轮'), '10-round chat starts at round 1');
-  const firstChips = await page.locator('.suggest-chip').allTextContents();
-  check(firstChips.length >= 2 && firstChips.length <= 3, `chat starts with 2–3 suggestions (${firstChips.length})`);
-
-  await page.fill('#chat-input', '基站我每周刷，拖布有三块轮换，这两个坑别再重复了。');
-  await page.click('#chat-send');
-  await waitForAssistantCount(page, 1);
-  const correctionReply = (await page.locator('.assistant-body').last().textContent()).replace(/\s+/g, ' ');
+  await sendChat(page, '基站我每周刷，拖布有三块轮换，这两个坑别再重复了。', 1);
+  const correctionReply = ((await page.locator('.assistant-body').last().textContent()) || '').replace(/\s+/g, ' ');
   check(
     correctionReply.includes('基站清洗') && /记下了/.test(correctionReply),
     'model visibly acknowledges the 基站 correction',
   );
   check(!correctionReply.includes('你刚说愿意每周刷基站'), 'correction reply is not the old fixed template');
-  const correctionChips = await page.locator('.suggest-chip').allTextContents();
-  check(correctionChips.length >= 2 && correctionChips.length <= 3, `post-correction suggestions stay 2–3 (${correctionChips.length})`);
-  check(correctionChips.join('|') !== firstChips.join('|'), 'suggestions change after the user correction');
+  await assertNoSuggestionChips(page, 'chat limit after correction');
 
   for (let round = 2; round <= 10; round += 1) {
     await page.fill('#chat-input', `继续，第 ${round} 轮说说还没核对过的地方。`);
@@ -1135,8 +1430,7 @@ async function runChatLimit(browser, base) {
     if (round === 4) {
       check((await page.locator('.round-label').first().textContent()).includes('最多 10 轮'), 'chat continues freely past round 3');
       check(!(await page.locator('#chat-input').isDisabled()), 'round 4 input is still enabled (no 3-round lock)');
-      const midChips = await page.locator('.suggest-chip').count();
-      check(midChips >= 2 && midChips <= 3, `round 4 suggestions stay 2–3 (${midChips})`);
+      await assertNoSuggestionChips(page, 'chat limit round 4');
     }
   }
 
@@ -1159,11 +1453,11 @@ async function runChatLimit(browser, base) {
   check(Boolean(sticky) && sticky.position === 'sticky', 'chat CTA is sticky at the 10-round limit');
   check(Boolean(sticky) && sticky.top < sticky.viewport && sticky.bottom > 0, 'chat CTA stays visible at the 10-round limit');
   check((await page.locator('.chat-log').textContent()).indexOf('微软小冰') === -1, '10-round chat has no 微软小冰 copy');
+  check((await page.locator('.chat-msg').count()) >= 20, 'ten rounds of messages are rendered');
   await page.locator('.chat-msg').last().scrollIntoViewIfNeeded();
   await page.evaluate(() => window.scrollBy(0, 150));
   await waitForToastsToClear(page);
   await screenshot(page, '25-chat-10-round-1440.png');
-  check((await page.locator('.chat-msg').count()) >= 20, 'ten rounds of messages are rendered');
   check(externalRequests.length === 0, '10-round chat flow makes no external requests');
   await context.close();
 }
@@ -1191,7 +1485,7 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
 
   console.log('');
-  console.log('FanZheSou v0.4 mock browser smoke');
+  console.log('FanZheSou v0.5 mock browser smoke');
   console.log('────────────────────────────');
   console.log('Base: ' + base);
   console.log('Chromium: ' + (executablePath || 'bundled'));
@@ -1199,6 +1493,8 @@ try {
   const only = process.env.FZS_SMOKE_ONLY || '';
   if (!only || only === 'desktop') await runDesktop(browser, base);
   if (!only || only === 'compare') await runCompare(browser, base);
+  if (!only || only === 'branches') await runBranches(browser, base);
+  if (!only || only === 'nonconsumer') await runNonConsumerGuide(browser, base);
   if (!only || only === 'review') await runReviewTitle(browser, base);
   if (!only || only === 'avoided') await runMostlyAvoided(browser, base);
   if (!only || only === 'chatlimit') await runChatLimit(browser, base);

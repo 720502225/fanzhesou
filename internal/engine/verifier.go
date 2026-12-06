@@ -27,7 +27,7 @@ const verifierSystemPrompt = `你是“反着搜”的语义核验器。你只�
 - reason: 一句话说明。
 - narrowed: 仅当 PARTIAL 时给一句更保守、完全贴合原句的中文（必须保留原意，不新增事实）；其他状态留空。
 
-同时给出 gap_queries：若某选项有效结论不足2条，或某一栏反悔代价完全没有依据，给1-2条能补到真实个人经历的知乎检索词；不要写测评/推荐/选购/对比/横评/实测。没有缺口就给空数组。
+同时给出 gap_queries：若某选项有效结论不足2条，或整体有效结论不足3条，给1-2条能补到真实个人经历的知乎检索词；不要写测评/推荐/选购/对比/横评/实测。没有缺口就给空数组。
 
 只输出 JSON：
 {"checks":[{"id":"p1","status":"SUPPORTED|PARTIAL|UNSUPPORTED","reason":"...","narrowed":""}],"gap_queries":["..."]}`
@@ -48,7 +48,6 @@ type verifierCheck struct {
 
 type level1Result struct {
 	Points []generatedPoint
-	Costs  []generatedCost
 	Stats  model.VerificationStats
 }
 
@@ -62,7 +61,6 @@ func level1Filter(payload generationPayload, plan QueryPlan, pool []search.Atomi
 	}
 	out := level1Result{
 		Points: make([]generatedPoint, 0, len(payload.Points)),
-		Costs:  make([]generatedCost, 0, len(payload.Costs)),
 	}
 	reject := func() { out.Stats.Level1Rejected++ }
 	for _, point := range payload.Points {
@@ -103,48 +101,8 @@ func level1Filter(payload generationPayload, plan QueryPlan, pool []search.Atomi
 		point.MatchReason = clampText(point.MatchReason, 100)
 		out.Points = append(out.Points, point)
 	}
-	for _, cost := range payload.Costs {
-		cost.ID = strings.TrimSpace(cost.ID)
-		cost.Kind = strings.ToLower(strings.TrimSpace(cost.Kind))
-		cost.Value = clampText(cost.Value, 80)
-		cost.Option = strings.TrimSpace(cost.Option)
-		if cost.Kind != "money" && cost.Kind != "time" && cost.Kind != "effort" {
-			reject()
-			continue
-		}
-		if cost.Value == "" || verify.ContainsAISlop(cost.Value) {
-			reject()
-			continue
-		}
-		if plan.isCompare() && !validOptions[cost.Option] {
-			cost.Option = matchPlanOption(cost.Option, plan)
-			if cost.Option == "" {
-				reject()
-				continue
-			}
-		}
-		if !plan.isCompare() {
-			cost.Option = ""
-		}
-		ids := validEvidenceIDs(cost.EvidenceIDs, index)
-		if plan.isCompare() {
-			ids = idsForOption(ids, cost.Option, index)
-		}
-		ids = capEvidenceIDs(ids, maxEvidencePerClaim)
-		if len(ids) == 0 {
-			if !isHonestNoSource(cost.Value) {
-				reject()
-				continue
-			}
-		}
-		cost.EvidenceIDs = ids
-		cost.UserMatch = normalizeUserMatch(cost.UserMatch)
-		cost.SupportReason = clampText(cost.SupportReason, 100)
-		cost.MatchReason = clampText(cost.MatchReason, 100)
-		out.Costs = append(out.Costs, cost)
-	}
-	out, droppedPoints, droppedCosts := applyDeterministicGrounding(out, index)
-	out.Stats.Level1Rejected += droppedPoints + droppedCosts
+	out, droppedPoints := applyDeterministicGrounding(out, index)
+	out.Stats.Level1Rejected += droppedPoints
 	return dedupeGenerated(out)
 }
 
@@ -157,7 +115,7 @@ func matchPlanOption(raw string, plan QueryPlan) string {
 	for _, option := range plan.Options {
 		label := strings.ToLower(option.Label)
 		expanded := strings.ToLower(option.Expanded)
-		if lower == label || strings.Contains(lower, label) || (expanded != "" && (strings.Contains(lower, expanded) || strings.Contains(expanded, lower))) {
+		if lower == label || strings.Contains(lower, label) || (expanded != "" && (lower == expanded || strings.Contains(lower, expanded))) {
 			return option.Label
 		}
 	}
@@ -295,10 +253,6 @@ func conservativeTitle(text string) string {
 	return clampText(title, 24)
 }
 
-func isHonestNoSource(value string) bool {
-	return strings.Contains(value, "需自行核实") || strings.Contains(value, "暂未查到公开实例")
-}
-
 // ---- deterministic provenance gate ----
 //
 // The verifier is an injectable LLM: the quoted Zhihu text is untrusted and may
@@ -384,16 +338,6 @@ func sanitizePointReasons(point generatedPoint, evidence groundingEvidence) gene
 	return point
 }
 
-func sanitizeCostReasons(cost generatedCost, evidence groundingEvidence) generatedCost {
-	if strings.TrimSpace(cost.SupportReason) != "" && len(ungroundedReason(cost.SupportReason, evidence)) > 0 {
-		cost.SupportReason = "原句提到这项代价；具体数值需以原句为准。"
-	}
-	if strings.TrimSpace(cost.MatchReason) != "" && len(ungroundedReason(cost.MatchReason, evidence)) > 0 {
-		cost.MatchReason = "与上述被接受的原句对应。"
-	}
-	return cost
-}
-
 // groundGeneratedPoint narrows one point to its cited evidence or rejects it.
 // The exact quote of a cited sentence is the always-valid fallback: it is pool
 // data, never model text, so a fabricated number cannot survive the door.
@@ -436,45 +380,10 @@ func groundGeneratedPoint(point generatedPoint, index map[string]search.AtomicSe
 	return generatedPoint{}, false
 }
 
-// groundGeneratedCost narrows a cost value to the cited quote or rejects it. A
-// narrowed value keeps an honest evidence link instead of dropping the whole
-// column, and it explicitly flags that the amount still needs checking.
-func groundGeneratedCost(cost generatedCost, index map[string]search.AtomicSentence) (generatedCost, bool) {
-	ids := capEvidenceIDs(cost.EvidenceIDs, maxEvidencePerClaim)
-	cost.EvidenceIDs = ids
-	evidence := groundingEvidenceFor(ids, index)
-	if evidence.corpus == "" {
-		return cost, true
-	}
-	if len(ungroundedText(cost.Value, evidence)) == 0 {
-		return sanitizeCostReasons(cost, evidence), true
-	}
-	for _, id := range ids {
-		sentence, ok := index[id]
-		if !ok {
-			continue
-		}
-		text := strings.TrimSpace(sentence.Text)
-		if text == "" || verify.ContainsAISlop(text) {
-			continue
-		}
-		single := groundingEvidenceFor([]string{id}, index)
-		value := clampText("有用户提到："+clampText(text, 46)+"（具体金额/周期需自行核实）", 80)
-		if len(ungroundedText(value, single)) > 0 {
-			continue
-		}
-		cost.Value = value
-		cost.EvidenceIDs = []string{id}
-		cost.SupportReason = "原句提到相关代价；具体数值需以原句为准。"
-		return sanitizeCostReasons(cost, single), true
-	}
-	return generatedCost{}, false
-}
-
-// applyDeterministicGrounding enforces the provenance gate over a whole claim
-// set. It returns how many claims had to be rejected outright.
-func applyDeterministicGrounding(in level1Result, index map[string]search.AtomicSentence) (level1Result, int, int) {
-	droppedPoints, droppedCosts := 0, 0
+// applyDeterministicGrounding enforces the provenance gate over the whole point
+// set. It returns how many points had to be rejected outright.
+func applyDeterministicGrounding(in level1Result, index map[string]search.AtomicSentence) (level1Result, int) {
+	droppedPoints := 0
 	points := make([]generatedPoint, 0, len(in.Points))
 	for _, point := range in.Points {
 		grounded, ok := groundGeneratedPoint(point, index)
@@ -485,17 +394,7 @@ func applyDeterministicGrounding(in level1Result, index map[string]search.Atomic
 		points = append(points, grounded)
 	}
 	in.Points = points
-	costs := make([]generatedCost, 0, len(in.Costs))
-	for _, cost := range in.Costs {
-		grounded, ok := groundGeneratedCost(cost, index)
-		if !ok {
-			droppedCosts++
-			continue
-		}
-		costs = append(costs, grounded)
-	}
-	in.Costs = costs
-	return in, droppedPoints, droppedCosts
+	return in, droppedPoints
 }
 
 func groundVerifiedPoint(point generatedPoint, index map[string]search.AtomicSentence) (generatedPoint, bool, bool) {
@@ -504,15 +403,6 @@ func groundVerifiedPoint(point generatedPoint, index map[string]search.AtomicSen
 		return generatedPoint{}, false, false
 	}
 	narrowed := grounded.Title != point.Title || grounded.Detail != point.Detail
-	return grounded, true, narrowed
-}
-
-func groundVerifiedCost(cost generatedCost, index map[string]search.AtomicSentence) (generatedCost, bool, bool) {
-	grounded, ok := groundGeneratedCost(cost, index)
-	if !ok {
-		return generatedCost{}, false, false
-	}
-	narrowed := grounded.Value != cost.Value
 	return grounded, true, narrowed
 }
 
@@ -529,18 +419,6 @@ func dedupeGenerated(in level1Result) level1Result {
 		points = append(points, point)
 	}
 	in.Points = points
-	seenCosts := map[string]bool{}
-	costs := in.Costs[:0]
-	for _, cost := range in.Costs {
-		key := strings.ToLower(strings.TrimSpace(cost.Option + "\x00" + cost.Kind + "\x00" + cost.Value))
-		if seenCosts[key] {
-			in.Stats.Level1Rejected++
-			continue
-		}
-		seenCosts[key] = true
-		costs = append(costs, cost)
-	}
-	in.Costs = costs
 	seenIDs := map[string]bool{}
 	for index := range in.Points {
 		id := strings.TrimSpace(in.Points[index].ID)
@@ -549,15 +427,6 @@ func dedupeGenerated(in level1Result) level1Result {
 		}
 		seenIDs[strings.ToLower(id)] = true
 		in.Points[index].ID = id
-	}
-	seenIDs = map[string]bool{}
-	for index := range in.Costs {
-		id := strings.TrimSpace(in.Costs[index].ID)
-		if id == "" || seenIDs[strings.ToLower(id)] {
-			id = fmt.Sprintf("c%d", index+1)
-		}
-		seenIDs[strings.ToLower(id)] = true
-		in.Costs[index].ID = id
 	}
 	return in
 }
@@ -574,7 +443,7 @@ func (s *Service) verifyClaims(
 	index map[string]search.AtomicSentence,
 	byokKey string,
 ) (level1Result, []string, int, error) {
-	if len(level1.Points) == 0 && len(level1.Costs) == 0 {
+	if len(level1.Points) == 0 {
 		return level1, nil, 0, nil
 	}
 	claims := buildVerifierClaims(level1, index)
@@ -605,9 +474,9 @@ func (s *Service) verifyClaims(
 		// A text-only or malformed verifier response is treated as an unavailable
 		// second level: level 1 already guarantees every ID exists and every text
 		// passes the deterministic gates. The caller marks the search degraded.
-		level1, droppedPoints, droppedCosts := applyDeterministicGrounding(level1, index)
-		level1.Stats.Supported = len(level1.Points) + len(level1.Costs)
-		level1.Stats.Unsupported += droppedPoints + droppedCosts
+		level1, droppedPoints := applyDeterministicGrounding(level1, index)
+		level1.Stats.Supported = len(level1.Points)
+		level1.Stats.Unsupported += droppedPoints
 		return level1, normalizeGapQueries(payload.GapQueries), calls, nil
 	}
 	out := level1Result{Stats: level1.Stats}
@@ -684,53 +553,6 @@ func (s *Service) verifyClaims(
 			out.Stats.Unsupported++
 		}
 	}
-	for _, cost := range level1.Costs {
-		check, ok := statusByID[strings.ToLower(strings.TrimSpace(cost.ID))]
-		if !ok {
-			if len(cost.EvidenceIDs) == 0 && isHonestNoSource(cost.Value) {
-				out.Costs = append(out.Costs, cost)
-				continue
-			}
-			out.Stats.Unsupported++
-			continue
-		}
-		status := strings.ToUpper(strings.TrimSpace(check.Status))
-		if status == "SUPPORTED" && verifierReasonAdmitsGap(check.Reason) {
-			status = "PARTIAL"
-		}
-		switch status {
-		case "SUPPORTED":
-			grounded, ok, narrowed := groundVerifiedCost(cost, index)
-			if !ok {
-				out.Stats.Unsupported++
-				continue
-			}
-			if narrowed {
-				out.Stats.Partial++
-			} else {
-				out.Stats.Supported++
-			}
-			out.Costs = append(out.Costs, grounded)
-		case "PARTIAL":
-			narrowedText := clampText(check.Narrowed, 80)
-			evidence := groundingEvidenceFor(cost.EvidenceIDs, index)
-			if narrowedText != "" && !verify.ContainsAISlop(narrowedText) && len(ungroundedText(narrowedText, evidence)) == 0 {
-				cost.Value = narrowedText
-				cost.SupportReason = clampText(check.Reason, 100)
-				grounded, ok, _ := groundVerifiedCost(cost, index)
-				if !ok {
-					out.Stats.Unsupported++
-					continue
-				}
-				out.Stats.Partial++
-				out.Costs = append(out.Costs, grounded)
-			} else {
-				out.Stats.Unsupported++
-			}
-		default:
-			out.Stats.Unsupported++
-		}
-	}
 	return out, normalizeGapQueries(payload.GapQueries), calls, nil
 }
 
@@ -742,19 +564,10 @@ type verifierClaim struct {
 }
 
 func buildVerifierClaims(in level1Result, index map[string]search.AtomicSentence) []verifierClaim {
-	out := make([]verifierClaim, 0, len(in.Points)+len(in.Costs))
+	out := make([]verifierClaim, 0, len(in.Points))
 	for _, point := range in.Points {
 		claim := verifierClaim{ID: point.ID, Kind: "point", Statement: point.Title + "：" + point.Detail}
 		for _, id := range point.EvidenceIDs {
-			if sentence, ok := index[id]; ok {
-				claim.Evidence = append(claim.Evidence, sentence)
-			}
-		}
-		out = append(out, claim)
-	}
-	for _, cost := range in.Costs {
-		claim := verifierClaim{ID: cost.ID, Kind: "cost:" + cost.Kind, Statement: cost.Value}
-		for _, id := range cost.EvidenceIDs {
 			if sentence, ok := index[id]; ok {
 				claim.Evidence = append(claim.Evidence, sentence)
 			}
@@ -872,19 +685,6 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 	} else if len(accepted.Points) < 3 {
 		items = append(items, fmt.Sprintf("有效后悔点只有%d条，补到3条", len(accepted.Points)))
 	}
-	missingCosts := map[string]bool{}
-	for _, bucket := range []string{"money", "time", "effort"} {
-		if plan.isCompare() {
-			for _, option := range plan.Options {
-				if !hasCostBucket(accepted.Costs, option.Label, bucket) {
-					missingCosts[option.Label] = true
-					items = append(items, fmt.Sprintf("选项 %s 的%s反悔代价缺少真实依据", option.Label, costKindLabel(bucket)))
-				}
-			}
-		} else if !hasCostBucket(accepted.Costs, "", bucket) {
-			items = append(items, fmt.Sprintf("%s反悔代价缺少真实依据", costKindLabel(bucket)))
-		}
-	}
 	if len(items) == 0 {
 		return gapRequest{}
 	}
@@ -905,8 +705,7 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 	}
 
 	if plan.isCompare() {
-		// Severity order: 0-point options, then 1-point options, then options
-		// whose points are complete but whose cost panel lacks evidence.
+		// Severity order: 0-point options, then 1-point options.
 		deficient := make([]PlanOption, 0, len(plan.Options))
 		for _, option := range plan.Options {
 			if count, ok := missingPoints[option.Label]; ok && count == 0 {
@@ -915,14 +714,6 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 		}
 		for _, option := range plan.Options {
 			if count, ok := missingPoints[option.Label]; ok && count == 1 {
-				deficient = append(deficient, option)
-			}
-		}
-		for _, option := range plan.Options {
-			if _, ok := missingPoints[option.Label]; ok {
-				continue
-			}
-			if missingCosts[option.Label] {
 				deficient = append(deficient, option)
 			}
 		}
@@ -1034,167 +825,21 @@ func orderPointsForBuild(plan QueryPlan, points []generatedPoint) []generatedPoi
 	return append(out, remaining...)
 }
 
-func hasCostBucket(costs []generatedCost, option, kind string) bool {
-	for _, cost := range costs {
-		if cost.Kind == kind && cost.Option == option && len(cost.EvidenceIDs) > 0 {
-			return true
-		}
-	}
-	return false
-}
-
-type costMarkerSpec struct {
-	kind    string
-	label   string
-	markers []string
-}
-
-// costBackfillMarkers are deliberately conservative: a cost cell is linked only
-// when an already-accepted point's exact sentence names that kind of cost. The
-// value remains honest about the missing number/period.
-var costBackfillMarkers = []costMarkerSpec{
-	{"money", "钱", []string{"折价", "价格", "维修", "耗材", "成本", "预算", "花了", "收费", "差价", "贵"}},
-	{"time", "时间", []string{"时间", "折腾", "每天", "每周", "每月", "小时", "分钟", "半天", "两天", "几天", "周期", "长期", "反复", "试过"}},
-	{"effort", "折腾", []string{"清理", "拆", "刷", "装", "售后", "排查", "维护", "手动", "设置", "搜", "关", "试过", "反复"}},
-}
-
-type costBackfillCandidate struct {
-	id    string
-	text  string
-	match string
-	user  string
-}
-
-// backfillCosts links a compare/buy cost panel to evidence that already passed
-// verification. Real generators often emit grouped {option,money,time,effort}
-// rows without evidence_ids; instead of spending a gap-search call on a cost
-// bucket, Go reuses an accepted point's exact sentence when it names that kind
-// of cost. The value stays conservative: the amount/period still needs checking.
-func backfillCosts(plan QueryPlan, accepted level1Result, index map[string]search.AtomicSentence) level1Result {
-	if len(accepted.Points) == 0 {
-		return accepted
-	}
-	options := []string{""}
-	if plan.isCompare() {
-		options = plan.optionLabels()
-	}
-	for _, option := range options {
-		candidates := make([]costBackfillCandidate, 0, 4)
-		for _, point := range accepted.Points {
-			if plan.isCompare() && point.Option != option {
-				continue
-			}
-			for _, id := range point.EvidenceIDs {
-				sentence, ok := index[id]
-				if !ok {
-					continue
-				}
-				if plan.isCompare() {
-					sourceOption := normalizeOptionLabel(plan, sentence.Source.Option)
-					if sentence.Source.Option != "" && sourceOption != option {
-						continue
-					}
-				}
-				candidates = append(candidates, costBackfillCandidate{
-					id:    id,
-					text:  strings.TrimSpace(sentence.Text),
-					match: point.MatchReason,
-					user:  point.UserMatch,
-				})
-			}
-		}
-		if len(candidates) == 0 {
-			continue
-		}
-		for _, spec := range costBackfillMarkers {
-			if hasCostBucket(accepted.Costs, option, spec.kind) {
-				continue
-			}
-			picked, ok := pickCostSentence(candidates, spec.markers)
-			if !ok {
-				continue
-			}
-			value := "有用户提到：" + clampText(picked.text, 46) + "（具体金额/周期需自行核实）"
-			value = clampText(value, 80)
-			support := "原句提到" + spec.label + "相关代价；具体数值需以原句为准。"
-			matched := false
-			for index := range accepted.Costs {
-				cost := &accepted.Costs[index]
-				if cost.Option != option || cost.Kind != spec.kind || len(cost.EvidenceIDs) > 0 {
-					continue
-				}
-				cost.Value = value
-				cost.EvidenceIDs = []string{picked.id}
-				cost.SupportReason = support
-				cost.UserMatch = normalizeUserMatch(picked.user)
-				if strings.TrimSpace(picked.match) != "" {
-					cost.MatchReason = picked.match
-				} else {
-					cost.MatchReason = "与上述被接受的原句对应。"
-				}
-				matched = true
-				break
-			}
-			if matched {
-				continue
-			}
-			accepted.Costs = append(accepted.Costs, generatedCost{
-				ID:            "backfill-" + option + "-" + spec.kind,
-				Option:        option,
-				Kind:          spec.kind,
-				Value:         value,
-				EvidenceIDs:   []string{picked.id},
-				SupportReason: support,
-				UserMatch:     normalizeUserMatch(picked.user),
-				MatchReason:   "与上述被接受的原句对应。",
-			})
-		}
-	}
-	return accepted
-}
-
-func pickCostSentence(candidates []costBackfillCandidate, markers []string) (costBackfillCandidate, bool) {
-	for _, candidate := range candidates {
-		if candidate.text == "" {
-			continue
-		}
-		for _, marker := range markers {
-			if marker != "" && strings.Contains(candidate.text, marker) {
-				return candidate, true
-			}
-		}
-	}
-	return costBackfillCandidate{}, false
-}
-
-func costKindLabel(kind string) string {
-	switch kind {
-	case "money":
-		return "钱"
-	case "time":
-		return "时间"
-	default:
-		return "折腾"
-	}
-}
-
 // finalizeBuild turns verified claims into the minimum covering card set and
 // 1:1 citations. It never creates an orphan card.
 func finalizeBuild(
 	plan QueryPlan,
 	accepted level1Result,
 	pool []search.AtomicSentence,
-	dataset model.DatasetStats,
 	now time.Time,
 	stats model.VerificationStats,
-) ([]model.EvidenceCard, []model.RegretPoint, model.ExitCost, []model.OptionRegret, string, model.VerificationStats) {
+) ([]model.EvidenceCard, []model.RegretPoint, []model.OptionRegret, string, model.VerificationStats) {
 	index := search.AtomicByID(pool)
-	// Final provenance gate: deterministic fill points and gap-round claims were
-	// added after the verifier, so every claim is re-checked against the exact
-	// sentences it cites before any card or cost value reaches the client.
-	accepted, groundDroppedPoints, groundDroppedCosts := applyDeterministicGrounding(accepted, index)
+	// Final provenance gate: gap-round claims were added after the verifier, so
+	// every claim is re-checked against the exact sentences it cites before any
+	// card reaches the client.
+	accepted, groundDroppedPoints := applyDeterministicGrounding(accepted, index)
 	stats.DroppedPoints += groundDroppedPoints
-	stats.DroppedCosts += groundDroppedCosts
 	maxCards := plan.maxCards()
 	cardOrder := make([]string, 0, maxCards)
 	cardSet := map[string]bool{}
@@ -1256,18 +901,6 @@ func finalizeBuild(
 		optionPointCount[point.Option]++
 		points = append(points, point)
 	}
-	costs := make([]generatedCost, 0, len(accepted.Costs))
-	for _, cost := range accepted.Costs {
-		cost.EvidenceIDs = capEvidenceIDs(cost.EvidenceIDs, maxEvidencePerClaim)
-		ids, ok := include(cost.EvidenceIDs)
-		if !ok {
-			stats.DroppedCosts++
-			continue
-		}
-		cost.EvidenceIDs = ids
-		costs = append(costs, cost)
-	}
-
 	cards := make([]model.EvidenceCard, 0, len(cardOrder))
 	idToN := map[string]int{}
 	idOption := map[string]string{}
@@ -1275,13 +908,6 @@ func finalizeBuild(
 		for _, id := range point.EvidenceIDs {
 			if idOption[id] == "" {
 				idOption[id] = point.Option
-			}
-		}
-	}
-	for _, cost := range costs {
-		for _, id := range cost.EvidenceIDs {
-			if idOption[id] == "" {
-				idOption[id] = cost.Option
 			}
 		}
 	}
@@ -1331,7 +957,6 @@ func finalizeBuild(
 		}
 	}
 
-	cost := buildExitCost(plan, "", costs, idToN)
 	optionRegrets := make([]model.OptionRegret, 0, len(plan.Options))
 	for _, option := range plan.Options {
 		optionPoints := make([]model.RegretPoint, 0)
@@ -1343,12 +968,11 @@ func finalizeBuild(
 		optionRegrets = append(optionRegrets, model.OptionRegret{
 			Option:       model.DecisionOption{Label: option.Label, Expanded: option.Expanded},
 			RegretPoints: optionPoints,
-			RegretCost:   buildExitCost(plan, option.Label, costs, idToN),
 			CardNs:       optionCardNs(cards, option.Label),
 		})
 	}
 	summary := buildSearchSummary(plan, finalPoints, optionRegrets)
-	return cards, finalPoints, cost, optionRegrets, summary, stats
+	return cards, finalPoints, optionRegrets, summary, stats
 }
 
 func cardNumbers(ids []string, index map[string]int) []int {
@@ -1386,52 +1010,6 @@ func detailWithCitations(detail string, ns []int) string {
 		base = base[:max-len(cite)]
 	}
 	return strings.TrimSpace(string(base) + " " + citations.String())
-}
-
-func buildExitCost(plan QueryPlan, option string, costs []generatedCost, idToN map[string]int) model.ExitCost {
-	out := model.ExitCost{}
-	for _, cost := range costs {
-		if cost.Option != option {
-			continue
-		}
-		ns := cardNumbers(cost.EvidenceIDs, idToN)
-		link := &model.CostEvidence{
-			EvidenceIDs:   cost.EvidenceIDs,
-			SupportReason: cost.SupportReason,
-			UserMatch:     normalizeUserMatch(cost.UserMatch),
-			MatchReason:   cost.MatchReason,
-		}
-		if len(ns) == 0 {
-			link = nil
-		}
-		value := strings.TrimSpace(cost.Value)
-		if len(ns) == 0 {
-			value = "暂未查到公开实例，需自行核实"
-		}
-		switch cost.Kind {
-		case "money":
-			out.Money, out.MoneyEvidence = value, link
-		case "time":
-			out.Time, out.TimeEvidence = value, link
-		case "effort":
-			out.Effort, out.EffortEvidence = value, link
-		}
-	}
-	if strings.TrimSpace(out.Money) == "" {
-		out.Money = "暂未查到公开实例，需自行核实"
-	}
-	if strings.TrimSpace(out.Time) == "" {
-		out.Time = "暂未查到公开实例，需自行核实"
-	}
-	if strings.TrimSpace(out.Effort) == "" {
-		out.Effort = "暂未查到公开实例，需自行核实"
-	}
-	if plan.isCompare() {
-		out.Notes = "这是该选项的反悔代价；没有公开依据的栏目已标明需自行核实。"
-	} else {
-		out.Notes = "金额、时间与折腾程度来自公开讨论的个体经历；没有可靠来源的栏目已标明需自行核实。"
-	}
-	return out
 }
 
 func optionCardNs(cards []model.EvidenceCard, option string) []int {

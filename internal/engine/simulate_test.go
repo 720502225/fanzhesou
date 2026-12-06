@@ -60,7 +60,23 @@ func llmUserAt(llm *fakeLLM, index int) string {
 	return llm.users[index]
 }
 
+func llmSystemAt(llm *fakeLLM, index int) string {
+	llm.mu.Lock()
+	defer llm.mu.Unlock()
+	if index < 0 || index >= len(llm.systems) {
+		return ""
+	}
+	return llm.systems[index]
+}
+
 func testCompareResult() model.SearchResult {
+	cards := sampleCards()
+	cards[0].Option = "N卡"
+	cards[0].EvidenceID = "P1_S1"
+	cards[1].Option = "A卡"
+	cards[1].EvidenceID = "P2_S1"
+	cards[2].Option = "A卡"
+	cards[2].EvidenceID = "P2_S2"
 	return model.SearchResult{
 		Mode:       "compare",
 		CoreEntity: "显卡",
@@ -68,17 +84,25 @@ func testCompareResult() model.SearchResult {
 			{Label: "A卡", Expanded: "AMD Radeon 显卡"},
 			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡"},
 		},
-		Evidence: sampleCards(),
+		Evidence: cards,
 		RegretPoints: []model.RegretPoint{
 			{
 				ID: "p1", Option: "N卡", Title: "电源接口不够",
 				Detail: "原句提到供电接口没插紧会烧 [1]。", Citations: []int{1},
+				EvidenceIDs:   []string{"P1_S1"},
 				SupportReason: "原句描述了供电接口翻车", UserMatch: "avoided", MatchReason: "你确认电源850W够用",
 			},
 			{
 				ID: "p2", Option: "A卡", Title: "掉驱动",
 				Detail: "有人从 2023 到 2024 的驱动全试过，照样掉 [2]。", Citations: []int{2},
+				EvidenceIDs:   []string{"P2_S1"},
 				SupportReason: "原句描述了掉驱动", UserMatch: "hit", MatchReason: "你主要玩光追 3A",
+			},
+			{
+				ID: "p3", Option: "A卡", Title: "二手折价",
+				Detail: "同价位 A 卡转手折价更明显 [3]。", Citations: []int{3},
+				EvidenceIDs:   []string{"P2_S2"},
+				SupportReason: "原句描述了二手折价", UserMatch: "uncertain", MatchReason: "你还没确认会不会出二手",
 			},
 		},
 		OptionRegrets: []model.OptionRegret{
@@ -108,33 +132,35 @@ func TestBuildAgentUserPromptCarriesV04Context(t *testing.T) {
 	decision.AnswersJSON = `[{"question_id":"q2","chip":"电源850W够用","extra":"机箱限长350mm"}]`
 	result := testCompareResult()
 	history := []model.SimMessage{
-		{Role: "user", Content: "我主要玩光追 3A", Round: 1},
-		{Role: "future_self", Content: "光追这块 N 卡省心，但同价位显存少 [2]。", Round: 1},
+		{Role: "user", Branch: "A卡", Content: "我主要玩光追 3A", Round: 1},
+		{Role: "future_self", Branch: "A卡", Content: "光追这块 N 卡省心，但同价位显存少 [2]。", Round: 1},
 	}
-	prompt := buildAgentUserPrompt(decision, result, history, "电源查过了，850W够用，别再说电源。我就想买新卡。", 2)
+	prompt := buildAgentUserPrompt(decision, result, history, "电源查过了，850W够用，别再说电源。我就想买新卡。", 2, "A卡")
 
 	for _, want := range []string{
 		"<decision>我想买一块显卡打游戏，我买A卡还是N卡</decision>",
+		"你就是当年选了「A卡」、吃了大亏、后悔得想穿越回来拽住过去自己的本人",
+		"只准从「A卡」这条路的亲历后悔说话",
 		"【决策模式】\ncompare / 显卡",
 		"选项：A卡（AMD Radeon 显卡）；N卡（英伟达 NVIDIA RTX 显卡）；",
 		"电源850W够用",
 		"机箱限长350mm",
 		"【已核验后悔点（含用户匹配）】",
-		"依据=原句描述了供电接口翻车",
-		"匹配=avoided（你确认电源850W够用）",
+		"依据=原句描述了掉驱动",
 		"匹配=hit（你主要玩光追 3A）",
-		"钱=二手折价约800元",
-		"时间=处理周期约2周",
-		"折腾=清洁打包挂二手",
-		"备注：来自公开讨论，个体差异大",
-		"钱匹配=uncertain（没有公开价格）",
+		"掉驱动：有人从 2023 到 2024 的驱动全试过，照样掉 [1]。 引用=[1]",
+		"二手折价：同价位 A 卡转手折价更明显 [2]。 引用=[2]",
+		"匹配=uncertain（你还没确认会不会出二手）",
 		"【最小证据卡片】",
-		"原句=有用户说买回来两周就闲置",
+		"[1] 选项=A卡 标题=维护清理麻烦",
+		"原句=清理和耗材更换比想象中费时间",
+		"[2] 选项=A卡 标题=预算超支",
 		"【完整对话历史】",
+		"只包含「A卡」这条路的记录",
 		"我主要玩光追 3A",
 		"这是第2轮，最多10轮",
 		"明确划掉，不要复读",
-		"这是二选一",
+		"这是二选一，但你只能站在「A卡」这条路上",
 		"用户已经排除的条件不要再当成风险提",
 		"回答不必以问句结尾",
 	} {
@@ -142,9 +168,14 @@ func TestBuildAgentUserPromptCarriesV04Context(t *testing.T) {
 			t.Errorf("simulate prompt missing %q:\n%s", want, prompt)
 		}
 	}
-	for _, forbidden := range []string{"第3轮", "60-140", "60–140", "最后一个字符必须是", "必须有问号", "必须用问号"} {
+	for _, forbidden := range []string{
+		"第3轮", "60-140", "60–140", "最后一个字符必须是", "必须有问号", "必须用问号",
+		"围绕两边各自的后悔", "承认两边都有代价", "电源接口不够", "匹配=avoided",
+		"原句=有用户说买回来两周就闲置",
+		"【反悔代价】", "<regret_cost>", "钱=二手折价约800元", "钱匹配=uncertain",
+	} {
 		if strings.Contains(prompt, forbidden) {
-			t.Errorf("simulate prompt still contains legacy rule %q:\n%s", forbidden, prompt)
+			t.Errorf("simulate prompt still contains legacy/neutral content %q:\n%s", forbidden, prompt)
 		}
 	}
 }
@@ -152,8 +183,8 @@ func TestBuildAgentUserPromptCarriesV04Context(t *testing.T) {
 func TestSimulateCompareCorrectionAcknowledgesExcludedPower(t *testing.T) {
 	store := newFakeStore()
 	store.setMessages([]model.SimMessage{
-		{Role: "user", Content: "我主要玩光追 3A", Round: 1},
-		{Role: "future_self", Content: "光追这块 N 卡省心，但同价位显存少 [2]。", Round: 1},
+		{Role: "user", Branch: "A卡", Content: "我主要玩光追 3A", Round: 1},
+		{Role: "future_self", Branch: "A卡", Content: "光追这块 N 卡省心，但同价位显存少 [2]。", Round: 1},
 	})
 	llm := newFakeLLM(t, func(system, user string) string {
 		if !strings.Contains(system, "未来自我 Agent") {
@@ -165,7 +196,7 @@ func TestSimulateCompareCorrectionAcknowledgesExcludedPower(t *testing.T) {
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 	message := "电源查过了，850W够用，别再说电源。我就想买新卡。"
 
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), message, 2, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", message, 2, "")
 	if err != nil {
 		t.Fatalf("Simulate: %v", err)
 	}
@@ -189,16 +220,22 @@ func TestSimulateCompareCorrectionAcknowledgesExcludedPower(t *testing.T) {
 
 	prompt := llm.lastUser()
 	for _, want := range []string{
+		"你就是当年选了「A卡」、吃了大亏、后悔得想穿越回来拽住过去自己的本人",
 		"【决策模式】\ncompare / 显卡",
 		"选项：A卡",
-		"匹配=avoided（你确认电源850W够用）",
+		"匹配=hit（你主要玩光追 3A）",
 		message,
 		"这是第2轮，最多10轮",
-		"这是二选一",
+		"这是二选一，但你只能站在「A卡」这条路上",
 		"明确划掉，不要复读",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("compare-correction prompt missing %q:\n%s", want, prompt)
+		}
+	}
+	for _, forbidden := range []string{"匹配=avoided", "电源接口不够"} {
+		if strings.Contains(prompt, forbidden) {
+			t.Errorf("compare-correction prompt leaked the other branch's material %q:\n%s", forbidden, prompt)
 		}
 	}
 	if got := strings.Count(prompt, message); got != 1 {
@@ -211,11 +248,11 @@ func TestSimulateRetainsTenRoundsOfHistory(t *testing.T) {
 	messages := make([]model.SimMessage, 0, 19)
 	for round := 1; round <= 9; round++ {
 		messages = append(messages,
-			model.SimMessage{Role: "user", Content: fmt.Sprintf("第%d轮用户问题", round), Round: round},
-			model.SimMessage{Role: "future_self", Content: fmt.Sprintf("第%d轮未来回复", round), Round: round},
+			model.SimMessage{Role: "user", Branch: "A卡", Content: fmt.Sprintf("第%d轮用户问题", round), Round: round},
+			model.SimMessage{Role: "future_self", Branch: "A卡", Content: fmt.Sprintf("第%d轮未来回复", round), Round: round},
 		)
 	}
-	messages = append(messages, model.SimMessage{Role: "user", Content: "第10轮当前消息", Round: 10})
+	messages = append(messages, model.SimMessage{Role: "user", Branch: "A卡", Content: "第10轮当前消息", Round: 10})
 	store.setMessages(messages)
 
 	llm := newFakeLLM(t, func(system, user string) string {
@@ -227,7 +264,7 @@ func TestSimulateRetainsTenRoundsOfHistory(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	if _, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "第10轮当前消息", 10, ""); err != nil {
+	if _, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "第10轮当前消息", 10, ""); err != nil {
 		t.Fatalf("Simulate round 10: %v", err)
 	}
 	prompt := llm.lastUser()
@@ -269,6 +306,213 @@ func TestSanitizeHistoryKeepsFullTenRounds(t *testing.T) {
 	}
 }
 
+func TestBranchMaterialsFiltersAndRenumbers(t *testing.T) {
+	result := testCompareResult()
+	result.Evidence = append(result.Evidence, model.EvidenceCard{
+		N: 4, EvidenceID: "P1_S2", Option: "N卡", Title: "N卡另一条原句", Summary: "N卡别的坑",
+	})
+	result.RegretPoints = append(result.RegretPoints, model.RegretPoint{
+		ID: "p4", Option: "A卡", Title: "混入别的分支的引用",
+		Detail:    "A卡主坑 [2]，另一条路 [4]，重复 [2]。",
+		Citations: []int{2, 4, 2}, EvidenceIDs: []string{"P2_S1", "P1_S2"},
+	})
+
+	aBranch := branchMaterials(result, "A卡")
+	if len(aBranch.Evidence) != 2 {
+		t.Fatalf("A卡 evidence = %d cards, want 2: %+v", len(aBranch.Evidence), aBranch.Evidence)
+	}
+	if aBranch.Evidence[0].N != 1 || aBranch.Evidence[0].EvidenceID != "P2_S1" ||
+		aBranch.Evidence[1].N != 2 || aBranch.Evidence[1].EvidenceID != "P2_S2" {
+		t.Fatalf("A卡 cards were not renumbered 1..N consistently: %+v", aBranch.Evidence)
+	}
+	for _, card := range aBranch.Evidence {
+		if card.Option != "A卡" {
+			t.Fatalf("A卡 material kept another branch's card: %+v", card)
+		}
+	}
+	if len(aBranch.RegretPoints) != 3 {
+		t.Fatalf("A卡 regret points = %d, want 3", len(aBranch.RegretPoints))
+	}
+	if got := aBranch.RegretPoints[0].Detail; !strings.Contains(got, "照样掉 [1]") {
+		t.Fatalf("A卡 point detail citation was not remapped: %q", got)
+	}
+	if got := aBranch.RegretPoints[0].Citations; len(got) != 1 || got[0] != 1 {
+		t.Fatalf("A卡 point citations = %v, want [1]", got)
+	}
+	if got := aBranch.RegretPoints[1].Detail; !strings.Contains(got, "折价更明显 [2]") {
+		t.Fatalf("A卡 second point citation was not remapped: %q", got)
+	}
+	if got := aBranch.RegretPoints[2].Citations; len(got) != 1 || got[0] != 1 {
+		t.Fatalf("cross-branch citation was not dropped and remapped: %v", got)
+	}
+	if got := aBranch.RegretPoints[2].Detail; !strings.Contains(got, "A卡主坑 [1]") ||
+		strings.Contains(got, "[4]") || strings.Contains(got, "[2]") {
+		t.Fatalf("cross-branch detail markers were not remapped: %q", got)
+	}
+	if got := aBranch.RegretPoints[2].EvidenceIDs; len(got) != 1 || got[0] != "P2_S1" {
+		t.Fatalf("cross-branch evidence IDs were not filtered: %v", got)
+	}
+
+	// The helper is pure: the caller's result is unchanged.
+	if result.Evidence[0].N != 1 || result.Evidence[1].N != 2 || result.Evidence[2].N != 3 {
+		t.Fatalf("branchMaterials mutated the source card numbers: %+v", result.Evidence)
+	}
+	if got := result.RegretPoints[1].Citations; len(got) != 1 || got[0] != 2 {
+		t.Fatalf("branchMaterials mutated the source citations: %v", got)
+	}
+
+	nBranch := branchMaterials(result, "N卡")
+	if len(nBranch.Evidence) != 2 || nBranch.Evidence[0].N != 1 || nBranch.Evidence[1].N != 2 {
+		t.Fatalf("N卡 cards were not renumbered: %+v", nBranch.Evidence)
+	}
+	if len(nBranch.RegretPoints) != 1 || nBranch.RegretPoints[0].Title != "电源接口不够" {
+		t.Fatalf("N卡 regret points = %+v", nBranch.RegretPoints)
+	}
+
+	buy := model.SearchResult{
+		Mode:         "buy_or_not",
+		Evidence:     result.Evidence,
+		RegretPoints: result.RegretPoints,
+	}
+	kept := branchMaterials(buy, "default")
+	if len(kept.Evidence) != len(buy.Evidence) || len(kept.RegretPoints) != len(buy.RegretPoints) {
+		t.Fatalf("buy_or_not must keep all material: %d/%d", len(kept.Evidence), len(kept.RegretPoints))
+	}
+	if kept.Evidence[0].N != 1 || kept.Evidence[1].N != 2 || kept.Evidence[2].N != 3 || kept.Evidence[3].N != 4 {
+		t.Fatalf("buy_or_not card numbering changed: %+v", kept.Evidence)
+	}
+}
+
+func TestSimulateBranchHistoryIsolation(t *testing.T) {
+	store := newFakeStore()
+	store.setMessages([]model.SimMessage{
+		{Role: "user", Branch: "A卡", Content: "A卡第一轮用户的话", Round: 1},
+		{Role: "future_self", Branch: "A卡", Content: "A卡第一轮后悔的话", Round: 1},
+		{Role: "user", Branch: "N卡", Content: "N卡第一轮用户的话", Round: 1},
+		{Role: "future_self", Branch: "N卡", Content: "N卡第一轮后悔的话", Round: 1},
+	})
+	llm := newFakeLLM(t, func(system, user string) string {
+		if !strings.Contains(system, "未来自我 Agent") {
+			return defaultLLMReply(system, user)
+		}
+		return agentReply(compareCorrectionReply)
+	})
+	svc := newService(t, store, newFakeCache(), llm, nil)
+	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
+
+	if _, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "A卡第二轮用户的话", 2, ""); err != nil {
+		t.Fatalf("Simulate A卡 round 2: %v", err)
+	}
+	aPrompt := llm.lastUser()
+	for _, want := range []string{"A卡第一轮用户的话", "A卡第一轮后悔的话", "A卡第二轮用户的话"} {
+		if !strings.Contains(aPrompt, want) {
+			t.Errorf("A卡 prompt missing its own history %q:\n%s", want, aPrompt)
+		}
+	}
+	for _, leaked := range []string{"N卡第一轮用户的话", "N卡第一轮后悔的话"} {
+		if strings.Contains(aPrompt, leaked) {
+			t.Errorf("A卡 prompt leaked another branch's history %q:\n%s", leaked, aPrompt)
+		}
+	}
+	if got := strings.Count(aPrompt, "用户（第"); got != 1 {
+		t.Fatalf("A卡 prompt has %d history user lines, want 1:\n%s", got, aPrompt)
+	}
+
+	if _, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "N卡", "N卡第二轮用户的话", 2, ""); err != nil {
+		t.Fatalf("Simulate N卡 round 2: %v", err)
+	}
+	nPrompt := llm.lastUser()
+	if !strings.Contains(nPrompt, "N卡第一轮用户的话") || !strings.Contains(nPrompt, "N卡第一轮后悔的话") {
+		t.Errorf("N卡 prompt missing its own history:\n%s", nPrompt)
+	}
+	for _, leaked := range []string{"A卡第一轮用户的话", "A卡第一轮后悔的话"} {
+		if strings.Contains(nPrompt, leaked) {
+			t.Errorf("N卡 prompt leaked another branch's history %q:\n%s", leaked, nPrompt)
+		}
+	}
+}
+
+func TestSimulateValidatesCitationsAgainstBranchCards(t *testing.T) {
+	replyWithSecondCard := "当年选 N 卡最后悔的是电源接口和机箱长度这两笔账，我折腾了很久 [2]。"
+	llm := newFakeLLM(t, func(system, user string) string {
+		if !strings.Contains(system, "未来自我 Agent") {
+			return defaultLLMReply(system, user)
+		}
+		return agentReply(replyWithSecondCard)
+	})
+	svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
+	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
+
+	// N卡 has one card, so [2] is out of range and must be stripped.
+	nReply, nCitations, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "N卡", "电源查过了", 1, "")
+	if err != nil {
+		t.Fatalf("Simulate N卡: %v", err)
+	}
+	if strings.Contains(nReply, "[2]") {
+		t.Fatalf("N卡 reply kept an out-of-range branch citation: %q", nReply)
+	}
+	if len(nCitations) != 0 {
+		t.Fatalf("N卡 citations = %v, want none (branch has one card)", nCitations)
+	}
+	prompt := llm.lastUser()
+	if strings.Contains(prompt, "选项=A卡") {
+		t.Fatalf("N卡 prompt leaked A卡 cards:\n%s", prompt)
+	}
+	system := llmSystemAt(llm, 0)
+	if !strings.Contains(system, "n 必须在 1..1 内") {
+		t.Fatalf("N卡 system prompt did not bound citations to branch cards:\n%s", system)
+	}
+
+	// A卡 has two cards, so the same [2] is valid against its branch material.
+	aReply, aCitations, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "电源查过了", 1, "")
+	if err != nil {
+		t.Fatalf("Simulate A卡: %v", err)
+	}
+	if !strings.Contains(aReply, "[2]") {
+		t.Fatalf("A卡 reply dropped a valid branch citation: %q", aReply)
+	}
+	if len(aCitations) != 1 || aCitations[0] != 2 {
+		t.Fatalf("A卡 citations = %v, want [2]", aCitations)
+	}
+}
+
+func TestSimulatePersonaIsBranchSpecific(t *testing.T) {
+	result := testCompareResult()
+	systemA := buildSimulateSystemPrompt(result, "A卡")
+	if !strings.Contains(systemA, "你就是当年选了「A卡」、吃了大亏、后悔得想穿越回来拽住过去自己的本人") {
+		t.Fatalf("compare persona did not name the chosen branch:\n%s", systemA)
+	}
+	if strings.Contains(systemA, "你就是当年做了这个决定后真后悔的自己") {
+		t.Fatalf("compare persona fell back to the buy_or_not persona:\n%s", systemA)
+	}
+	for _, banned := range []string{"高薪这块得分开看", "两边都有各自的代价", "各有利弊", "客观分析", "中立"} {
+		if !strings.Contains(systemA, banned) {
+			t.Errorf("compare persona does not explicitly ban %q:\n%s", banned, systemA)
+		}
+	}
+	if strings.Contains(systemA, "承认两边都有代价") {
+		t.Fatalf("compare persona still asks for neutral fence-sitting:\n%s", systemA)
+	}
+
+	systemN := buildSimulateSystemPrompt(result, "N卡")
+	if !strings.Contains(systemN, "当年选了「N卡」") || strings.Contains(systemN, "当年选了「A卡」") {
+		t.Fatalf("N卡 persona is not branch-specific:\n%s", systemN)
+	}
+
+	buyResult := model.SearchResult{Mode: "buy_or_not", Evidence: sampleCards()}
+	systemBuy := buildSimulateSystemPrompt(buyResult, "default")
+	if !strings.Contains(systemBuy, "你就是当年做了这个决定后真后悔的自己") {
+		t.Fatalf("buy_or_not persona missing:\n%s", systemBuy)
+	}
+	if strings.Contains(systemBuy, "当年选了「") || strings.Contains(systemBuy, "另一条路") {
+		t.Fatalf("buy_or_not persona leaked compare wording:\n%s", systemBuy)
+	}
+	userBuy := buildAgentUserPrompt(testDecision("要不要买一台扫地机器人"), buyResult, nil, "要不要买", 1, "default")
+	if !strings.Contains(userBuy, "你就是当年做了这个决定后真后悔的自己") {
+		t.Fatalf("buy_or_not user prompt missing persona:\n%s", userBuy)
+	}
+}
+
 func TestSimulateRepairsInvalidCitations(t *testing.T) {
 	store := newFakeStore()
 	llm := newFakeLLM(t, func(system, user string) string {
@@ -284,7 +528,7 @@ func TestSimulateRepairsInvalidCitations(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, citations, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "电源查过了", 1, "")
+	reply, citations, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "电源查过了", 1, "")
 	if err != nil {
 		t.Fatalf("Simulate: %v", err)
 	}
@@ -321,7 +565,7 @@ func TestSimulateRepairsCitationBeforeLengthCheck(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "电源查过了", 1, "")
+	reply, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "电源查过了", 1, "")
 	if err != nil {
 		t.Fatalf("Simulate: %v", err)
 	}
@@ -349,7 +593,7 @@ func TestSimulateMalformedJSONIsNeverReturnedAsDialogue(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "电源查过了", 1, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "电源查过了", 1, "")
 	if !errors.Is(err, ErrSimulationBlocked) {
 		t.Fatalf("error = %v, want ErrSimulationBlocked", err)
 	}
@@ -377,7 +621,7 @@ func TestSimulateRetriesOnceOnSlopThenSucceeds(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "预算已经定了", 1, "")
+	reply, _, _, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "预算已经定了", 1, "")
 	if err != nil {
 		t.Fatalf("Simulate: %v", err)
 	}
@@ -411,7 +655,7 @@ func TestSimulateBlocksAfterOneSlopRewrite(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "预算已经定了", 1, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "预算已经定了", 1, "")
 	if !errors.Is(err, ErrSimulationBlocked) {
 		t.Fatalf("error = %v, want ErrSimulationBlocked", err)
 	}
@@ -434,7 +678,7 @@ func TestSimulateReturnsHonestErrorInsteadOfTemplate(t *testing.T) {
 	svc := newService(t, store, newFakeCache(), llm, nil)
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "预算已经定了", 1, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "预算已经定了", 1, "")
 	if !errors.Is(err, ErrSimulationBlocked) {
 		t.Fatalf("error = %v, want ErrSimulationBlocked", err)
 	}
@@ -448,7 +692,7 @@ func TestSimulateNoKeyIsHonestUnavailable(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), AllowDemoFallback: true})
 	decision := testDecision("要不要买一台扫地机器人")
 	result := model.SearchResult{Evidence: sampleCards()}
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, result, "要不要买", 1, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, result, "default", "要不要买", 1, "")
 	if !errors.Is(err, ErrLLMUnavailable) {
 		t.Fatalf("error = %v, want ErrLLMUnavailable", err)
 	}
@@ -486,7 +730,7 @@ func TestSimulateProviderErrorReturnsHonestError(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), Provider: provider, AllowDemoFallback: true})
 	decision := testDecision("我想买一块显卡打游戏，我买A卡还是N卡")
 
-	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "电源查过了", 1, "")
+	reply, citations, suggestions, err := svc.Simulate(context.Background(), decision, testCompareResult(), "A卡", "电源查过了", 1, "")
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("error = %v, want %v", err, wantErr)
 	}
@@ -511,7 +755,7 @@ func TestSimulateEnforcesLengthWithoutTruncation(t *testing.T) {
 			return agentReply(want)
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if err != nil {
 			t.Fatalf("Simulate: %v", err)
 		}
@@ -537,7 +781,7 @@ func TestSimulateEnforcesLengthWithoutTruncation(t *testing.T) {
 			return agentReply(want)
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if err != nil {
 			t.Fatalf("Simulate: %v", err)
 		}
@@ -559,7 +803,7 @@ func TestSimulateEnforcesLengthWithoutTruncation(t *testing.T) {
 			return agentReply(lengthReply(maxAgentReplyRunes + 1))
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if !errors.Is(err, ErrSimulationBlocked) {
 			t.Fatalf("error = %v, want ErrSimulationBlocked", err)
 		}
@@ -581,7 +825,7 @@ func TestSimulateEnforcesLengthWithoutTruncation(t *testing.T) {
 			return agentReply(lengthReply(minAgentReplyRunes - 1))
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		reply, _, _, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if !errors.Is(err, ErrSimulationBlocked) {
 			t.Fatalf("error = %v, want ErrSimulationBlocked", err)
 		}
@@ -606,7 +850,7 @@ func TestSimulateSuggestionsAreValidatedAndToppedUp(t *testing.T) {
 			return agentReply(compareCorrectionReply, "好", strings.Repeat("超长建议", 7), "你真正在意的是预算")
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if err != nil {
 			t.Fatalf("Simulate: %v", err)
 		}
@@ -638,7 +882,7 @@ func TestSimulateSuggestionsAreValidatedAndToppedUp(t *testing.T) {
 			return agentReply(compareCorrectionReply, "一", "二", "三", "四")
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if err != nil {
 			t.Fatalf("Simulate: %v", err)
 		}
@@ -655,7 +899,7 @@ func TestSimulateSuggestionsAreValidatedAndToppedUp(t *testing.T) {
 			return agentReplyWithoutSuggestions(compareCorrectionReply)
 		})
 		svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
-		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "电源查过了", 1, "")
+		_, _, suggestions, err := svc.Simulate(context.Background(), decision, result, "A卡", "电源查过了", 1, "")
 		if err != nil {
 			t.Fatalf("Simulate: %v", err)
 		}
@@ -700,18 +944,24 @@ func TestDynamicSuggestionsDeriveFromResult(t *testing.T) {
 }
 
 func TestSimulatePromptsHaveNoLegacyRules(t *testing.T) {
-	prompts := simulateSystemPrompt + "\n" + simulateExample
+	result := testCompareResult()
+	prompts := buildSimulateSystemPrompt(result, "A卡") + "\n" + simulateExampleFor(result, "A卡")
 	for _, forbidden := range []string{
 		"三年后的自己", "fallbackSimReply", "60-140", "60–140",
 		"第3轮", "三轮", "3轮", "3 轮", "最后一个字符必须是", "必须有问号", "必须用问号",
+		"承认两边都有代价", "围绕两边各自的后悔", "快捷回复气泡", "2-3 个", "suggestions",
 	} {
 		if strings.Contains(prompts, forbidden) {
 			t.Errorf("simulate prompt still contains legacy content %q", forbidden)
 		}
 	}
-	for _, want := range []string{"未来自我 Agent", "25-260", "2-3 个", "compare", "不要每轮追问", "严禁复读", "回答可以是陈述"} {
+	for _, want := range []string{
+		"未来自我 Agent", "25-260", "不要每轮追问", "严禁复读", "回答可以是陈述",
+		"你就是当年选了「A卡」、吃了大亏、后悔得想穿越回来拽住过去自己的本人",
+		"严禁和稀泥", "高薪这块得分开看", "两边都有各自的代价", "各有利弊", "客观分析", "中立",
+	} {
 		if !strings.Contains(prompts, want) {
-			t.Errorf("simulate prompt missing v0.4 rule %q", want)
+			t.Errorf("simulate prompt missing branch-persona rule %q", want)
 		}
 	}
 }
@@ -758,19 +1008,19 @@ func TestSimulateRoundCapsAndValidation(t *testing.T) {
 	svc := New(Deps{Store: newFakeStore(), AllowDemoFallback: true})
 	decision := testDecision("要不要买一台扫地机器人")
 	result := model.SearchResult{Evidence: sampleCards()}
-	if _, _, _, err := svc.Simulate(context.Background(), nil, result, "要不要买", 1, ""); !errors.Is(err, ErrInvalidDecision) {
+	if _, _, _, err := svc.Simulate(context.Background(), nil, result, "default", "要不要买", 1, ""); !errors.Is(err, ErrInvalidDecision) {
 		t.Fatalf("nil decision error = %v", err)
 	}
-	if _, _, _, err := svc.Simulate(context.Background(), decision, model.SearchResult{}, "要不要买", 1, ""); !errors.Is(err, ErrNoEvidence) {
+	if _, _, _, err := svc.Simulate(context.Background(), decision, model.SearchResult{}, "default", "要不要买", 1, ""); !errors.Is(err, ErrNoEvidence) {
 		t.Fatalf("no evidence error = %v", err)
 	}
-	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "要不要买", 0, ""); !errors.Is(err, ErrInvalidRound) {
+	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "default", "要不要买", 0, ""); !errors.Is(err, ErrInvalidRound) {
 		t.Fatalf("round 0 error = %v", err)
 	}
-	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "要不要买", 11, ""); !errors.Is(err, ErrInvalidRound) {
+	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "default", "要不要买", 11, ""); !errors.Is(err, ErrInvalidRound) {
 		t.Fatalf("round 11 error = %v", err)
 	}
-	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "   ", 1, ""); !errors.Is(err, ErrInvalidMessage) {
+	if _, _, _, err := svc.Simulate(context.Background(), decision, result, "default", "   ", 1, ""); !errors.Is(err, ErrInvalidMessage) {
 		t.Fatalf("empty message error = %v", err)
 	}
 }
