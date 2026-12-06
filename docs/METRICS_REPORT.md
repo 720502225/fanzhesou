@@ -192,7 +192,7 @@
 | `qa/v03/tests/browser-v03.mjs` | **54 / 54** | Chrome 159 mock：分类、3 卡、2 行 clamp、44% 分屏、flash、sidecar、3 轮、400 |
 | `qa/v03/tests/metrics.mjs` | **22 / 22** | cold/warm、singleflight、free-2 并发、BYOK sentinel、cancel、slop |
 | `qa/v03/tests/late-quote-ui.mjs` | **10 / 10** | quote 在/不在 content_text 的阅读器 fallback + 内联高亮 |
-| `qa/v03/tests/final-real-v03.mjs` first run | 60 PASS / 1 PENDING | PENDING 仅 healthz 版本号；GPU P0 历史 |
+| `qa/v03/tests/final-real-v03.mjs` first run | 60 PASS / 1 未决（历史） | 未决仅 healthz 版本号；GPU P0 历史 |
 | `qa/v03/tests/final-real-v03.mjs --case=gpu` | 43 PASS / 1 FAIL | 唯一 FAIL 为 R-1 quote_exact；相关性 3/3 PASS |
 | `qa/tests/secrets.mjs` | **14 / 14** | `.env` 未跟踪；工作树/日志/evidence 无真实密钥 |
 
@@ -247,7 +247,7 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 | `qa/v03/FINAL_QA.md` | H4 最终签收：PASS with documented residual R-1 |
 | `qa/v03/evidence/METRICS_RAW-firstrun-p0.json` | 第一次双用例台账 26→34、GPU P0 |
 | `qa/v03/evidence/METRICS_RAW_gpu_rerun.json` | 修复后 GPU rerun 台账 34→38、3 卡、warm/cancel |
-| `qa/v03/evidence/results-final-real-v03-firstrun-p0.json` | 第一次断言明细（60 PASS / 1 PENDING） |
+| `qa/v03/evidence/results-final-real-v03-firstrun-p0.json` | 第一次断言明细（60 PASS / 1 未决，历史） |
 | `qa/v03/evidence/results-final-real-v03-gpu-rerun.json` | 重跑 43 PASS / 1 FAIL（R-1，已复核） |
 | `qa/v03/evidence/final-real-gpu-rerun-*.png` | GPU rerun 1440/400 截图 |
 | `qa/v03/evidence/final-real-vacuum-*.png` | 扫地机器人 1440 全流程 |
@@ -506,115 +506,153 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 
 ---
 
-## v0.6.0 指标（代码完成；真实三用例待运行；全部 PENDING）
+## v0.6.0 指标（QA PASS，2026-12-06 冷跑）
 
-> **状态：PENDING。** v0.6.0 只跑**一次**真实三用例（真实知乎 + 真实 DeepSeek，合计
-> **≤16** 次 data API 调用）：`node qa/v06/tests/three-cases.mjs`。本段给出**要引用的
-> 确切字段**，数值一律 `PENDING`，由 release lead 跑完后从
-> `qa/v06/evidence/results-v06.json` 与 `logs/traces/*_search_<decision_id>.json`
-> 逐项回填。**回填前不得写任何 v0.6 数字，也不得把 v0.5 的 7/12、341/341 当成 v0.6。**
->
-> 三个用例：① `我要买一个最新款的小米SU7，怎么说`（buy_or_not，大额）；
-> ② `我买显卡a卡还是n卡`（compare）；③ `我要不要买一个扫地机器人`（buy_or_not，小额）。
-> 每个用例使用独立匿名 `fzs_uid`（免费额度 2 次/身份）。
+> **状态：QA PASS（with P1 content-quality limitations）。** 快照 2026-12-06 22:25–22:30
+> （+08:00），`run_id=2026-12-06T14-25-52-464Z`，冻结点 commit `e3d03c1`。
+> v0.6.0 只跑了**一次**真实三用例（真实知乎 + 真实 DeepSeek），合计 data API **13/16**。
+> 数值全部取自 `qa/v06/evidence/results-v06.json` 与三份 search trace（已归档
+> `qa/v06/evidence/traces/`，3/3 sha 一致）；真实 UI cache probe（真 Chrome 缓存回放）
+> **153/153、0 fail**，新增真实知乎调用 **0**。
+> **v0.5 的 7/12、341/341 只属于 v0.5，不是 v0.6 证据。**
+> P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
+> **P1 内容质量残余 5 条见 §8，发布说明必须披露。**
 
-### 1. 真实 API 台账（PENDING）
+### 1. 真实 API 台账
 
-| 用例 | `zhihu_search` | `global_search` | GitHub | 补搜 | 小计 | 来源字段 |
+| 用例 | `zhihu_search` | `global_search` | GitHub | 补搜 / repair | 小计 | 来源字段 |
 |---|---:|---:|---:|---:|---:|---|
-| ① 小米SU7（buy） | PENDING | PENDING | 0（非技术决策） | PENDING | PENDING | `cases[0].zhihu_calls` + trace `raw_retrieval[].source` |
-| ② A卡 vs N卡（compare） | PENDING | PENDING | 0（compare 不发） | PENDING | PENDING | `cases[1].zhihu_calls` + trace |
-| ③ 扫地机器人（buy） | PENDING | PENDING | 0（非技术决策） | PENDING | PENDING | `cases[2].zhihu_calls` + trace |
-| **合计** | PENDING | PENDING | PENDING | PENDING | **PENDING / 16** | `budget.data_api_calls`、日志 `zhihu_calls=<n>/16` |
+| ① 小米SU7（buy） | **3** | **1** | 0（非技术决策） | 0 | **4** | `cases[0].zhihu_calls` + trace `raw_retrieval[].source` |
+| ② A卡 vs N卡（compare） | **4** | **1** | 0（compare 不发） | 0（repair 未触发） | **5** | `cases[1].zhihu_calls` + trace |
+| ③ 扫地机器人（buy） | **3** | **1** | 0（非技术决策） | 0 | **4** | `cases[2].zhihu_calls` + trace |
+| **合计** | **10** | **3** | **0** | **0** | **13 / 16** | `budget.data_api_calls`、日志 `zhihu_calls=13/16` |
 
 计数口径：每用例 `done.zhihu_calls`（后端自报的 `zhihu_search` 次数，**不含**
 `global_search`）加上 trace `raw_retrieval[]` 里 `source=global|github` 的条目。
 补搜（gap）次数已经包含在 `done.zhihu_calls` 里，**不要**在 trace 里重复计 `source=gap`。
-预算数学：compare 4+1、两个 buy 各 3+1 = 13；最坏 +2（1 轮补搜）+1（技术类 GitHub）= **16**。
+**UI cache probe 不计入**：它是缓存回放，三例 `done.zhihu_calls=0`，新增真实调用 0。
 
-### 2. stance gate 指标（v0.6 的核心，PENDING）
+### 2. stance gate 指标（v0.6 的核心）
 
-| 指标 | 定义 | 来源字段 | 三用例值 |
-|---|---|---|---|
-| 批次数 | 本次 search 发出几次 DeepSeek 判定调用（含失败重试算 1 批） | `stance_gate.stats.batches`、`stance_gate.batches.length` | **PENDING** |
-| 每批句数 | 单次调用携带的候选句数，**上限 35** | `stance_gate.batches[].sentence_count` | **PENDING** |
-| 每批文章数 | 单次调用携带的来源文章数，**上限 3** | `stance_gate.batches[].article_ids.length` | **PENDING** |
-| 每批 picked | 该批模型选中的句 id 列表（合并前） | `stance_gate.batches[].picked` | **PENDING** |
-| 截断/重试 | 是否撞 `max_tokens`、调用了几次 | `stance_gate.batches[].truncated` / `.attempts` | **PENDING** |
-| 已判定句数 | 成功批覆盖的池内句子数 | `stance_gate.stats.judged` | **PENDING** |
-| **漏判数** | 重试后仍失败的批所含句数，**必须为 0** | `stance_gate.missing_count` / `.stats.missing_count` | **PENDING（必须 0）** |
-| 保留句数 | 合并后实际进生成器的句数（REGRET 优先，每篇 ≤1，`<3` 篇时 ≤2） | `stance_gate.stats.regret` + `.negative`、`stance_gate.kept_by_source` | **PENDING** |
-| 池子总量 | 进 gate 前的候选句总数（v0.5 的 197/154 就在这里） | `atomic_pool.sentences.length`、`atomic_pool.raw_count` | **PENDING** |
-| 成卡篇数 | 最终卡片覆盖的不同文章数 | `final_output.cards[].source_key` 去重 | **PENDING** |
+| 指标 | 定义 | 来源字段 | 用例 1 | 用例 2 | 用例 3 |
+|---|---|---|---|---|---|
+| 批次数 | 本次 search 发出几次 DeepSeek 判定调用（含失败重试算 1 批） | `stance_gate.stats.batches`、`stance_gate.batches.length` | **8** | **4** | **6** |
+| 每批句数 | 单次调用携带的候选句数，**上限 35** | `stance_gate.batches[].sentence_count` | 32/24/26/25/33/**35**/17/27 | 28/30/31/33 | 34/33/34/**35**/21/29 |
+| 每批文章数 | 单次调用携带的来源文章数，**上限 3** | `stance_gate.batches[].article_ids.length` | 2/3/3/1/1/1/1/1 | 3/3/3/3 | 2/2/2/2/2/2 |
+| 每批 picked | 该批模型选中的句 id 列表（合并前） | `stance_gate.batches[].picked` | 合计 14 | 合计 10 | 合计 20 |
+| 截断/重试 | 是否撞 `max_tokens`、调用了几次 | `stance_gate.batches[].truncated` / `.attempts` | 全 `false` / 全 `1` | 全 `false` / 全 `1` | 全 `false` / 全 `1` |
+| 已判定句数 | 成功批覆盖的池内句子数 | `stance_gate.stats.judged` | **219** | **122** | **186** |
+| **漏判数** | 重试后仍失败的批所含句数，**必须为 0** | `stance_gate.missing_count` / `.stats.missing_count` | **0 / 0** | **0 / 0** | **0 / 0** |
+| 保留句数 | 合并后实际进生成器的句数（REGRET 优先，每篇 ≤1） | `stance_gate.stats.regret` + `.negative`、`kept_by_source` | 5 + 1；6 篇各 1 | 0 + 6；6 篇各 1 | 5 + 1；6 篇各 1 |
+| 池子总量 | 进 gate 前的候选句总数（v0.5 的 197/154 就在这里） | `atomic_pool.sentences.length`、`atomic_pool.raw_count` | 271（raw 341） | 148（raw 190） | 225（raw 245） |
+| 成卡篇数 | 最终卡片覆盖的不同文章数 | `final_output.cards[].source_key` 去重 | 5 | 4 | 5 |
 
-> **读法**：`missing_count > 0` 说明仍有句子没有判定结果，"完整判定"不成立，验收
-> FAIL；`batches[].truncated=true` 或 `attempts=2` 必须在报告里披露。v0.5 的失败模式
-> （197/154 句一次送审、只判 52/48 句）在 v0.6 的 trace 里应表现为"多批、每批 ≤35 句、
-> missing_count=0"。
+> **读法**：`missing_count > 0` 说明仍有句子没有判定结果，“完整判定”不成立，验收 FAIL；
+> `batches[].truncated=true` 或 `attempts=2` 必须在报告里披露。本轮三例
+> `missing_count=0`、无截断、无重试。
+>
+> **`judged < 池子总量` 不是漏判**：批次规划前会确定性丢弃不可送审句（无法归属选项、广告/导购、
+> 寒暄等），这些句计入 `rejected` 并在 `filter_funnel` / `stance_gate.verdicts` 留痕；可送审句
+> 全部被判定。三例差值：271−219=52、148−122=26、225−186=39。
+>
+> **repair 定向批次本轮未触发**：三例 `gap_search.calls=0`、`focused_gate_calls=0`、
+> `contributed=false`；`gap_search.gate_stats.missing_count=0` 是“无批次”的含义，
+> **不能**据此宣称 repair 路径已被真实覆盖（只有单测覆盖）。
 
-### 3. Clarify / planner 指标（PENDING）
-
-| 指标 | 定义 | 来源字段 | 值 |
-|---|---|---|---|
-| 问题数 | 每个用例的澄清问题数，必须 3 | `cases[].question_count` | **PENDING** |
-| 问题文本 | 三题原文（签发时贴原文） | `cases[].clarify_questions[].text` | **PENDING** |
-| 禁用词命中 | `什么时候买/等新款/买哪款/为什么` 命中数 | `asserts[].question_no_timing` | **PENDING（必须 0）** |
-| 财务能力/品类约束 | 用例 ① 两类维度是否都问到 | `asserts[].large_ticket` | **PENDING** |
-| 不对称轴 | 用例 ② A/B 专属硬伤轴命中 | `asserts[].compare_asymmetric` | **PENDING** |
-| 闲置/维护 | 用例 ③ 是否问到 | `asserts[].small_consumer` | **PENDING** |
-| planner 查询 | 全部查询原文（含 global） | trace `planner.plan.buy_queries` / `options[].queries` / `global_query` | **PENDING** |
-| 负面词命中 | `后悔/劝退/吃灰/闲置/返厂/退货/换回/吐槽` 命中 | 同上 | **PENDING（≥1）** |
-| 攻略词命中 | `避坑/踩坑/攻略/实录/值得买` 命中 | 同上 | **PENDING（必须 0）** |
-
-### 4. 结果、摘要与候选排序（PENDING）
+### 3. Clarify / planner 指标
 
 | 指标 | 定义 | 来源字段 | 值 |
 |---|---|---|---|
-| 卡片数 | `result.evidence.length` | `cases[].cards` | **PENDING** |
-| 每篇卡数 | 每文章几张卡，常规 ≤1 | `cases[].per_article` | **PENDING** |
-| 后悔点数 | buy 顶层 / compare 各选项求和 | `cases[].points` | **PENDING** |
-| 顶部摘要 | 全文（签发时贴原文） | `cases[].top_summary` | **PENDING** |
-| 摘要模板命中 | `选…最可能后悔：` 是否出现 | `asserts[].top_summary_diverse` | **PENDING（必须 0）** |
-| compare 每选项摘要 | 每个 option 一条、互不相同 | `cases[].option_summaries` | **PENDING** |
-| 候选排序 rank | Answer 0 / Article 1 / 评论 2，单调不减 | trace `filter_funnel.surviving_candidates[].source_kind` + `.content_type` | **PENDING** |
-| 救回评论 votes | 必须 0（不继承被排除软文的赞数） | trace `surviving_candidates[].votes` | **PENDING（必须 0）** |
-| global 位置 | 是否排在 zhihu 候选之后 | 同上 | **PENDING** |
+| 问题数 | 每个用例的澄清问题数，必须 3 | `cases[].question_count` | **3 / 3 / 3** |
+| 问题文本 | 三题原文（原文留在 gitignore 证据，避免入库 UGC） | `cases[].clarify_questions[].text` | 三例各 3 题，`asserts.question_count=PASS`；原文见 `results-v06.json` |
+| 禁用词命中 | `什么时候买/等新款/买哪款/为什么` 命中数 | `asserts[].question_no_timing` | **0 / 0 / 0** |
+| 财务能力/品类约束 | 用例 ① 两类维度是否都问到 | `asserts[].large_ticket` | **PASS**（q1 钱；q2·q3 充电/车位/补能） |
+| 不对称轴 | 用例 ② A/B 专属硬伤轴命中 | `asserts[].compare_asymmetric` | **PASS**（A卡 掉驱动/光追；N卡 显存/供电/CUDA） |
+| 闲置/维护 | 用例 ③ 是否问到 | `asserts[].small_consumer` | **PASS**（闲置频率 + 维护/耗材） |
+| planner 查询 | 全部查询原文（含 global） | trace `planner.plan.buy_queries` / `options[].queries` / `global_query` | 用例 1 共 4 条（3 buy + 1 global）、用例 2 共 5 条（4 option + 1 global）、用例 3 共 4 条；原文见 trace |
+| 负面词命中 | `后悔/劝退/吃灰/闲置/返厂/退货/换回/吐槽` 命中 | 同上 | **≥1（三例）** |
+| 攻略词命中 | `避坑/踩坑/攻略/实录/值得买` 命中 | 同上 | **0（三例）** |
 
-### 5. 调用与延迟（PENDING）
+### 4. 结果、摘要与候选排序
 
 | 指标 | 定义 | 来源字段 | 值 |
 |---|---|---|---|
-| `zhihu_calls` | 每个用例后端自报次数 | `cases[].zhihu_calls`、`done.zhihu_calls` | **PENDING** |
-| `llm_calls` | 每个用例 LLM 次数（planner + gate 批 + generator + verifier + 补搜） | `cases[].llm_calls`、`done.llm_calls` | **PENDING** |
-| `gap_search_used` | 是否触发并贡献了补搜 | `cases[].gap_search_used` | **PENDING** |
-| `elapsed_ms` | 后端自报搜索耗时 | `cases[].elapsed_ms`、`done.elapsed_ms` | **PENDING** |
-| 墙钟 | harness 侧 search 往返 | `cases[].elapsed_wall_ms` | **PENDING** |
-| 分阶段耗时 | planner/retrieval/filter/stance_gate/generator/verifier/gap/total | trace `final_output.timings_ms` | **PENDING** |
+| 卡片数 | `result.evidence.length` | `cases[].cards` | **5 / 4 / 5** |
+| 每篇卡数 | 每文章几张卡，常规 ≤1 | `cases[].per_article` | 用例 1：5 篇各 1；用例 2：4 篇各 1；用例 3：5 篇各 1 |
+| 后悔点数 | buy 顶层 / compare 各选项求和 | `cases[].points` | **5 / 4 / 5**（compare = A卡 1 + N卡 3） |
+| 顶部摘要 | 长度与校验（原文留在 gitignore 证据，避免入库 UGC） | `cases[].top_summary` | **104 / 104 / 137 字**；均不复述卡 1、无 v0.5 模板 |
+| 摘要模板命中 | `选…最可能后悔：` 是否出现 | `asserts[].top_summary_diverse` | **0（三例）** |
+| compare 每选项摘要 | 每个 option 一条、互不相同 | `cases[].option_summaries` | **A卡 66 字 / N卡 73 字**，归一化后不同；**A 卡存在 overclaim，见 §8** |
+| 候选排序 rank | Answer 0 / Article 1 / 评论 2，单调不减 | trace `filter_funnel.surviving_candidates[].source_kind` + `.content_type` | **单调（三例）**；候选各 12 个 |
+| 救回评论 votes | 必须 0（不继承被排除软文的赞数） | trace `surviving_candidates[].votes` | **0（三例）** |
+| global 位置 | 是否排在 zhihu 候选之后 | 同上 | **是（三例）** |
+
+### 5. 调用与延迟
+
+| 指标 | 定义 | 来源字段 | 用例 1 | 用例 2 | 用例 3 |
+|---|---|---|---|---|---|
+| `zhihu_calls` | 每个用例后端自报次数 | `cases[].zhihu_calls` | **3** | **4** | **3** |
+| `llm_calls` | planner + gate 批 + generator + verifier + 补搜 | `cases[].llm_calls` | **11** | **6** | **8** |
+| `gap_search_used` | 是否触发并贡献了补搜 | `cases[].gap_search_used` | false | false | false |
+| `elapsed_ms` | 后端自报搜索耗时 | `cases[].elapsed_ms` | **8919** | **7108** | **6532** |
+| 墙钟 | harness 侧 search 往返 | `cases[].elapsed_wall_ms` | **8997** | **7166** | **6596** |
+| 分阶段耗时 | planner/retrieval/filter/stance_gate/generator/verifier/gap/total | trace `final_output.timings_ms` | 1067/2031/26/1082/3406/1265/0/8889 | 1/1522/25/870/3683/971/0/7082 | 2/611/22/992/3441/1414/0/6494 |
+
+> 三例墙钟均 **< 9 秒**，距后端 120s `WriteTimeout` 有充足余量。
 
 ### 6. 与 v0.5 口径差异
 
-| 维度 | v0.5（历史，2026-12-06 冷跑） | v0.6（当前，待跑） |
+| 维度 | v0.5（历史，2026-12-06 冷跑） | v0.6（本次） |
 |---|---|---|
 | 真实用例 | 2（compare + buy） | **3**（大额 buy + compare + 小额 buy） |
-| 真实预算 | ≤12，实花 **7** | **≤16**（基础 13，最坏 16） |
-| stance gate | **整池一次调用**（197/154 句 → 只判 52/48） | **2–3 篇/批、≤35 句/批、≤4 并发**，只返回 picked |
-| 漏判 | 无 `missing_count` 字段，无法核对 | `missing_count` **必须为 0** |
-| 成卡 | 每选项 ≥1 卡，卡可跨篇 | **每篇 ≤1 卡**（存活 <3 篇时 ≤2） |
-| Clarify | 3 题 + 知乎 preprobe（会盲搜） | **一次 LLM、3 题、不碰知乎**；大额问钱+品类约束；compare 问不对称轴 |
-| 顶部摘要 | 每选项一张摘要卡（v0.5 引入） | **必须综合多篇**、不复述卡 1、无模板；compare 每选项一条摘要 |
+| 真实预算 | ≤12，实花 **7** | ≤16，实花 **13**（zhihu=10 + global=3） |
+| stance gate | **整池一次调用**（197/154 句 → 只判 52/48） | **2–3 篇/批、≤35 句/批**，本轮 8/4/6 批，`judged` 219/122/186 |
+| 漏判 | 无 `missing_count` 字段，无法核对 | `missing_count` **0**（三例，顶层与 stats） |
+| 成卡 | 每选项 ≥1 卡，卡可跨篇 | **每篇 ≤1 卡**（用例 1/3 各 5 篇，用例 2 4 篇） |
+| Clarify | 3 题 + 知乎 preprobe（会盲搜） | **一次 LLM、3 题、不碰知乎**；大额问钱 + 品类约束；compare 问不对称轴 |
+| 顶部摘要 | 每选项一张摘要卡 | **综合多篇**、不复述卡 1、无模板；compare 每选项一条摘要 |
 | 候选排序 | 赞数优先（救回评论可能反超） | **Answer > Article > 评论**；救回评论 `votes=0` |
-| 标签 | `REGRET/NEGATIVE/REJECT` 三分类 | **`REGRET/MAJOR_NEG`**（旧值归一化，不再要求 REJECT 行） |
+| 标签 | `REGRET/NEGATIVE/REJECT` 三分类 | **`REGRET/MAJOR_NEG`**（旧值归一化） |
 
-### 7. v0.6 证据索引（真实跑后填写）
+### 7. 零计费与安全指标（v0.6）
+
+| 项 | 值 |
+|---|---|
+| Go `vet ./...` | **0 问题、exit 0** |
+| Go `go test -race ./...` | **16 个包（13 个有测试 ok；3 个无测试文件）、413 个顶层测试（409 PASS + 4 SKIP，0 FAIL）** |
+| web `check_static` | **380 / 0** |
+| web `smoke` | **617 / 0** |
+| 零计费 UI（mock） | **418 / 0** |
+| harness `--self-test` / `--dry-run` | **5 / 0**；**0 次 HTTP** |
+| 零计费矩阵 / 安全扫描 | **matrix 17/17**、**security 13/13** |
+| 真实 UI cache probe（真 Chrome，缓存回放） | **153/153、0 fail**；三例 `done.zhihu_calls=0`、`llm_calls=0`、trace `cache_hit=true`；0 console/page error、0 failed/external request；1440/400 零溢出；截图 19 张（`qa/v06/evidence/ui-cache/`）；新增真实知乎调用 **0** |
+
+### 8. P1 内容质量残余（必须披露，不得写成“已解决”）
+
+| # | 用例 | 问题 | 事实 |
+|---|---|---|---|
+| P1-1 | Case2 N 侧 #4 | **极性反了** | `P7_S1` 整句完整、尾字“。”，内容是 CUDA 优势/生态事实（N 卡优点），却被判 `MAJOR_NEG` 成卡；N 侧强后悔是 #2（`P1` 显存）、#3（`P3` 爆显存） |
+| P1-2 | Case1 首卡 | **条件句** | `P6_S2` 条件式表达，不含“小米 / SU7 / 车”实体，尾部“。。。”，非实际后悔经历；最强后悔在 `P1` |
+| P1-3 | Case3 #4 | **列表碎片** | `P1` 以“•”开头、句末无标点（尾字“胃”），是列表项碎片 |
+| P1-4 | Case2 A 卡摘要 | **摘要 overclaim** | 摘要称“长期用户自述掉驱动”，但池内 A 卡 **0 条**掉驱动句；A 卡实际是路径追踪噪点（`P2`）。**不得**写“A 卡驱动风险已由证据覆盖” |
+| P1-5 | Case2 A 侧 | **召回弱 / 覆盖不对称** | A 卡仅 **1 卡 1 点**（N 卡 3 卡 3 点）；掉驱动候选被教程/错误标题归属挤掉；建议 v0.6.x 改进 |
+
+> 这 5 条属 **P1 语义质量**，不阻断 35 条硬门签收，但发布说明必须照写；
+> 不得写“引文极性已全部验证”，也不得把“P0=0”等同于“无任何质量风险”。
+
+### 9. v0.6 证据索引
 
 | 文件 | 内容 | 状态 |
 |---|---|---|
-| `qa/v06/evidence/results-v06.json` | 三用例断言明细、`budget`、`trace_sha256` | **PENDING（尚未生成）** |
-| `qa/v06/evidence/results-v06.log` | 人类可读日志（含 `zhihu_calls=<n>/16`） | **PENDING** |
-| `qa/v06/evidence/run-all-v06.log` | `run-all.ps1 -Billable` 汇总日志 | **PENDING** |
-| `qa/v06/evidence/traces/*_search_*.json` | 三份 search trace（从 `logs/traces/` 复制） | **PENDING** |
-| `logs/traces/*_search_<decision_id>.json` | 原始 trace（gitignore，保留 50 个轮转） | **PENDING** |
+| `qa/v06/evidence/results-v06.json` | 三用例断言明细、`budget`、`trace_sha256` | **已生成**（`run_id=2026-12-06T14-25-52-464Z`、`status=PASS`） |
+| `qa/v06/evidence/results-v06.log` | 人类可读日志（含 `zhihu_calls=13/16`） | 已生成 |
+| `qa/v06/evidence/run-all-v06.log` | 历史 dry-run 汇总日志（21:40，**非本轮证据**；本轮证据见 `results-v06.json` / `.log`） | 历史，不作签收 |
+| `qa/v06/evidence/zero-cost-matrix.json` / `.log` | 零计费矩阵（17/17 + security 13/13） | 已生成 |
+| `qa/v06/evidence/traces/*_search_*.json` | 三份 search trace | **已归档 3/3**，sha 与结果 JSON 一致 |
+| `qa/v06/evidence/ui-cache-probe.json` | 真实 UI cache probe 结果（3 例、153/153） | 已生成 |
+| `qa/v06/evidence/ui-cache/*.png` | UI cache probe 截图（19 张） | 已生成 |
+| `logs/traces/*_search_<decision_id>.json` | 原始 trace（gitignore，保留 50 个轮转） | 已生成 |
+| `qa/v06/browser/evidence/results-browser-v06.json` | 零计费 UI 断言（418/0） | 已生成 |
 
-> v0.6 尚未验收；**本段没有任何真实数字**。回填完成后，把上面的 `PENDING` 全部替换成
-> `results-v06.json` / trace 里的真实值，并在发布说明里同时保留
-> **P0 = ACCEPTED RISK / NOT ROTATED** 的 caveat。
+> v0.6 已验收：`run_id=2026-12-06T14-25-52-464Z`，三例真实冷跑。所有数字来自同一次运行；
+> P0 = **ACCEPTED RISK / NOT ROTATED** 的 caveat 保留；P1 质量残余 5 条随发布说明一并披露。

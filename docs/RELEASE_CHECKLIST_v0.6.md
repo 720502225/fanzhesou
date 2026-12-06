@@ -1,17 +1,20 @@
-# FanZheSou v0.6.0 发布清单（代码完成；真实三用例待运行；`v0.6.0` tag 由 parent 在 docs commit 后创建）
+# FanZheSou v0.6.0 发布清单（QA PASS，2026-12-06 冷跑；`v0.6.0` tag 由 parent 在 docs commit 后创建）
 
-> **状态：代码完成，真实三用例待运行（真实验收数字全部 PENDING）。**
+> **状态：QA PASS（with P1 content-quality limitations）。** 三个真实用例冷跑通过：
+> `results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`、合计 data API **13/16**
+> （zhihu=10 + global=3）；`stance_gate.missing_count` 与 `gap_search.gate_stats.missing_count`
+> 均为 **0**；真实 UI cache probe（真 Chrome 缓存回放）**153/153、0 fail**、`done.zhihu_calls=0`。
+> 冻结点 commit `e3d03c1721a079bd96c4d49b10423161a419de89`（短 `e3d03c1`）。
+> 双端二进制：linux `d36d566d…f2ffb`（11,157,656 B）、windows `15453194…4bd9a`（11,509,248 B），
+> 均 `vcs.modified=false`。
 > 本清单只给 parent/owner 执行；**不要在未获批准时运行 commit/tag/push**。
-> v0.6 的验收数字必须来自 release lead 在**本机后端**上真实跑的一次三用例
-> （`qa/v06/tests/three-cases.mjs`，预算 **≤16** 次 data API 调用），并由本清单
-> 回填到 `docs/ACCEPTANCE_REPORT.md` / `docs/METRICS_REPORT.md`。**在回填之前，
-> 不得发布、不得打 tag、不得把任何 PENDING 写成 PASS。**
+> **P1 内容质量残余 5 条**（`qa/v06/FINAL_QA.md` §8 第 12–16 条：N 卡第 4 卡极性反了、
+> Case1 首卡条件句、Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱）必须随发布说明披露。
 > P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**：发布说明必须
 > 保留该 caveat；**不得把 v0.6 写成安全 PASS**。
 > 代码根：`D:\projects\fanzhesou`；分支 `master`；tag 历史 `v0.1.0-alpha` →
 > `bb19083`、`v0.2.0-rc1` → `83fa3f0`、`v0.3.0` → `c4c9076`、`v0.4.0` → `4d4d9ba`、
-> `v0.5.0` → `4383d81`（v0.5.0 指向 v0.5 docs commit；本清单编写时 HEAD 为 `344d343`
-> + 未提交 v0.6 WIP）。
+> `v0.5.0` → `4383d81`；本清单对应冻结点 `e3d03c1`（docs 回填在其后单独 commit）。
 
 ## 1. v0.6.0 的四个修复（签发前逐条核验）
 
@@ -37,101 +40,82 @@
 | 部署文档 | `deploy/nginx.conf.example`（含 `proxy_buffering off; proxy_read_timeout 300s;`）、`deploy/DEPLOY.md`、`deploy/fanzhesou.service` | 人工通读；生产按 DEPLOY.md 走 |
 | 无独立 reranker | gate 只过滤不重排；检索顺序可复现 | 代码审计（`internal/engine/semantic_gate.go` 注释与实现） |
 
-## 3. 发布前检查（真实跑完成后逐项勾选）
+## 3. 发布前检查（已按真实跑结果勾选）
 
-- [ ] `go vet ./...` + `go test -race ./...`（WSL）**clean exit**：
-      `wsl -e bash -lc "cd /mnt/d/projects/fanzhesou && /home/chihaya/.local/go/bin/go vet ./... && /home/chihaya/.local/go/bin/go test -race ./..."`
+- [x] `go vet ./...` + `go test -race ./...`（WSL）**clean exit**：
+      `go vet` **0 问题**；`go test -race ./...` **16 个包（13 个有测试全部 ok；3 个无测试文件）、
+      413 个顶层测试（409 PASS + 4 SKIP，0 FAIL）**
       ——含 `cmd/server/cookies_test.go`、`internal/engine/semantic_gate_batch_test.go`、
       `internal/engine/summary_v06_test.go`、`internal/search/candidates_test.go`。
-- [ ] `node --check qa\v06\tests\three-cases.mjs` 通过；`node qa\v06\tests\three-cases.mjs --dry-run`
-      输出与本清单一致（0 次 HTTP 调用）。
-- [ ] `node qa\v06\tests\three-cases.mjs --self-test` = **5 passed, 0 failed**。
-- [ ] 后端已启动且 `/healthz` 返回 `version=0.6.0`、`storage=mysql`、`cache=redis`；
-      `.env` 里 `TRACE_LOG_ENABLED=true`（默认）。
-- [ ] **真实三用例**已跑：`powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable`
-      或 `node qa\v06\tests\three-cases.mjs`；结果 `qa/v06/evidence/results-v06.json`
-      `status=PASS`、`counts.fail=0`、`budget.data_api_calls <= 16`。
-- [ ] 三份 search trace 已从 `logs/traces/` 复制到 `qa/v06/evidence/traces/` 留存
-      （trace 目录只保留最近 50 个，会被轮转）；三份 sha256 与结果 JSON 一致。
-- [ ] `qa/v06/evidence/` 仍被 `.gitignore` 忽略（已加入 `qa/v06/evidence/`）；
-      **绝不提交**真实 UGC 引文、截图、台账、trace。
-- [ ] 零成本前端：`node web\tests\check_static.mjs` = **380 passed / 0 failed**；
-      `node web\tests\smoke.mjs` = **617 checks passed / 0 failed**（mock，无外部调用）。
-- [ ] 零成本 UI：`node qa\v06\browser\browser-v06.mjs` PASS（mock，无外部调用）。
-- [ ] 文档回填：`docs/ACCEPTANCE_REPORT.md` / `docs/METRICS_REPORT.md` 的 v0.6.0 段落
-      把每一个 `PENDING` 换成真实数字（并注明来源字段），README 状态行同步更新。
-- [ ] **P0 caveat 保留**：旧 DeepSeek / 知乎凭据 = **ACCEPTED RISK / NOT ROTATED**，
+- [x] `node --check qa\v06\tests\three-cases.mjs` 通过；`--dry-run` = **0 次 HTTP**。
+- [x] `node qa\v06\tests\three-cases.mjs --self-test` = **5 passed, 0 failed**。
+- [x] 后端已启动且 `/healthz` 返回 `version=0.6.0`、`storage=mysql`、`cache=redis`；
+      `TRACE_LOG_ENABLED=true`（三份 trace 均落盘）。
+- [x] **真实三用例**已跑：`qa/v06/evidence/results-v06.json` `status=PASS`、
+      `counts = 35 / 0 / 0`、`budget.data_api_calls = 13 ≤ 16`；`run_id=2026-12-06T14-25-52-464Z`。
+- [x] 三份 search trace 已归档 `qa/v06/evidence/traces/`（3/3），sha256 与结果 JSON 一致。
+- [x] `qa/v06/evidence/` 仍被 `.gitignore` 忽略；**不提交**真实 UGC 引文、截图、台账、trace。
+- [x] 零成本前端：`check_static` = **380 / 0**；`smoke` = **617 / 0**（mock，无外部调用）。
+- [x] 零成本 UI：`browser-v06.mjs` = **418 / 0**（mock，无外部调用）；matrix **17/17**、
+      security **13/13**。
+- [x] 真实 UI cache probe（真 Chrome，缓存回放）：**153/153、0 fail**；三例 `done.zhihu_calls=0`、
+      `llm_calls=0`、trace `cache_hit=true`；0 console/page error、1440/400 零溢出；截图 19 张
+      （其中 1440 结果为阅读器打开态、与 reader-1440 同帧；N 卡第 4 卡在首屏下方、无单独截图）。
+- [x] 文档回填：`docs/ACCEPTANCE_REPORT.md` / `docs/METRICS_REPORT.md` 的 v0.6.0 段落
+      已全部换成真实数字（并注明来源字段），README 状态行同步更新。
+- [x] **P1 质量残余已披露 5 条**（`qa/v06/FINAL_QA.md` §8 第 12–16 条），发布说明必须照写，
+      不得写成“已解决”。
+- [x] **P0 caveat 保留**：旧 DeepSeek / 知乎凭据 = **ACCEPTED RISK / NOT ROTATED**，
       不是安全 PASS；发布说明必须照写。
-- [ ] 没有顺手把 v0.5 的 341/341、7/12、161/0、329/0 写成 v0.6 证据。
-- [ ] `git status --short` 只包含本次 v0.6 改动 + 本次 docs；没有 `.env`、没有
+- [x] 没有顺手把 v0.5 的 341/341、7/12、161/0、329/0 写成 v0.6 证据。
+- [x] `git status --short` 只包含本次 v0.6 改动 + 本次 docs；没有 `.env`、没有
       `qa/v06/evidence/`、没有 `logs/`。
-- [ ] `v0.6.0` tag 由 parent 在**最终 docs commit 之后**创建（本清单不含 tag 操作结果）。
+- [ ] `v0.6.0` tag 待 Release 执行：由 parent 在**最终 docs commit 之后**创建（已记录；本清单不含 tag 操作结果）。
 
-## 4. 要提交的文件
+## 4. 要提交的文件（当前只剩 docs / QA 文档）
 
-### 4.1 本 agent 负责（docs + acceptance harness）
+### 4.1 本 agent 负责（docs；acceptance harness 已随代码提交）
 
 ```text
 README.md
 docs/ACCEPTANCE_REPORT.md
 docs/METRICS_REPORT.md
 docs/RELEASE_CHECKLIST_v0.6.md                   (new)
+docs/AUDIT_v0.6.md                               (E2/E3 收尾)
+docs/TASK_BOARD.md                               (状态词收尾)
 qa/v06/README.md                                 (new)
 qa/v06/run-all.ps1                               (new)
 qa/v06/tests/three-cases.mjs                     (new)
 qa/v06/browser/…                                 (new, 浏览器 agent 维护)
 ```
 
-### 4.2 代码 / 前端 / 部署（其他 agent 负责，发布前按 `git status` 核对）
+### 4.2 代码 / 前端 / 部署（已提交；发布前按 `git status` 核对）
 
-本清单编写时（HEAD `344d343` + 未提交 v0.6 WIP）的工作树快照，**仅供核对，可能已变化**：
+代码 / 前端 / 部署与 QA harness 已提交到冻结点 `e3d03c1`（`feat(engine)` `a8f27de`、
+`feat(web)` `c6538fe`、`docs` `38dae6b` 之后）。当前工作树只剩 docs/QA 改动：
 
 ```text
- M .env.example
- M .gitignore
- M cmd/server/main.go
- M internal/engine/clarify.go
- M internal/engine/clarify_test.go
- M internal/engine/generator.go
- M internal/engine/planner.go
- M internal/engine/planner_test.go
- M internal/engine/preprobe.go
- M internal/engine/preprobe_test.go
- M internal/engine/search.go
- M internal/engine/search_v04.go
- M internal/engine/search_v04_test.go
- M internal/engine/semantic_gate.go
- M internal/engine/semantic_gate_test.go
- M internal/engine/trace_meta_test.go
- M internal/engine/trace_test.go
- M internal/engine/verifier.go
- M internal/model/product.go
- M internal/search/candidates.go
- M internal/search/filter.go
- M internal/search/filter_test.go
- M internal/trace/trace.go
- M internal/trace/trace_test.go
- M scripts/build.ps1
- M web/app.js
- M web/index.html
- M web/mock.js
- M web/styles.css
- M web/tests/check_static.mjs
- M web/tests/smoke.mjs
-?? cmd/server/cookies_test.go
-?? deploy/
-?? internal/engine/semantic_gate_batch_test.go
-?? internal/engine/summary_v06_test.go
-?? internal/search/candidates_test.go
-?? qa/v06/
+ M README.md
+ M docs/ACCEPTANCE_REPORT.md
+ M docs/AUDIT_v0.6.md
+ M docs/METRICS_REPORT.md
+ M docs/RELEASE_CHECKLIST_v0.6.md
+ M docs/TASK_BOARD.md
+ M qa/v06/FINAL_QA.md
+ M qa/v06/README.md
 ```
+
+（`README.md` 与 `qa/v06/FINAL_QA.md` 由文档 agent 并行更新；提交前一律以
+`git status --short` 的实时输出为准，不要沿用旧快照。）
 
 **不要提交**：`qa/v06/evidence/**`、`web/_evidence/**`、`logs/**`、`.env`、`bin/**`、
 任何真实 UGC 日志/截图/trace。
 
 ## 5. 建议的 commit 拆分（parent 执行）
 
-### Commit 1 — 代码 / 部署 / QA harness
+### Commit 1 — 代码 / 部署 / QA harness（已完成，见 §4.2；以下为历史命令，勿重复执行）
+
+> 历史记录：以下命令已在冻结点 `e3d03c1` 前执行；当前工作树没有代码/前端/部署改动。
 
 ```powershell
 cd D:\projects\fanzhesou
@@ -156,15 +140,16 @@ git commit -m "feat(v0.6): batched stance gate, GAR clarify and synthesized summ
 ### Commit 2 — 文档
 
 ```powershell
-git add README.md docs
+git add README.md docs qa/v06/README.md
 git status --short
-git commit -m "docs: v0.6.0 release checklist and PENDING acceptance/metrics sections
+git commit -m "docs: v0.6.0 QA PASS report, metrics, audit and release checklist
 
+- ACCEPTANCE_REPORT / METRICS_REPORT: v0.6.0 sections filled with the real
+  35/35 assertions and 13/16 data API calls; five P1 content-quality residuals disclosed
 - RELEASE_CHECKLIST_v0.6: four v0.6 fixes, release extras, <=16-call three-case gate,
   trace preservation, docs/metrics backfill, commit+tag convention
-- ACCEPTANCE_REPORT / METRICS_REPORT: v0.6.0 sections with every number PENDING
-  until the release lead runs the real three cases
-- README: v0.6.0 section, version line, deploy/QA/release-checklist pointers
+- AUDIT_v0.6: E2 .env.example line refs and E3 nginx 1.24 / SSE verdict updated
+- README / qa/v06/FINAL_QA / qa/v06/README: v0.6.0 QA PASS status and evidence pointers
 - keep all v0.5 history verbatim and the P0 accepted-risk caveat (not a security PASS)
 - v0.6.0 tag not created by this commit; parent tags after review"
 ```
@@ -175,21 +160,20 @@ git commit -m "docs: v0.6.0 release checklist and PENDING acceptance/metrics sec
 ## 6. Tag（parent 执行；现在不要运行）
 
 **前置**：§3 的每一项都已勾选，`docs/ACCEPTANCE_REPORT.md` 的 v0.6.0 段落里
-**不再有 `PENDING`**。tag message 里的数字必须是真实跑出来的；不要把
-`<PENDING>` 占位符打进 tag。
+**不再有占位符**。tag message 里的数字必须来自本次真实运行；不要把占位符打进 tag。
 
 ```powershell
 # 确认 tag 不存在
 git tag --list v0.6.0
 
-# 在最终 docs commit 上创建 annotated tag（把 <…> 换成真实数字后再执行）
+# 在最终 docs commit 上创建 annotated tag（真实数字已回填，直接执行）
 git tag -a v0.6.0 -m "FanZheSou v0.6.0
 
-QA PASS: three real cases, <total>/16 data API calls.
-- case 1 小米SU7  : <cards>/<points> cards/points, <n> zhihu calls, trace <sha8>
-- case 2 A卡 vs N卡: <cards>/<points>, <n> zhihu calls, trace <sha8>
-- case 3 扫地机器人: <cards>/<points>, <n> zhihu calls, trace <sha8>
-- stance gate: batches <n>, max sentences/batch <n>, missing_count 0
+QA PASS: three real cases, 13/16 data API calls.
+- case 1 小米SU7  : 5/5 cards/points, 3 zhihu calls, trace 0556ebd0
+- case 2 A卡 vs N卡: 4/4, 4 zhihu calls, trace 3b8bceb3
+- case 3 扫地机器人: 5/5, 3 zhihu calls, trace e5a650eb
+- stance gate: batches 8/4/6, max sentences/batch 35, missing_count 0
 - clarify: 3/3 questions per case, no 什么时候买/等新款/买哪款
 - summary: no v0.5 template, compare has one summary per option
 - zero-cost: go vet + go test -race clean, node --check, web check_static 380/0, smoke 617/0
@@ -221,7 +205,7 @@ git push origin master --follow-tags
 - [ ] 三份 trace 仍保存在 `qa/v06/evidence/traces/`（或发布附件），sha256 与
       `results-v06.json` 一致。
 - [ ] 不把 v0.5 的 341/341、7/12、161/0/0、329/0、14/0 当 v0.6 证据；
-      不把 `PENDING` 残留写进发布说明。
+      不把占位符/未决值写进发布说明。
 
 ## 8. 回滚 / 异常
 
@@ -230,7 +214,7 @@ git push origin master --follow-tags
 - **真实三用例 FAIL**：不要重试掩盖。保留 `qa/v06/evidence/results-v06.json` +
   `results-v06.log` + trace，按 FAIL 断言的 evidence 定位（多数会指向
   `stance_gate.missing_count`、`planner` 查询词、Clarify 三题或摘要模板）。修代码后
-  **整包重跑**（`--only` 单用例诊断会花掉该用例预算，且预算断言保持 PENDING）。
+  **整包重跑**（`--only` 单用例诊断会花掉该用例预算，且预算断言保持未判定）。
 - **某用例 402 `free_quota_exceeded`**：说明复用了同一 `fzs_uid`（免费额度 2 次）。
   本 harness 每个用例都重新领 cookie；若仍出现，检查是否有代理/缓存复用 cookie。
 - **trace 缺失**：确认 `TRACE_LOG_ENABLED=true`、`TRACE_LOG_DIR` 可写；库目录不可写时

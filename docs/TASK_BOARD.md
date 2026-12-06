@@ -1,7 +1,7 @@
 # FanZheSou — Task Board
 
 > **v0.4.0 QA PASS / P0 = ACCEPTED RISK / NOT ROTATED（owner）** — code version `0.4.0`; final two-case real run **202/0**, ledger **11/16**; zero-billable **246/0**. Owner decided on 2026-12-06 to keep the existing DeepSeek / Zhihu credentials and accept the risk. `v0.4.0` tag **已创建**：annotated tag（对象 `020e2f5`）→ commit `4d4d9ba`. Last released gate before this was `v0.3.0` (`c4c9076`, PASS with documented residual R-1).
-> Root `D:\projects\fanzhesou`; module `fanzhesou`; branch `master`. Status vocabulary: `DONE` / `IN_PROGRESS` / `PENDING` / `BLOCKED`.
+> Root `D:\projects\fanzhesou`; module `fanzhesou`; branch `master`. Status vocabulary: `DONE` / `IN_PROGRESS` / `未决（OPEN）` / `BLOCKED`.
 > **v0.5.0：QA PASS** — 2026-12-06 冷跑：真实两用例 **341/341**、合计新增 **7/12**（compare 196/196、4 新增；buy 138/138、3 新增）。零计费 static **161/0/0**（selftest **71/0**）、browser **329/0**、DOM **14/0**；web **350/0** + **536/0**；Go 12 包 `ok`（backend agent 复核 clean exit）。`v0.5.0` tag **由 parent 在本 docs commit 后创建**。P0 凭据风险仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS。
 
 ## v0.5.0 board（QA PASS；`v0.5.0` tag 由 parent 在本 docs commit 后创建）
@@ -74,7 +74,7 @@
 
 ## v0.4 closeout checklist（签收前逐项关闭）
 
-`DONE` only when the current run already has evidence (results JSON / backend archive); failures stay `PENDING`.
+`DONE` only when the current run already has evidence (results JSON / backend archive); failures stay `未决（OPEN）`.
 
 | # | 关闭项 | 状态 | 证据 / 剩余动作 |
 |---|---|---|---|

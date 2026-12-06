@@ -4,14 +4,14 @@
 
 FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市定居等决定的 Web 应用。它不做种草总结，而是先判断这是“买不买”还是“二选一”，再问 2–3 个极速分流问题，然后双轨反搜：知乎找主观体验与暗坑，全网找参数、折价和政策。最后，你可以和“6 个月后已经后悔的自己”自由聊最多 10 轮，再决定劝退还是建档。
 
-> **v0.6.0 状态：代码完成，真实三用例待运行。** v0.6 的验收数字（三个真实用例、`stance_gate.missing_count`、`zhihu_calls ≤16`、Go `-race`）**全部为 PENDING**，要等 release lead 跑完 `node qa/v06/tests/three-cases.mjs` 后回填到 `docs/ACCEPTANCE_REPORT.md` / `docs/METRICS_REPORT.md`；回填前不签 PASS、不打 `v0.6.0` tag。下方 v0.5 的 QA PASS 快照仍是上一个已签收版本。
+> **v0.6.0 状态：QA PASS（2026-12-06 冷跑三用例 35/35 断言、合计 data API 13/16）。** 冻结点 `e3d03c1721a079bd96c4d49b10423161a419de89`（短 `e3d03c1`）；`results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`；三份 trace 的 `stance_gate.missing_count` 与 `gap_search.gate_stats.missing_count` 均为 **0**；零计费门禁 `go test -race`：**13 个有测试包 ok、3 个无测试文件、413 个顶层测试（409 PASS + 4 SKIP，0 FAIL）**、前端与 UI **380/0 + 617/0 + 418/0**、matrix **17/17** + security **13/13**、真实 UI cache probe（真 Chrome）**153/153**。双端二进制：linux `d36d566d…f2ffb`（11,157,656 B）、windows `15453194…4bd9a`（11,509,248 B），均 `vcs.modified=false`。**P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。** 真实内容质量有 5 条已披露的 P1 残余（见 `qa/v06/FINAL_QA.md` §8 第 12–16 条：N 卡第 4 卡极性反了、Case1 首卡条件句、Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须照写。`v0.6.0` tag 由 parent 在最终 docs commit 后创建。下方 v0.5 的 QA PASS 快照仍是上一个已签收版本。
 
 > **v0.5.0 状态：QA PASS（2026-12-06 冷跑两用例 341/341、合计新增 7/12）。** 后端 `/healthz` 报 `0.5.0`；compare 与 buy 均为真实冷跑：compare 196/196、4 新增、4 卡（2+2）、4 点（2+2）、2 摘要、2 分支；buy 138/138、3 新增、3 卡、3 点、1 摘要、单分支 `default`。零计费 static 161/0/0、selftest 71/0、browser 329/0、DOM self-test 14/0；web `check_static` 350/0、`smoke` 536/0。`v0.5.0` tag 由 parent 在本 docs commit 后创建。v0.4.0 已签收：annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`。下方 v0.4 章节只作历史记录；`202/0`、`246/0`、`322/272`、`11/16`、`18760ms` 等数字只属于 v0.4，不得当作 v0.5 证据。
 
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
-- 当前代码版本：`v0.6.0`（WIP，工作树未提交；`/healthz` 返回 `0.6.0`）
-- **v0.6.0：代码完成，真实三用例待运行**（三个真实用例合计 **≤16** 次 data API，由 release lead 用 `node qa/v06/tests/three-cases.mjs` 跑一次后回填；`v0.6.0` tag 由 parent 在本 docs commit 后创建）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段（**当前全部 PENDING**）、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
+- 当前代码版本：`v0.6.0`（冻结点 commit `e3d03c1721a079bd96c4d49b10423161a419de89`；`/healthz` 返回 `0.6.0`、`storage=mysql`、`cache=redis`）
+- **v0.6.0：QA PASS**（三个真实用例 **35/35** 断言、合计 **13/16** 次 data API；`status=PASS`、`counts.fail=0`；`v0.6.0` tag 由 parent 在最终 docs commit 后创建）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段与 `qa/v06/FINAL_QA.md`、指标见 `docs/METRICS_REPORT.md` v0.6.0 段、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
 - **v0.5.0：QA PASS**（2026-12-06 冷跑两用例 341/341、合计新增 7/12）；`v0.5.0` tag **由 parent 在本 docs commit 后创建**；契约见下文与 `docs/api_contract.md` §v0.5，证据见 `docs/ACCEPTANCE_REPORT.md` v0.5 章节
 - v0.5 最终证据：compare **196/196**（真实冷跑，4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支）；buy **138/138**（真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default`）；合计 **341/341**、**7/12**。零计费 static **161/0/0**、selftest **71/0**、browser **329/0**、DOM **14/0**；web 350/0、smoke 536/0
 - 上一个已签收版本：`v0.4.0`（annotated tag `v0.4.0`（tag 对象 `020e2f5`）→ commit `4d4d9ba`；**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED**，owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）
@@ -20,13 +20,17 @@ v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子�
 - tag 历史：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` → `c4c9076`；`v0.4.0` → `4d4d9ba`；`v0.5.0` **由 parent 在本 docs commit 后创建**
 - 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`（v0.4 **QA PASS（202/0）/ P0 ACCEPTED RISK（未轮换）**；v0.5 **QA PASS（341/341、7/12）**）、`qa/v04/`、`qa/v05/`；发布清单见 `docs/RELEASE_CHECKLIST_v0.5.md`
 
-## v0.6.0（代码完成，真实三用例待运行）：分批 stance gate、GAR 澄清、综合摘要、候选排序
+## v0.6.0（QA PASS）：分批 stance gate、GAR 澄清、综合摘要、候选排序
 
-> **状态：代码完成，真实三用例待运行。** 本章节描述**已实现的 v0.6 契约**；所有验收数字
-> 一律 PENDING，回填前不签收、不打 tag。三个真实用例：① `我要买一个最新款的小米SU7，怎么说`
->（buy_or_not，大额）② `我买显卡a卡还是n卡`（compare）③ `我要不要买一个扫地机器人`
->（buy_or_not，小额），合计 **≤16** 次 data API。验收明细见 `docs/ACCEPTANCE_REPORT.md`
-> v0.6.0 段，发布步骤见 `docs/RELEASE_CHECKLIST_v0.6.md`，harness 见 `qa/v06/README.md`。
+> **状态：QA PASS。** 三个真实用例（① `我要买一个最新款的小米SU7，怎么说`（buy_or_not，大额）
+> ② `我买显卡a卡还是n卡`（compare）③ `我要不要买一个扫地机器人`（buy_or_not，小额））于
+> 2026-12-06 冷跑通过：`results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`，合计 data API
+> **13/16**（zhihu=10 + global=3）；三份 trace 的 `stance_gate.missing_count` 与
+> `gap_search.gate_stats.missing_count` 均为 **0**；每批 ≤3 篇 / ≤35 句、每篇 ≤1 卡。
+> 冻结点 `e3d03c1`，双端二进制 `vcs.modified=false`（sha256 见下方状态行与
+> `qa/v06/FINAL_QA.md` §6）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段，
+> 发布步骤见 `docs/RELEASE_CHECKLIST_v0.6.md`，harness 见 `qa/v06/README.md`。
+> **P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。**
 
 ### 1. 变更清单（契约 vs v0.5 历史）
 
@@ -39,19 +43,22 @@ v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子�
 | S5 | 候选排序 | 原生 **Answer > Article/专栏 > `zhihu_comment`**；救回的评论**不再继承**被排除软文的赞数（`votes=0`），也不按赞数排序；`RescueComments` 丢掉表情/寒暄/纯提问垃圾（`[感谢][红心]`、`推荐哪种？`、`@知乎直答`）；`IsReviewOrAd` 增补 `资深体验官/行业首创/硬核的工程学解法/优选之作/全能旗舰/搭载了` 与多机型推荐清单 | 救回评论沿用软文赞数、排序可反超原生回答；广告漏判 | trace `filter_funnel.surviving_candidates` rank 单调不减（0→1→2）、`zhihu_comment` 的 `votes` 全 0、global 在 zhihu 之后 |
 | S6 | 发布附加项 | 首访欢迎弹窗（OAuth 启用/禁用标签、DeepSeek Key 密码框存 localStorage、游客 CTA `暂不配置，先免费体验 2 次 →`、每个浏览器会话一次、topbar 可重开）；OAuth state/session cookie `SameSite=Lax` + `COOKIE_SECURE`（true/false）；Linux 二进制 `bin/fanzhesou-linux`；`.env.example` 全量注释；`deploy/nginx.conf.example`（`proxy_buffering off; proxy_read_timeout 300s;`）与 `deploy/DEPLOY.md`；**无独立 reranker** | v0.5 无欢迎弹窗、无线程 cookie 文档、无部署包 | `cmd/server/cookies_test.go`（`go test -race ./...`）；`node qa\v06\browser\browser-v06.mjs`（mock）；部署文档人工通读 |
 
-### 2. 验收状态（真实跑后回填；现在全部 PENDING）
+### 2. 验收状态（2026-12-06 冷跑）
 
 | 门 | 判据 | 状态 |
 |---|---|---|
-| harness 自检 | `node --check`、`--self-test` 5/5、`--dry-run` 0 次 HTTP | **已完成（只证明 harness 会正确判定，不是产品验收）** |
-| Go 静态与竞态 | `go vet ./...` + `go test -race ./...` clean exit（WSL） | **PENDING** |
-| 三个真实用例 | `qa/v06/evidence/results-v06.json` `status=PASS`、`counts.fail=0` | **PENDING** |
-| 调用预算 | 合计 data API **≤16**（基础 13；最坏 +2 补搜 +1 GitHub） | **PENDING** |
-| stance gate | 每批 ≤3 篇 / ≤35 句；`missing_count = 0`；每篇 ≤1 卡 | **PENDING** |
-| 摘要 / 候选排序 | 摘要不复述卡 1、无模板；compare 每选项一条摘要；候选 Answer>Article>评论、评论 votes=0 | **PENDING** |
-| 零成本前端 | `node web\tests\check_static.mjs` 380/0、`node web\tests\smoke.mjs` 617/0（mock） | **已完成（mock）** |
-| UI 回归 | `node qa\v06\browser\browser-v06.mjs`（mock，无外部调用；欢迎弹窗/摘要/移动端宽度，由浏览器 agent 维护） | **PENDING（发布前实跑一次）** |
-| `v0.6.0` tag | 由 parent 在最终 docs commit 后创建（annotated） | **PENDING** |
+| harness 自检 | `node --check`、`--self-test` 5/0、`--dry-run` 0 次 HTTP | **通过（5/0、0 HTTP；只证明 harness 会判定）** |
+| Go 静态与竞态 | `go vet ./...` + `go test -race ./...` clean exit（WSL） | **PASS**：vet 0 问题；`-race`：13 个有测试包 ok、3 个无测试文件、413 个顶层测试（409 PASS + 4 SKIP，0 FAIL） |
+| 三个真实用例 | `qa/v06/evidence/results-v06.json` `status=PASS`、`counts.fail=0` | **PASS**：35/35 断言，`counts = 35 / 0 / 0` |
+| 调用预算 | 合计 data API **≤16**（基础 13；最坏 +2 补搜 +1 GitHub） | **PASS**：13/16（zhihu=10 + global=3，无补搜） |
+| stance gate | 每批 ≤3 篇 / ≤35 句；`missing_count = 0`；每篇 ≤1 卡 | **PASS**：批数 8/4/6，单批最大 35 句 / 3 篇，`missing_count=0`（三例），每篇 1 卡 |
+| 摘要 / 候选排序 | 摘要不复述卡 1、无模板；compare 每选项一条摘要；候选 Answer>Article>评论、评论 votes=0 | **PASS**：摘要 104/104/137 字且不复述卡 1；A卡 66 字 / N卡 73 字互不相同；rank 单调、评论 votes=0 |
+| 零成本前端 | `node web\tests\check_static.mjs` 380/0、`node web\tests\smoke.mjs` 617/0（mock） | **PASS**：380/0 + 617/0 |
+| UI 回归 | `node qa\v06\browser\browser-v06.mjs`（mock，无外部调用；欢迎弹窗/摘要/移动端宽度） | **PASS**：418/0，0 console/page error、0 外部请求 |
+| 零计费矩阵 / 安全扫描 | `run-all.ps1 -DryRun`；secret scan | **PASS**：matrix 17/17、security 13/13 |
+| UI cache probe（真实 Chrome，缓存回放） | 三例缓存复用：`done.zhihu_calls=0`、`llm_calls=0`、trace `cache_hit=true` | **PASS**：**153/153、0 fail**；1440/400 零溢出、截图 19 张；新增真实知乎调用 **0**（不计入 13/16 预算） |
+| P1 质量残余（真实内容质量） | N 卡第 4 卡极性反了 / Case1 首卡条件句 / Case3 第 4 点列表碎片 / A 卡摘要 overclaim / A 侧召回弱 | **已披露 5 条**，见 `qa/v06/FINAL_QA.md` §8 第 12–16 条；不阻断 35 条硬门签收，不得美化 |
+| `v0.6.0` tag | 由 parent 在最终 docs commit 后创建（annotated） | **待 parent 执行**（tag 不在本 commit 创建） |
 
 ### 3. 复跑与证据
 
@@ -68,8 +75,10 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 
 证据：`qa/v06/evidence/results-v06.json` + `results-v06.log`（已 gitignore）；
 每次 search 的 trace 在 `logs/traces/*_search_<decision_id>.json`，sha256 记入结果 JSON，
-签收前复制到 `qa/v06/evidence/traces/` 留存。**没有跑真实三用例之前，不要把任何
-v0.5 数字当作 v0.6 结果。**
+**已归档到 `qa/v06/evidence/traces/`（3/3 sha 一致）**；真实 UI cache probe 的结果 JSON 在
+`qa/v06/evidence/ui-cache-probe.json`（3 例、153/153、`done.zhihu_calls=0`），截图 19 张在
+`qa/v06/evidence/ui-cache/`。真实内容质量的 **5 条** P1 残余见
+`qa/v06/FINAL_QA.md` §8 第 12–16 条，**不要美化**；v0.5 数字不得当作 v0.6 结果。
 
 ## v0.5.0（QA PASS；`v0.5.0` tag 由 parent 在本 docs commit 后创建）：切分、批量 stance gate、移除反悔代价与硬凑补点、分支对话
 

@@ -49,8 +49,8 @@
 | D3 | RescueComments 丢 emoji/纯括号、`@知乎直答`/前导 @、寒暄（同问/插眼/马克/感谢分享）、纯标点、无具体损失的问句；具体抱怨即使是问句也保留 | PASS | `filter.go:720-741`（`isLowValueComment`）、`:768-794`（问句判定）、`:796-814`（寒暄）、`:195-215`（词表，含 感谢分享）、`:640-713`（救援主流程） | `PASS TestRescueCommentsDropsV06GarbageAndKeepsConcreteComplaints`（10 条垃圾全丢，3 条具体抱怨逐字保留）、`PASS TestRescueCommentsPreservesWholeSentences`、`PASS TestRescueCommentsDropsGreetingsSlogansAndSpecs` |
 | D4 | IsReviewOrAd 识别 资深体验官/行业首创/硬核的工程学解法/优选之作/全能旗舰/搭载了+spec/多型号推荐榜（≥2 型号或 ≥3 品牌 + 未否定推荐）；不得误杀单型号后悔文与“不推荐/都有坑”多型号文 | PASS | `filter.go:144-151`（单命中营销标记）、`:153-162` + `:332-369`（搭载了 + 参数）、`:185-193` + `:437-471`（型号/品牌 + 未否定推荐）、`:230-310`（分类器） | `PASS TestIsReviewOrAdCatchesV06MarketingTells`、`PASS TestIsReviewOrAdCatchesModelRecommendationLists`（4 个负例：单型号、朋友推荐、多型号无推荐、`不推荐`）、`PASS TestIsReviewOrAdClassifiesCommercialContent` |
 | E1 | Cookie 全部 HttpOnly + SameSite=Lax，Secure 跟随 COOKIE_SECURE | PASS | `cmd/server/server.go:349-362`（UID）、`:383-403`（session set/clear）、`:405-416`（state clear）；`cmd/server/handlers_auth.go:20-32`（state set）；全仓仅这 5 处 `SetCookie` | `PASS TestCookieSecurityAttributes`（子测试 `localhost_HTTP`、`HTTPS_deployment`，覆盖 uid 与 oauth state 的 set/clear）；session cookie 未在该测试中断言，见 §4 |
-| E2 | `.env.example` 记录 OAuth app id/key/redirect、COOKIE_SECURE、配额变量、trace 变量 | PASS | `.env.example:37-43`（OAuth）、`:45-50`（COOKIE_SECURE/SESSION/UID TTL）、`:25-35`（知乎与免费配额）、`:56-60`（TRACE_LOG_ENABLED/DIR） | 静态阅读（无测试）；配置项与 `internal/config` 读取名一致 |
-| E3 | `deploy/nginx.conf.example` 在 SSE 搜索路由禁用 proxy buffering 且 read timeout 300s；`deploy/DEPLOY.md` 存在并与真实二进制名 `bin/fanzhesou-linux` 一致 | PASS | `deploy/nginx.conf.example:47-68`（`proxy_buffering off`、`proxy_read_timeout 300s`、`gzip off`、`X-Accel-Buffering no`）；`deploy/DEPLOY.md:15,34-43,49,142`（`bin/fanzhesou-linux`）；`scripts/build.ps1:62`（同名产物） | 静态阅读；本机无 nginx，未执行 `nginx -t` |
+| E2 | `.env.example` 记录 OAuth app id/key/redirect、COOKIE_SECURE、配额变量、trace 变量 | PASS | `.env.example:68-78`（OAuth APP_ID/APP_KEY/REDIRECT_URI/OAUTH_STATE_TTL）、`:80-86`（COOKIE_SECURE/SESSION/UID TTL）、`:35-36,48-53,63-66`（ZHIHU_ACCESS_SECRET、调用预算、免费额度）、`:102-106`（TRACE_LOG_ENABLED/DIR） | 静态阅读（无测试）；配置项与 `internal/config` 读取名一致 |
+| E3 | `deploy/nginx.conf.example` 在 SSE 搜索路由禁用 proxy buffering 且 read timeout 300s；`deploy/DEPLOY.md` 存在并与真实二进制名 `bin/fanzhesou-linux` 一致 | PASS | `deploy/nginx.conf.example:47-68`（`proxy_buffering off`、`proxy_read_timeout 300s`、`gzip off`、`X-Accel-Buffering no`）；`deploy/DEPLOY.md:334-337`（**nginx 1.24.0 实测 `nginx -t`**：`syntax is ok` / `test is successful`）、`:352-354`（假 SSE 上游**逐条到达**：0.1/1.1/2.1/3.1/4.0s，`content-type: text/event-stream`、`x-accel-buffering: no`）、`:356-358,449`（standalone `http2 on;` 在 nginx < 1.25.1 报配置错误，shipped 改用 `listen 443 ssl http2`）；`scripts/build.ps1:62`（同名产物） | **nginx 1.24.0 实测：旧配置（standalone `http2 on;`）`nginx -t` 失败；修复为 `listen 443 ssl http2;` 后通过；SSE 用假上游实测逐条到达。** E3 的部署面修复由 v0.6.0 发布面（`deploy/**`）完成。 |
 | E4 | 版本 0.6.0，`/healthz` 暴露该版本 | PASS | `cmd/server/main.go:33`（`const version = "0.6.0"`）、`:112`（注入 Deps）；`cmd/server/server.go:106`；`cmd/server/handlers_misc.go:12-18`（`"version": s.version`），路由 `server.go:140-141` | 静态阅读；`cmd/server/server_test.go:186` 用 `Version:"test"`，没有测试钉住 `0.6.0`（见 §4） |
 
 ---
@@ -126,7 +126,7 @@ if sentence.Source.IsReviewOrAd && sentence.Source.SourceKind != "zhihu_comment"
 9. **E1 session cookie 的 HttpOnly/Lax/Secure 未被断言**：`cookies_test.go` 只覆盖 uid 与 oauth state；session cookie（`server.go:383-403`）代码一致但无测试。
 10. **E4 没有测试钉住 `version == "0.6.0"`**：`server_test.go:186` 注入 `Version:"test"`，版本号只由常量与 healthz 代码阅读确认。
 11. **A5 的“逐字子串”对清洗后文本成立、对原始正文不成立**（`cleanSourceText` 归一化 `<br>`/空白），见 §3.2。
-12. **E3 未做 `nginx -t`**：本机无 nginx，配置只做静态阅读。
+12. **E3 的 `nginx -t` 已完成**（nginx 1.24.0：旧 standalone `http2 on;` 配置失败、修复为 `listen 443 ssl http2;` 后通过；SSE 用假上游实测逐条到达），不再是静态阅读缺口。
 13. 本次审计只运行了既有测试与 `go build`/`go vet`，**未运行 `go test -race`**（不在要求内；发布负责人声称已跑，本报告未独立复核）。
 
 ---
@@ -320,4 +320,4 @@ FAIL	fanzhesou/internal/trace	0.104s
 
 - 未运行 `go test -race ./...`（不在本次审计要求内）。
 - 未运行任何需要网络/计费的程序（知乎、DeepSeek、真实后端）；全部证据来自静态阅读与 `httptest`/fake provider 的既有单元测试。
-- 未执行 `nginx -t`（环境无 nginx）。
+- E3 的 nginx 配置已在 **nginx 1.24.0** 上实测：旧 standalone `http2 on;` 配置 `nginx -t` 失败，修复为 `listen 443 ssl http2;` 后通过；并用假 SSE 上游验证事件逐条到达（`deploy/DEPLOY.md:334-337,352-358`）。
