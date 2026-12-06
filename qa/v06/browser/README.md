@@ -16,10 +16,10 @@ node qa/v06/browser/browser-v06.mjs
 ## 本次结果
 
 ```text
-RESULT: 418 passed, 0 failed
+RESULT: 420 passed, 0 failed
 ```
 
-418 项检查全部 PASS（0 FAIL / 0 PENDING），耗时约 71 秒，生成 32 张证据截图与
+420 项检查全部 PASS（0 FAIL / 0 PENDING），耗时约 70 秒，生成 32 张证据截图与
 `results-browser-v06.json`。脚本任一检查失败会打印 `FAIL <selector/text>` 并以非 0
 退出；运行期间不写 `web/`。
 
@@ -29,7 +29,7 @@ performance 资源**（共 48 项诊断检查全 PASS）；机器可读结果里
 
 ## 覆盖内容
 
-1. **首访欢迎弹窗**：首次加载弹出且每浏览器会话只自动弹出一次；顶栏 `#welcome-button` 可重开；Escape / 点遮罩 / 访客 CTA 都会写入 `fzs.welcome.seen.v1`；同 context 刷新不再弹，新 context 会弹。A 区在 `?oauth=0` 时是禁用按钮且文案精确为 `知乎登录（待绑定赛事 AppID/Key 后自动启用）`，`?oauth=1` 时是真实主链接 `使用知乎账号登录` → `/api/v1/auth/zhihu/login`。B 区 `sk-...` 密码框、`保存 Key（不限次数使用）` 只写 localStorage（`fzs.deepseekKey`），关闭弹窗、顶栏变 `Key 已配置`、重开只显示 `sk-…7890` 掩码且输入框不回填。底部 CTA 文案精确为 `暂不配置，先免费体验 2 次 →`，关闭后不填 Key 也能完整走完 clarify → search。1440 与 400 都无横向溢出。
+1. **首访欢迎弹窗**：首次加载弹出且每浏览器会话只自动弹出一次；顶栏 `#welcome-button` 可重开；Escape / 点遮罩 / 访客 CTA 都会写入 `fzs.welcome.seen.v1`；同 context 刷新不再弹，新 context 会弹。A 区在 `?oauth=0` 时是禁用按钮且文案精确为 `知乎登录（待绑定赛事 AppID/Key 后自动启用）`，`?oauth=1` 时是真实主链接 `使用知乎账号登录` → `/api/v1/auth/zhihu/login`。B 区 `sk-...` 密码框、`可选，不占免费次数`、`保存 Key（不占免费次数）` 只写 localStorage（`fzs.deepseekKey`），关闭弹窗、顶栏变 `Key 已配置`、重开只显示 `sk-…7890` 掩码且输入框不回填。欢迎弹窗与 Key 对话框都披露 `匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。`；顶部额度 chip 在 BYOK 状态显示 `自带 Key · 不占免费次数`。底部 CTA 文案精确为 `暂不配置，先免费体验 2 次 →`，关闭后不填 Key 也能完整走完 clarify → search。1440 与 400 都无横向溢出。
 2. **顶部摘要卡**：buy 渲染一条后端 `summary`，与所有原话卡既不完全相等也不是子串，且不是第一张原话；卡片是单张暖白卡（`rgb(255,255,255)`、无嵌套 div 堆栈、位于原话区之前），摘要至少覆盖两个不同后悔角度。compare 为 A卡/N卡各渲染一条互不相同的 `option_regrets[].summary`，两侧各有 1 张暖白卡（桌面两列、400 单列）。`选A卡最可能后悔：使用代价` 模板以及 `使用代价/反悔代价/退出成本/证据` 均不出现。卡片内原句与 payload 原句逐字一致（空白归一）、无 line-clamp、无裁切，原帖标题小字在下方。
 3. **候选排序 + 评论**：正常 mock 结果里原生 Answer（#1）在 rescued `zhihu_comment`（#2）之前，评论 `votes=0`，卡片无 `赞同` chip，阅读器显示 `赞同 未提供`；另用 QA 自有的 Answer→专栏→评论夹具验证 DOM 顺序为 1,2,3（专栏 2 票 > Answer 1 票仍排第二，证明不是按票数），评论仍无 `赞同`。
 4. **右侧分屏阅读器 + 真知乎文本片段**：8 张对抗性原话夹具逐张打开阅读器并点击
@@ -50,8 +50,8 @@ performance 资源**（共 48 项诊断检查全 PASS）；机器可读结果里
    另以 `plan.category=career` + 含“预算”的决定文本验证分类优先级仍走非消费提示语。
 6. **响应式**：1440×900 与 400×844 的欢迎弹窗、结果页、阅读器（含 400 覆盖式 sheet）都断言
    零水平溢出；阅读器 pane 宽 ≤ 视口。
-7. **v0.5 回归**：桌面搜索、compare、分支 tab 与刷新隔离、400px 结果页、额度 402 → BYOK
-   重试、停止/重试、阅读器。
+7. **v0.5 回归**：桌面搜索、compare、分支 tab 与刷新隔离、400px 结果页、额度 402 → 自带 Key
+   重试、停止/重试、阅读器。402 文案断言为 `免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度`；另有 1 条断言确认全页（含弹窗）不出现 `BYOK · 无限` / `不限次数` / `继续无限使用` / `无限` 字样。
 
 ## 文本片段夹具说明
 

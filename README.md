@@ -10,7 +10,7 @@ FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市�
 
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
-- 当前代码版本：`v0.6.0`（冻结点 commit `e3d03c1721a079bd96c4d49b10423161a419de89`；`/healthz` 返回 `0.6.0`、`storage=mysql`、`cache=redis`）
+- 当前开发版本：`v0.6.1`（成本与文案收口，进行中；已签收版本为 `v0.6.0` @ commit `e3d03c1721a079bd96c4d49b10423161a419de89`）
 - **v0.6.0：QA PASS**（三个真实用例 **35/35** 断言、合计 **13/16** 次 data API；`status=PASS`、`counts.fail=0`；annotated `v0.6.0` 已创建，指向最终 docs commit）。验收明细见 `docs/ACCEPTANCE_REPORT.md` v0.6.0 段与 `qa/v06/FINAL_QA.md`、指标见 `docs/METRICS_REPORT.md` v0.6.0 段、发布清单 `docs/RELEASE_CHECKLIST_v0.6.md`、harness 说明 `qa/v06/README.md`、部署 `deploy/DEPLOY.md`
 - **v0.5.0：QA PASS**（2026-12-06 冷跑两用例 341/341、合计新增 7/12）；`v0.5.0` tag **由 parent 在本 docs commit 后创建**；契约见下文与 `docs/api_contract.md` §v0.5，证据见 `docs/ACCEPTANCE_REPORT.md` v0.5 章节
 - v0.5 最终证据：compare **196/196**（真实冷跑，4 新增，4 卡 2+2、4 点 2+2、2 摘要、2 分支）；buy **138/138**（真实冷跑，3 新增，3 卡、3 点、1 摘要、单分支 `default`）；合计 **341/341**、**7/12**。零计费 static **161/0/0**、selftest **71/0**、browser **329/0**、DOM **14/0**；web 350/0、smoke 536/0
@@ -79,6 +79,39 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 `qa/v06/evidence/ui-cache-probe.json`（3 例、153/153、`done.zhihu_calls=0`），截图 19 张在
 `qa/v06/evidence/ui-cache/`。真实内容质量的 **5 条** P1 残余见
 `qa/v06/FINAL_QA.md` §8 第 12–16 条，**不要美化**；v0.5 数字不得当作 v0.6 结果。
+
+## v0.6.1（成本与文案收口；搜索链路未变）
+
+> **状态：QA 门禁全绿；annotated `v0.6.1` 指向本 docs commit。** v0.6.1 只做两件事：把站方知乎调用额度提到正式值、
+> 给 BYOK / clarify 加每日限额，并同步所有"无限使用"的旧文案。**规划 / 检索 / 分批 stance gate /
+> 摘要 / 候选排序与 v0.6.0 相同**，没有改搜索链路。
+>
+> - **站方知乎额度**（匿名与登录都消耗，登录**不**切个人凭证）：
+>   `ZHIHU_MAX_CALLS=5000`、`GLOBAL_MAX_CALLS=5000`、`HOT_LIST_MAX_CALLS=100`、
+>   `QUESTION_MAX_CALLS=100`、`USER_DATA_MAX_CALLS=10000`。
+> - **BYOK 只替换 DeepSeek 模型调用**，不增加检索额度：`BYOK_DAILY_SEARCH_LIMIT=25`（每身份/UTC 日）、
+>   `BYOK_DAILY_IP_LIMIT=50`（每 IP/UTC 日）；`CLARIFY_DAILY_IP_LIMIT=50`（每 IP/UTC 日），三者硬上限都是 **1000**。
+> - **超限时的 HTTP 语义**：BYOK / clarify 超限 → **429**，code 分别为 `byok_daily_limit` /
+>   `byok_ip_limit` / `clarify_daily_limit`，文案形如「今日 … 次数已达上限（N 次/…，UTC 日），请明日 00:00 UTC 后再试」；
+>   **免费额度耗尽才是 402** `free_quota_exceeded`。
+> - **登录态**：搜索/检索**始终使用站方 access secret**，登录不会切换成个人知乎凭证；登录 token 只用于
+>   收藏夹等个性化数据（`matchCollections`）。
+> - **免费额度不变**：`FREE_DECISION_QUOTA=2`、`DAILY_FREE_GLOBAL_CAP=200`。
+> - **基线仍以 v0.6.0 的验收为准**：三用例 **35/35** 断言、**13/16** data API
+>   （`run_id=2026-12-06T14-25-52-464Z`）。**v0.6.1 未重跑真实三用例**（是否重跑由 Live 决定），
+>   因此不重新定义这些数字。
+> - **零计费与门禁计数（v0.6.1，QA 最终矩阵）**：`go test -race` **16 个测试包（13 ok + 3 无测试文件）**、
+>   **419 个顶层测试（415 PASS + 4 SKIP），0 FAIL**（backend freeze 早先快照为 415，be23/e914 已核对；**4 个 SKIP 是 MySQL/Redis 集成测试，外部服务未配置**，不得写成"16 包全部测试均 PASS"）；
+>   QA matrix **24/24**、security **13/13**；`check_static` **382/0**、`smoke` **618/0**、`browser-v06.mjs` **420/0**；
+>   真 Chrome UI **54/54**。旧值 380/0、617/0、418/0 只属于 v0.6.0。
+> - **`/healthz` / `config.String()` 暴露的 8 个限额值**：5000 / 5000 / 100 / 100 / 10000（站方知乎）与 25 / 50 / 50（BYOK 身份、BYOK IP、clarify IP）。
+> - **P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED，不是安全 PASS。**
+> - **v0.6.0 的 5 条 P1 内容质量残余在 v0.6.1 仍然存在**（N 卡第 4 卡极性反了、Case1 首卡条件句、
+>   Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须继续披露。
+> - **新增 1 条 P1（v0.6.1）**：429 的中文 `message` **没有整 body 的运行时断言** —— 目前只有
+>   静态模板 + status/code 的运行时断言；发布说明需注明该文案未经端到端 body 级校验。
+> - **tag**：annotated `v0.6.1` 指向本 docs commit。
+> - 部署口径见 `deploy/DEPLOY.md` §4「Quota model in v0.6.1」；变量见 `.env.example`。
 
 ## v0.5.0（QA PASS；`v0.5.0` tag 由 parent 在本 docs commit 后创建）：切分、批量 stance gate、移除反悔代价与硬凑补点、分支对话
 
@@ -210,7 +243,7 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
    - 点卡片进入 44% 右侧分屏阅读器：原文中 `mark.fzs-quote-flash` 居中平滑滚动、闪 2 次；400px 下变为全屏 sheet。
    - 原帖 sidecar：知乎与外站都用命名窗口，URL 带 10–24 字原生 `#:~:text=` 文本片段，自动滚到目标句；保留 opener；从不 iframe。
    - 劝退 / 仍要冲；归档决策、证据、后悔点、反悔代价、最多 10 轮对话与结果；跨 uid 404。
-   - 免费 2 次额度、BYOK 无限、全局每日 200 次上限；查看归档和提交反馈不扣额度。
+   - 免费 2 次额度、全局每日 200 次免费上限；BYOK 只替换 DeepSeek 且有日限（见下文），不增加知乎检索额度；查看归档和提交反馈不扣额度。
 
 ## 技术栈与架构
 
@@ -363,21 +396,25 @@ wsl bash -lc "cd /mnt/d/projects/fanzhesou && bash scripts/dev-wsl.sh all"
 
 ## BYOK 与免费额度
 
-- 首页右上角额度 chip（`免费 n/2` 或 `BYOK · 无限`）→ 打开 API Key 对话框。
+- 首页右上角额度 chip（免费剩余次数，或 BYOK 当日剩余次数）→ 打开 API Key 对话框。
 - Key 只存浏览器 `localStorage['fzs.deepseekKey']`；只在请求头 `X-DeepSeek-Key` 中发送；**不会**进入 URL、POST body、cookie、日志、MySQL 或验收证据；password 输入，保存后只显示掩码，可清除。
-- BYOK 无限次且不扣免费额度；额度耗尽收到 402 后，填入 Key 可对**同一个决策**重试，不会重复扣费。
+- **BYOK 只替换 DeepSeek 模型调用**：不扣免费决策额度，但**不是无限** —— 每身份每 **UTC 日** **25 次**（`BYOK_DAILY_SEARCH_LIMIT`）、每 IP 每 UTC 日 **50 次**（`BYOK_DAILY_IP_LIMIT`），两者硬上限 1000；`clarify` 另有每 IP 每 UTC 日 **50 次**（`CLARIFY_DAILY_IP_LIMIT`）。超限返回 **429**（`byok_daily_limit` / `byok_ip_limit` / `clarify_daily_limit`，文案含「请明日 00:00 UTC 后再试」）。知乎检索始终走站方额度，登录与匿名都一样。额度用完收到 402 后，填入 Key 可对**同一个决策**重试，不会重复扣费。
 - 服务端 `.env` 的 key 是兜底；没有 BYOK 头时仍受免费额度控制，不会因为服务端有 key 就无限免费。
 
 ### 免费额度语义
 
 - 每个匿名浏览器身份（`fzs_uid` HttpOnly cookie，默认 1 年）免费 **2 个新决策**。
 - 额度在**搜索成功开始**时扣一次；同一决策重试、缓存命中、查看归档、提交反馈都不再扣。
-- 全局每日免费上限默认 **200** 次（`DAILY_FREE_GLOBAL_CAP`），所有匿名用户共享。
+- 全局每日免费上限默认 **200** 次（`DAILY_FREE_GLOBAL_CAP`），所有匿名用户共享；`clarify` 每 IP 每天 50 次。
 - 额度耗尽且无 BYOK 时，搜索在 SSE 之前返回 HTTP 402：
 
 ```json
 {"code":"free_quota_exceeded","remaining":0,"message":"2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用"}
 ```
+
+> 上面是 **v0.6.0** 的 402 原文。**v0.6.1 的实际文案**是：
+> `{"code":"free_quota_exceeded","remaining":0,"message":"免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度"}`
+> —— 不再承诺"无限"，但**也不写 25/50 的数字**；每日额度细节在 429 的 message 里。以运行中服务的实际响应为准。
 
 - 清 cookie 会重置匿名身份与免费额度；这是本地 demo 语义，不是生产计费系统。
 

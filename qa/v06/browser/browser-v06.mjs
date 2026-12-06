@@ -66,7 +66,8 @@ fs.mkdirSync(EVIDENCE_DIR, { recursive: true });
 
 const WELCOME_SEEN_KEY = 'fzs.welcome.seen.v1';
 const WELCOME_DISABLED_COPY = '知乎登录（待绑定赛事 AppID/Key 后自动启用）';
-const WELCOME_SAVE_COPY = '保存 Key（不限次数使用）';
+const WELCOME_SAVE_COPY = '保存 Key（不占免费次数）';
+const DISCLOSURE_COPY = '匿名与登录用户的知乎检索都由站方额度支持；BYOK 只替换 DeepSeek Key。';
 const WELCOME_CTA_COPY = '暂不配置，先免费体验 2 次 →';
 const WELCOME_MASK_PLACEHOLDER = 'sk-...';
 const FAKE_KEY = 'sk-mock-v06-welcome-1234567890';
@@ -482,6 +483,15 @@ async function runWelcomeDesktop(runtime, base) {
       `${tag}: save-key copy is exact`,
       ((await page.locator('#welcome-key-save').textContent()) || '').trim(),
     );
+    const disclosure = await page.evaluate(() => ({
+      welcome: String(document.querySelector('#welcome-dialog')?.textContent || ''),
+      key: String(document.querySelector('#key-dialog')?.textContent || ''),
+    }));
+    suite.check(
+      disclosure.welcome.includes(DISCLOSURE_COPY) && disclosure.key.includes(DISCLOSURE_COPY),
+      `${tag}: welcome and key dialogs disclose the zhihu quota scope`,
+      '',
+    );
     suite.check(
       ((await page.locator('#welcome-free').textContent()) || '').trim() === WELCOME_CTA_COPY,
       `${tag}: guest CTA copy is exact`,
@@ -568,12 +578,12 @@ async function runWelcomeDesktop(runtime, base) {
       `${tag}: topbar key button flips to configured`,
       ((await page.locator('#key-button').textContent()) || '').trim(),
     );
-    await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'), null, {
+    await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('自带 Key'), null, {
       timeout: 10000,
     });
     suite.check(
-      ((await page.locator('#quota-chip').textContent()) || '').includes('BYOK'),
-      `${tag}: quota chip flips to BYOK after saving the key`,
+      ((await page.locator('#quota-chip').textContent()) || '').includes('自带 Key'),
+      `${tag}: quota chip flips to 自带 Key after saving the key`,
       ((await page.locator('#quota-chip').textContent()) || '').trim(),
     );
     suite.check(
@@ -1880,16 +1890,21 @@ async function runQuota402(runtime, base) {
     await page.waitForSelector('#quota-dialog[open]', { timeout: 20000 });
     const quotaCopy = ((await page.locator('#quota-message').textContent()) || '').trim();
     suite.check(
-      quotaCopy === '2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用',
+      quotaCopy === '免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度',
       `${tag}: 402 dialog uses the canonical quota message`,
       quotaCopy,
     );
+    const unlimitedHits = await page.evaluate(() => {
+      const text = [document.body.innerText, ...[...document.querySelectorAll('dialog')].map((dialog) => dialog.innerText)].join('\n');
+      return ['BYOK · 无限', '不限次数', '继续无限使用', '无限'].filter((word) => text.includes(word));
+    });
+    suite.check(unlimitedHits.length === 0, `${tag}: no BYOK/unlimited wording anywhere`, unlimitedHits.join(','));
     await shot(page, 'quota-402-1440.png', 'v0.5 quota 402 regression, 1440');
     await page.click('#quota-open-key');
     await page.waitForSelector('#key-dialog[open]', { timeout: 8000 });
     await page.fill('#key-input', FAKE_KEY);
     await page.click('#key-save');
-    await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'), null, {
+    await page.waitForFunction(() => (document.querySelector('#quota-chip') || {}).textContent?.includes('自带 Key'), null, {
       timeout: 10000,
     });
     suite.check(
@@ -1904,7 +1919,7 @@ async function runQuota402(runtime, base) {
     await page.click('#retry-search');
     await waitForResult(page);
     suite.check((await page.locator('.evidence-card:not(.is-skeleton)').count()) >= 3, `${tag}: BYOK retry completes the search`, '');
-    suite.check(((await page.locator('#quota-chip').textContent()) || '').includes('BYOK'), `${tag}: quota chip switches to BYOK`, '');
+    suite.check(((await page.locator('#quota-chip').textContent()) || '').includes('自带 Key'), `${tag}: quota chip switches to 自带 Key`, '');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(150);
     await shot(page, 'quota-byok-result-1440.png', 'v0.5 quota 402 -> BYOK retry result, 1440');

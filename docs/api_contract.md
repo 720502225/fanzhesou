@@ -131,8 +131,9 @@ Events `meta {decision_id,round,mode}`, `token {text}`, `done {round,reply,citat
 
 ### Quota
 - `GET /api/v1/quota/me` → `{"mode":"free|byok","remaining":2,"limit":2,"daily_global_remaining":200}`
-- Free 2 charged once per new decision at successful search start. BYOK header bypass, unlimited, 0 free decrement. Global daily cap 200.
-- 402 body exact: `{"code":"free_quota_exceeded","remaining":0,"message":"2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用"}`.
+- Free 2 charged once per new decision at successful search start. BYOK header skips the free-decision counter (0 free decrement) but is **not unlimited from v0.6.1**: `BYOK_DAILY_SEARCH_LIMIT=25` per identity per **UTC day**, `BYOK_DAILY_IP_LIMIT=50` per IP per UTC day, and `CLARIFY_DAILY_IP_LIMIT=50` clarify calls per IP per UTC day; all three clamp to a hard maximum of 1000. Retrieval always uses the site-owned Zhihu credential (site budget 5000/5000/100/100/10000) whether the user is anonymous or logged in; a logged-in user's OAuth token is only used for personal data such as favourites (`matchCollections`), never for search. Global free daily cap 200.
+- **Free-tier exhaustion → HTTP 402** `{"code":"free_quota_exceeded","remaining":0,"message":"<copy>"}`. v0.6.1 copy: `免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度` (no unlimited promise, and no 25/50 numbers). v0.6.0's literal, reference only: `2 次免费体验已用完，填入你的 DeepSeek API Key 即可继续无限使用`.
+- **BYOK / clarify exhaustion → HTTP 429** (not 402): `byok_daily_limit` = 25 per identity per UTC day, `byok_ip_limit` = 50 per IP per UTC day, `clarify_daily_limit` = 50 per IP per UTC day; messages read `今日 … 次数已达上限（<n> 次/<subject>，UTC 日），请明日 00:00 UTC 后再试`.
 - Viewing archives / posting feedback never costs quota.
 
 ## Anti-AI-slop (hard)

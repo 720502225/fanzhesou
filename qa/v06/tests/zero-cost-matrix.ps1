@@ -120,18 +120,28 @@ $dry = Invoke-Node 'qa/v06/tests/three-cases.mjs' @('--dry-run')
 $dryOk = ($dry.code -eq 0) -and ($dry.text -match 'DRY-RUN OK')
 Add-Row 'G3' 'three-cases.mjs --dry-run (0 HTTP calls)' $(if ($dryOk) { 'PASS' } else { 'FAIL' }) ('exit=' + $dry.code + ' marker=' + $(if ($dry.text -match 'DRY-RUN OK') { 'DRY-RUN OK' } else { 'missing' }))
 
+# Front-end / UI counts pinned by the v0.6.1 baseline (front-end agent, 2026-12-06):
+# check_static 382/0, smoke 618/0, browser-v06 420/0. If a count moves without this
+# table moving, that is a review trigger — not an automatic PASS.
+$FrontendBaseline = [ordered]@{ 'check_static' = 382; 'smoke' = 618; 'browser' = 420 }
+
 $static = Invoke-Node 'web/tests/check_static.mjs' @()
-$staticOk = ($static.code -eq 0) -and ($static.text -match 'RESULT:\s*\d+\s+passed,\s*0\s+failed')
-$staticDetail = 'exit=' + $static.code
-if ($static.text -match 'RESULT:\s*(\d+)\s+passed,\s*(\d+)\s+failed') { $staticDetail += (" passed={0} failed={1}" -f $matches[1], $matches[2]) }
+$staticPassed = -1; $staticFailed = -1
+if ($static.text -match 'RESULT:\s*(\d+)\s+passed,\s*(\d+)\s+failed') {
+  $staticPassed = [int]$matches[1]; $staticFailed = [int]$matches[2]
+}
+$staticOk = ($static.code -eq 0) -and ($staticFailed -eq 0) -and ($staticPassed -eq $FrontendBaseline['check_static'])
+$staticDetail = ('exit={0} passed={1} failed={2} expected={3}' -f $static.code, $staticPassed, $staticFailed, $FrontendBaseline['check_static'])
+if ($staticPassed -ne $FrontendBaseline['check_static']) { $staticDetail += ' (count moved vs pinned baseline — update $FrontendBaseline deliberately)' }
 Add-Row 'G4' 'node web/tests/check_static.mjs' $(if ($staticOk) { 'PASS' } else { 'FAIL' }) $staticDetail
 
 $smoke = Invoke-Node 'web/tests/smoke.mjs' @()
-$smokeOk = ($smoke.code -eq 0) -and ($smoke.text -match 'RESULT:\s*(\d+)\s+checks passed') -and ($smoke.text -notmatch '\bFAIL\b')
-$smokeDetail = 'exit=' + $smoke.code
-if ($smoke.text -match 'RESULT:\s*(\d+)\s+checks passed') { $smokeDetail += (' checks=' + $matches[1]) }
+$smokeChecks = -1
+if ($smoke.text -match 'RESULT:\s*(\d+)\s+checks passed') { $smokeChecks = [int]$matches[1] }
+$smokeOk = ($smoke.code -eq 0) -and ($smoke.text -notmatch '\bFAIL\b') -and ($smokeChecks -eq $FrontendBaseline['smoke'])
 $smokeBanned = Get-RuleCount $smoke.text 'renders no .{0,30}使用代价'
-$smokeDetail += (' no-banned-cost-word-checks=' + $smokeBanned)
+$smokeDetail = ('exit={0} checks={1} expected={2} no-banned-cost-word-checks={3}' -f $smoke.code, $smokeChecks, $FrontendBaseline['smoke'], $smokeBanned)
+if ($smokeChecks -ne $FrontendBaseline['smoke']) { $smokeDetail += ' (count moved vs pinned baseline — update $FrontendBaseline deliberately)' }
 Add-Row 'G5' 'node web/tests/smoke.mjs' $(if ($smokeOk) { 'PASS' } else { 'FAIL' }) $smokeDetail
 
 if ($SkipBrowser) {
@@ -141,9 +151,13 @@ if ($SkipBrowser) {
   Write-Log '        running the browser harness (~50s, mock-only) ...'
   $browser = Invoke-Node 'qa/v06/browser/browser-v06.mjs' @()
   $browserText = $browser.text
-  $browserOk = ($browser.code -eq 0) -and ($browser.text -match 'RESULT:\s*(\d+)\s+passed,\s*0\s+failed')
-  $browserDetail = 'exit=' + $browser.code
-  if ($browser.text -match 'RESULT:\s*(\d+)\s+passed,\s*(\d+)\s+failed') { $browserDetail += (" passed={0} failed={1}" -f $matches[1], $matches[2]) }
+  $browserPassed = -1; $browserFailed = -1
+  if ($browser.text -match 'RESULT:\s*(\d+)\s+passed,\s*(\d+)\s+failed') {
+    $browserPassed = [int]$matches[1]; $browserFailed = [int]$matches[2]
+  }
+  $browserOk = ($browser.code -eq 0) -and ($browserFailed -eq 0) -and ($browserPassed -eq $FrontendBaseline['browser'])
+  $browserDetail = ('exit={0} passed={1} failed={2} expected={3}' -f $browser.code, $browserPassed, $browserFailed, $FrontendBaseline['browser'])
+  if ($browserPassed -ne $FrontendBaseline['browser']) { $browserDetail += ' (count moved vs pinned baseline — update $FrontendBaseline deliberately)' }
   Add-Row 'G6' 'node qa/v06/browser/browser-v06.mjs (mock)' $(if ($browserOk) { 'PASS' } else { 'FAIL' }) $browserDetail
 }
 
@@ -184,10 +198,18 @@ if ($SkipGo) {
       }
     }
   } else { $goFailures.Add('go test json missing') }
-  $goTotal = ($goTests.Keys | Where-Object { $_ -notmatch '/' }).Count
-  $goFailedCount = @($goTests.Keys | Where-Object { $goTests[$_] -eq 'FAIL' }).Count
+  # Count口径 (agreed with the parent agent 2026-12-06): a "top-level test" is one
+  # test function, i.e. PASS + SKIP + FAIL, subtests excluded. Reporting only the
+  # total made a PASS-only count (415) look like it contradicted this row (419);
+  # the difference is exactly the 4 MySQL/Redis integration SKIPs, so the split is
+  # printed explicitly now.
+  $goTop = @($goTests.Keys | Where-Object { $_ -notmatch '/' })
+  $goTotal = $goTop.Count
+  $goPassCount = @($goTop | Where-Object { $goTests[$_] -eq 'PASS' }).Count
+  $goSkipCount = @($goTop | Where-Object { $goTests[$_] -eq 'SKIP' }).Count
+  $goFailedCount = @($goTop | Where-Object { $goTests[$_] -eq 'FAIL' }).Count
   $goGateStatus = $(if ($goFailedCount -eq 0 -and $goFailures.Count -eq 0) { 'PASS' } else { 'FAIL' })
-  Add-Row 'G8' 'go test -race ./... (WSL)' $goGateStatus ("top-level tests=" + $goTotal + " failed=" + $goFailedCount + $(if ($goFailures.Count) { ' failures: ' + (($goFailures | Select-Object -First 6) -join ', ') } else { '' }))
+  Add-Row 'G8' 'go test -race ./... (WSL)' $goGateStatus ('top-level tests=' + $goTotal + ' (PASS=' + $goPassCount + ' + SKIP=' + $goSkipCount + ') failed=' + $goFailedCount + $(if ($goFailures.Count) { ' failures: ' + (($goFailures | Select-Object -First 6) -join ', ') } else { '' }))
 }
 
 # ---------------------------------------------------------------------------
@@ -308,6 +330,130 @@ if ($SkipGo) {
   Add-TestRow 'M9' '成卡每篇<=1（repair 追加文章后仍成立 / finalizeBuild）' $perArticleTests
 } else {
   Add-Row 'M9' '成卡每篇<=1（repair 追加文章后仍成立 / finalizeBuild）' 'GAP' 'no test name matches (CardPerArticle|CardsPerArticle|PerArticleCap|ArticleCardCap|OneCardPer); only the billable harness assertion stance_card_per_article covers it'
+}
+
+# ---------------------------------------------------------------------------
+# 3b. v0.6.1 P0 cost gates (K1..K7) — prepared ahead of the backend landing.
+#
+# v0.6.1 contract (backend ready 2026-12-06): official 5000/5000/100/100/10000,
+# BYOK per identity 25, BYOK per IP 50, clarify per IP 50, version 0.6.1.
+#
+# Every row maps to Go tests only (httptest + memory cache/store + a fake
+# `sk-test-...` key). Nothing here contacts zhihu.com / DeepSeek and no server is
+# started. Test names are EXPLICIT; name-pattern hits are listed as candidates
+# only, never scored (at v0.6.0 the patterns matched unrelated tests, which would
+# have faked a PASS for a capability that did not exist yet).
+# ---------------------------------------------------------------------------
+$KGateClaims = [ordered]@{
+  'K1' = 'BYOK 每身份 25 通过 / 26 拒绝（429 byok_daily_limit）'
+  'K2' = 'BYOK 每 IP 50 通过 / 51 拒绝（429 byok_ip_limit）'
+  'K3' = 'Clarify BYOK 用用户 Key + 每 IP 50 通过 / 51 拒绝（429 clarify_daily_limit）'
+  'K4' = '免费额度不受影响（BYOK 不扣免费额度）+ 402 新文案'
+  'K5' = '官方额度 5000/5000/100/100/10000 加载（config + healthz）'
+  'K6' = '429 响应体 code + message 精确匹配'
+  'K7' = 'BYOK Key 0 泄漏（响应体/日志/trace/所有端点）'
+}
+$KGateTests = [ordered]@{
+  'K1' = @('TestBYOKSearchIdentityDailyLimit25')
+  'K2' = @('TestBYOKSearchIPDailyLimit50')
+  'K3' = @('TestClarifyBYOKUsesUserKey', 'TestClarifyIPDailyLimit50')
+  'K4' = @('TestByokDoesNotDecrement', 'TestByokBypassesQuotaAndNeverLeaks', 'TestSearchChargesQuotaOnceAndBlocksThird')
+  'K5' = @('TestOfficialV061QuotaValues', 'TestHealthzExposesOfficialCapNumbers')
+  'K6' = @('TestBYOKSearchIdentityDailyLimit25', 'TestBYOKSearchIPDailyLimit50', 'TestClarifyIPDailyLimit50')
+  'K7' = @('TestByokBypassesQuotaAndNeverLeaks', 'TestFinalizeRedactsSecrets', 'TestBYOKHeaderStrippedOnEveryEndpoint')
+}
+$KGatePatterns = [ordered]@{
+  'K1' = '(Byok|BYOK).*(Limit|Cap|Quota|Identity)|(Limit|Cap|Quota).*(Byok|BYOK)'
+  'K2' = '(PerIP|IPLimit|IPCap|IPQuota|ByIP)|(IP|Ip).*(Limit|Cap|Quota)'
+  'K3' = 'Clarify.*(Quota|Limit|Cap)|(Quota|Limit|Cap).*Clarify'
+  'K4' = '(Free|Quota).*(Unaffect|NotAffect|Unchanged|Still|NotConsume|NotCharged)'
+  'K5' = '(Quota|Limit|Cap).*(Clamp|Max|Upper|Load|Normalize)|(Clamp|Max|Upper|Normalize).*(Quota|Limit|Cap)'
+  'K6' = '(429|RateLimit|Rate_Limit|TooMany|Throttle)'
+  'K7' = '(KeyLeak|NeverLeaks|NoLeak|RedactsSecrets)'
+}
+function Test-SourceContains([string]$relPath, [string]$needle) {
+  $full = Join-Path $root $relPath
+  if (-not (Test-Path -LiteralPath $full)) { return $false }
+  try { $text = [System.IO.File]::ReadAllText($full) } catch { return $false }
+  return $text.Contains($needle)
+}
+
+function Get-KeyGateTestStatus([string]$id) {
+  $tests = @($KGateTests[$id] | Where-Object { $_ })
+  $failed = @(); $missing = @(); $passed = @()
+  foreach ($t in $tests) {
+    if ($goTests.ContainsKey($t)) {
+      if ($goTests[$t] -eq 'PASS') { $passed += $t }
+      elseif ($goTests[$t] -eq 'SKIP') { $missing += ($t + '(skip)') }
+      else { $failed += $t }
+    } else { $missing += $t }
+  }
+  return [pscustomobject]@{ failed = $failed; missing = $missing; passed = $passed; total = $tests.Count }
+}
+
+function Add-KeyGate([string]$id) {
+  if ($SkipGo) { Add-Row $id $KGateClaims[$id] 'SKIP' '-SkipGo'; return }
+  $st = Get-KeyGateTestStatus $id
+  # Explicit names only: pattern hits are candidates, never scored.
+  if ($st.failed.Count -gt 0) {
+    Add-Row $id $KGateClaims[$id] 'FAIL' ('failed: ' + ($st.failed -join ', '))
+    return
+  }
+  if ($st.passed.Count -eq 0) {
+    $pattern = [string]$KGatePatterns[$id]
+    $hints = @($goTests.Keys | Where-Object { ($_ -notmatch '/') -and ($_ -match $pattern) } | Select-Object -First 6)
+    $detail = ('no named test found; check $KGateTests["' + $id + '"] (pattern hints: ' + (($hints -join ', ') -replace '^$', 'none') + ')')
+    Add-Row $id $KGateClaims[$id] 'GAP' $detail
+    return
+  }
+  $detail = ('{0}/{1} passed: {2}' -f $st.passed.Count, $st.total, ($st.passed -join ' + '))
+  if ($st.missing.Count -gt 0) { $detail += ' ; missing: ' + ($st.missing -join ', ') }
+  Add-Row $id $KGateClaims[$id] 'PASS' $detail
+}
+
+foreach ($keyGateID in @('K1', 'K2', 'K3', 'K5', 'K7')) { Add-KeyGate $keyGateID }
+
+# K4 + 402 copy: the free ledger must stay untouched by BYOK (runtime tests), and
+# the v0.6.1 402 body must not carry the old "2 次 / API Key / 无限" promises.
+if ($SkipGo) {
+  Add-Row 'K4' $KGateClaims['K4'] 'SKIP' '-SkipGo'
+} else {
+  $st4 = Get-KeyGateTestStatus 'K4'
+  $msg402 = ''
+  $decisionPath = Join-Path $root 'cmd/server/handlers_decision.go'
+  if (Test-Path -LiteralPath $decisionPath) {
+    $src402 = [System.IO.File]::ReadAllText($decisionPath)
+    $mm = [regex]::Match($src402, 'const freeQuotaMessage = "([^"]*)"')
+    if ($mm.Success) { $msg402 = $mm.Groups[1].Value }
+  }
+  $banned402 = @()
+  foreach ($w in @('2 次', 'API Key', '无限')) { if ($msg402 -and $msg402.Contains($w)) { $banned402 += $w } }
+  $exact402 = ($msg402 -ne '') -and (Test-SourceContains 'cmd/server/server_test.go' $msg402)
+  $ok4 = ($st4.failed.Count -eq 0) -and ($st4.passed.Count -gt 0) -and ($msg402 -ne '') -and ($banned402.Count -eq 0) -and $exact402
+  $detail4 = ('tests {0}/{1}; 402 msg len={2} banned=[{3}] exact-body-asserted={4}' -f $st4.passed.Count, $st4.total, $msg402.Length, ($banned402 -join ','), $exact402)
+  if ($st4.failed.Count -gt 0) { $detail4 += ' ; failed: ' + ($st4.failed -join ', ') }
+  Add-Row 'K4' $KGateClaims['K4'] $(if ($ok4) { 'PASS' } else { 'FAIL' }) $detail4
+}
+
+# K6: status + code are asserted at runtime by the three limit tests; the Chinese
+# message is composed with fmt.Sprintf from config values, so pin the templates and
+# the scope mapping here. (Runtime assertion of the composed message is NOT done by
+# any test — reported as a coverage limit, not silently claimed.)
+if ($SkipGo) {
+  Add-Row 'K6' $KGateClaims['K6'] 'SKIP' '-SkipGo'
+} else {
+  $st6 = Get-KeyGateTestStatus 'K6'
+  $k6 = [ordered]@{
+    'byok-template'    = Test-SourceContains 'cmd/server/handlers_search.go' '今日 BYOK 搜索次数已达上限（%d 次/%s，UTC 日），请明日 00:00 UTC 后再试'
+    'byok-scope-IP'    = Test-SourceContains 'cmd/server/handlers_search.go' 'scope = "IP"'
+    'byok-limits-cfg'  = Test-SourceContains 'cmd/server/handlers_search.go' 's.cfg.ByokDailySearchLimit, s.cfg.ByokDailyIPLimit'
+    'clarify-template' = Test-SourceContains 'cmd/server/handlers_decision.go' '今日 Clarify 次数已达上限（%d 次/IP，UTC 日），请明日 00:00 UTC 后再试'
+    'clarify-limit'    = Test-SourceContains 'cmd/server/handlers_decision.go' 's.cfg.ClarifyDailyIPLimit'
+  }
+  $missing6 = @($k6.Keys | Where-Object { -not $k6[$_] })
+  $ok6 = ($st6.failed.Count -eq 0) -and ($st6.passed.Count -gt 0) -and ($missing6.Count -eq 0)
+  $detail6 = ('runtime 429 status+code: tests {0}/{1}; message templates {2}/{3} present{4}' -f $st6.passed.Count, $st6.total, ($k6.Count - $missing6.Count), $k6.Count, $(if ($missing6.Count -gt 0) { ' ; MISSING: ' + ($missing6 -join ', ') } else { '' }))
+  Add-Row 'K6' $KGateClaims['K6'] $(if ($ok6) { 'PASS' } else { 'FAIL' }) $detail6
 }
 
 # ---------------------------------------------------------------------------

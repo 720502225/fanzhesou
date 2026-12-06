@@ -228,7 +228,7 @@ v0.4 的两用例 202/0、零计费 246/0、台账 11/16、web 322/272、cold 18
 | 4 | 3 轮未来自我，60–140 字，引用真实卡号；反 AI 味 | `real-sse-sim-1/2/3.txt`：3 轮，111/117/112 字，`citations [5,6]`，`citations_done:true`，`quota_remaining:1`；`real-sse-sim-*` 原始 SSE；`e2e-06/07`；anti-slop 单测通过 | **PASS** |
 | 5 | 归档 + 结果（劝退/仍买）；匿名 cookie 隔离 | 归档接口：`result.evidence[10]`、`result.regret_points[4]`、`result.exit_cost`、`sim_messages[6]`；`results-archive-recheck.json` **19/19 PASS**（10 证据 / 4 后悔点 / 3 退出成本 / 6 对话 / 3 future-self / 1,610 字 reader / 400 无溢出）；`archive-fixed-1440.png`、`archive-fixed-reader-1440.png`、`archive-fixed-400.png` | **PASS**（修复后复测） |
 | 6 | 真实反馈数据集 + 同主题即时统计 | `GET /feedback?limit=30`：total=3、regret_ratio=1、avg_exit_cost_cny=3133；同主题“扫地机器人”2 行 → 2 / 100% / ¥1,200；MySQL 3 行；归档反馈 `915c3fc0...`，`source:archived`；final-community 1440 | **PASS** |
-| 7 | 免费 2 次 / BYOK 无限 / 402 精确文案 / 不重复扣费 / 全局 200 | final evidence：402 文案精确；BYOK 只走 header、0 key in URL/body；E2E 首次搜索 `quota_remaining:1`，缓存复搜仍 1；postfreeze BYOK `remaining:2`、sentinel 日志泄漏 0；`final-byok-1440.png` | **PASS** |
+| 7 | 免费 2 次 / BYOK（v0.4 时无上限；**v0.6.1 起 25/身份/日 + 50/IP/日**，见文末 v0.6.1 段）/ 402 精确文案 / 不重复扣费 / 全局 200 | final evidence：402 文案精确；BYOK 只走 header、0 key in URL/body；E2E 首次搜索 `quota_remaining:1`，缓存复搜仍 1；postfreeze BYOK `remaining:2`、sentinel 日志泄漏 0；`final-byok-1440.png` | **PASS** |
 | 8 | 知乎 OAuth：登录/回调/state/大整数 uid/退出；未配置时匿名可用 | `GET /auth/me` → `logged_in:false, oauth_enabled:false`；`/auth/zhihu/login` → 200 未配置 JSON；`/auth/zhihu/callback` → 400 `oauth_disabled`；`internal/auth` httptest mock 通过（`authorization_code` + `code`、大整数 uid、HTTP 200 业务错误、state mismatch、logout、disabled） | **PASS（可选能力；未配置时正确降级）**；真实 OAuth 线上未启用，见第 8 节 |
 | 9 | Web UI：1440/400、拆分阅读器、命名 sidecar、无 iframe、BYOK 弹窗 | E2E 13 张（10×1440×900 + 3×400×844）；archive-fixed 4 张；final 5 张；`web/_evidence` 19 张（15×1440 + 4×400）；`iframes/frames=0`；sidecar 2 次、名称 `fanzhesou_zhihu_sidecar`；归档阅读器 sidecar `fanzhesou_source_sidecar`；前端源码无 iframe | **PASS** |
 | 10 | 安全隐私 + 可复现构建/测试：0 真实密钥泄漏、`.env` 不入库、key 不落日志、go vet/test/race、Windows exe + compose | `results-secrets.json` **14/14 PASS**；F6 独立审计 **PASS（无 P0/P1）**；`.env` ignored/untracked；health/evidence/logs 无真实密钥；`go vet ./...` 通过；`go test ./...` 11 包通过；`go test -race ./...` 通过（F6/编排在 WSL 复跑，所有包 ok）；Windows exe 由 WSL 交叉编译；MySQL/Redis healthy | **PASS** |
@@ -627,3 +627,42 @@ powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 annotated `v0.6.0` 已创建，指向最终 docs commit。
 P0（旧 DeepSeek / 知乎凭据）仍为 **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS；
 P1 质量残余 5 条（§4）随发布说明一并披露。
+
+---
+
+## v0.6.1 成本与文案收口（QA 门禁全绿；annotated v0.6.1 指向本 docs commit）
+
+> **状态：QA 门禁全绿；annotated `v0.6.1` 指向本 docs commit。** v0.6.1 不改搜索链路，只做成本与文案收口。
+> 基线仍以 **v0.6.0** 的三用例结果为准：**35/35** 断言、**13/16** data API
+> （`run_id=2026-12-06T14-25-52-464Z`）；v0.6.1 不重新定义这些数字。
+
+| 项 | v0.6.0 | v0.6.1 |
+|---|---|---|
+| 站方知乎额度（匿名/登录都消耗） | 4000 / 4000 / 80 / 80 / 5000 | **5000 / 5000 / 100 / 100 / 10000** |
+| BYOK 每日搜索（每身份 / 每 IP） | 无（文案误称"无限"） | **25 / 50**（`BYOK_DAILY_SEARCH_LIMIT` / `BYOK_DAILY_IP_LIMIT`） |
+| clarify 每日（每 IP） | 无 | **50**（`CLARIFY_DAILY_IP_LIMIT`） |
+| 零计费前端（`check_static` / `smoke` / `browser`） | 380 / 0、617 / 0、418 / 0 | **382 / 0、618 / 0、420 / 0**（旧值只属 v0.6.0） |
+| 零计费矩阵 / 安全扫描 | matrix 17/17 + security 13/13 | **matrix 24/24 + security 13/13** |
+| Go 测试 | 16 包（13 ok + 3 no tests）、413 顶层 | **16 包（13 ok + 3 no tests）、419 顶层（415 PASS + 4 SKIP），0 FAIL**；4 个 SKIP 是 MySQL/Redis 集成测试（外部服务未配置），**不得**表述为"16 包全部测试均 PASS" |
+| 真 Chrome UI | 153/153（缓存回放） | **54/54**（v0.6.1 文案/限额相关 UI 校验） |
+| 真实三用例 | 35/35、13/16（`run_id=2026-12-06T14-25-52-464Z`） | **未重跑**（是否重跑由 Live 决定）；**v0.6.0 的 35/35、13/16 仍是基线** |
+
+- **搜索链路未变**：规划 / 检索 / 分批 stance gate / 摘要 / 候选排序与 v0.6.0 完全一致；
+  v0.6.1 **未重跑**真实三用例，所以真实调用与预算证据仍引用 v0.6.0 的那一轮（35/35、13/16），
+  不把 0.6.1 的零计费计数冒充成真实验收。
+
+- **额度归属**：匿名与登录用户**都消耗站方知乎额度**，登录不会切换成个人知乎凭证（检索始终用站方
+  access secret；登录 token 仅用于收藏夹等个性化数据，`matchCollections`）；
+  **BYOK 只替换 DeepSeek 模型调用**，不增加检索额度，因此 **BYOK 不是无限**。
+- **超限语义（UTC 日）**：BYOK / clarify 超限 → **429**，code 为 `byok_daily_limit`（25/身份）、
+  `byok_ip_limit`（50/IP）、`clarify_daily_limit`（50/IP），文案含「请明日 00:00 UTC 后再试」；
+  **免费额度耗尽才是 402** `free_quota_exceeded`。三个新变量硬上限 **1000**，`.env` 超值会被钳制。
+- **402 文案（v0.6.1 实际）**：`免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用
+  由你的账户承担，知乎检索仍使用站方额度` —— 不再承诺"无限"，也不写 25/50 数字（细节在 429 里）。
+- **P0（旧 DeepSeek / 知乎凭据）= ACCEPTED RISK / NOT ROTATED**，不是安全 PASS；v0.6.1 不改变该状态。
+- **v0.6.0 的 5 条 P1 内容质量残余在 v0.6.1 仍然存在**（见 §4：N 卡第 4 卡极性反了、Case1 首卡条件句、
+  Case3 第 4 点列表碎片、A 卡摘要 overclaim、A 侧召回弱），发布说明必须继续披露。
+- **新增 1 条 P1（v0.6.1）**：429 的中文 `message` **没有整 body 的运行时断言**（现有断言只覆盖
+  静态模板 + status/code）；发布说明需注明该文案未经端到端 body 级校验。
+- **tag**：annotated `v0.6.1` 指向本 docs commit；本段不替代 tag 操作本身。
+- 部署口径见 `deploy/DEPLOY.md` §4「Quota model in v0.6.1」；变量见 `.env.example`。

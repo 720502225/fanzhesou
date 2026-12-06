@@ -656,3 +656,50 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 
 > v0.6 已验收：`run_id=2026-12-06T14-25-52-464Z`，三例真实冷跑。所有数字来自同一次运行；
 > P0 = **ACCEPTED RISK / NOT ROTATED** 的 caveat 保留；P1 质量残余 5 条随发布说明一并披露。
+
+---
+
+## v0.6.1 指标（成本与文案收口；QA 门禁全绿；annotated v0.6.1 指向本 docs commit）
+
+> **口径**：v0.6.1 未重跑真实三用例，真实调用/预算指标仍引用 v0.6.0 那一轮
+> （**35/35、13/16**，`run_id=2026-12-06T14-25-52-464Z`）；本节只列 v0.6.1 新增/变更的额度与门禁数字。
+
+### 1. 额度与限流（`config` 默认值 / `Max*` 硬上限）
+
+| 变量 | 默认值 | 硬上限 | 说明 |
+|---|---:|---:|---|
+| `ZHIHU_MAX_CALLS` | **5000** | 5000 | 站方知乎检索预算，匿名/登录都消耗 |
+| `GLOBAL_MAX_CALLS` | **5000** | 5000 | 全网检索预算 |
+| `HOT_LIST_MAX_CALLS` | **100** | 100 | 热榜预算 |
+| `QUESTION_MAX_CALLS` | **100** | 100 | 问题发现预算 |
+| `USER_DATA_MAX_CALLS` | **10000** | 10000 | 用户数据预算 |
+| `BYOK_DAILY_SEARCH_LIMIT` | **25** | 1000 | BYOK 搜索 / 身份 / UTC 日 |
+| `BYOK_DAILY_IP_LIMIT` | **50** | 1000 | BYOK 搜索 / IP / UTC 日 |
+| `CLARIFY_DAILY_IP_LIMIT` | **50** | 1000 | clarify / IP / UTC 日 |
+
+`/healthz` 与 `config.String()` 暴露的 8 个限额值：**5000 / 5000 / 100 / 100 / 10000 / 25 / 50 / 50**（均不含密钥）。
+
+### 2. 超限响应
+
+| 场景 | HTTP | `code` | message（模板） |
+|---|---:|---|---|
+| 免费额度耗尽 | **402** | `free_quota_exceeded` | `免费体验已用完，填入你的 DeepSeek Key 可继续；不占免费次数，DeepSeek 费用由你的账户承担，知乎检索仍使用站方额度` |
+| BYOK 身份日限 | **429** | `byok_daily_limit` | `今日 BYOK 搜索次数已达上限（25 次/身份，UTC 日），请明日 00:00 UTC 后再试` |
+| BYOK IP 日限 | **429** | `byok_ip_limit` | `今日 BYOK 搜索次数已达上限（50 次/IP，UTC 日），请明日 00:00 UTC 后再试` |
+| clarify IP 日限 | **429** | `clarify_daily_limit` | `今日 Clarify 次数已达上限（50 次/IP，UTC 日），请明日 00:00 UTC 后再试` |
+
+### 3. v0.6.1 零计费 / 门禁计数
+
+| 门 | 计数 | 备注 |
+|---|---|---|
+| `go test -race` | **16 包（13 ok + 3 无测试文件）、419 顶层（415 PASS + 4 SKIP），0 FAIL** | QA 最终矩阵；4 个 SKIP = MySQL/Redis 集成测试（外部服务未配置），不得写成"全部测试均 PASS" |
+| QA matrix | **24/24** | `qa/v06` 矩阵 |
+| security scan | **13/13** | 密钥扫描 |
+| `check_static` | **382 / 0** | 旧值 380/0 属 v0.6.0 |
+| `smoke` | **618 / 0** | 旧值 617/0 属 v0.6.0 |
+| `browser-v06.mjs` | **420 / 0** | 旧值 418/0 属 v0.6.0 |
+| 真 Chrome UI | **54/54** | v0.6.1 文案/限额相关 UI 校验 |
+
+> P0 = **ACCEPTED RISK / NOT ROTATED**（沿用旧凭据，不是安全 PASS）；v0.6.0 的 5 条 P1 内容质量
+> 残余在 v0.6.1 仍存在；v0.6.1 新增 1 条 P1：**429 的中文 message 没有整 body 运行时断言**
+> （只有静态模板 + status/code 断言）。这些必须随发布说明披露。
