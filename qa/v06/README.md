@@ -4,17 +4,25 @@
 DeepSeek），断言 v0.6 的四个修复是否真的生效。`qa/v03`、`qa/v04`、`qa/v05`
 没有被本目录改动。
 
-> **状态：代码完成，真实三用例待运行。**
-> 本 harness 已通过 `node --check`、`--self-test`、`--dry-run`，并在本地 mock 后端上
-> 端到端跑通（35 条断言全 PASS、13/16 预算）；**真实运行尚未执行**，所有验收数字
-> 一律等 release lead 跑完后回填，文档里现在全部是 `PENDING`。
+> **状态：v0.6.0 QA PASS（2026-12-06 冷跑）。** 三个真实用例（真实知乎 + 真实
+> DeepSeek）全部 PASS：`results-v06.json` `status=PASS`、`counts = 35 / 0 / 0`、
+> 合计 data API **13/16**（zhihu=10 + global=3）；三份 trace 的
+> `stance_gate.missing_count` 与 `gap_search.gate_stats.missing_count` 均为 **0**。
+> 真实 UI cache probe（真 Chrome，缓存回放）**153/153、0 fail**、`done.zhihu_calls=0`
+> / `llm_calls=0`、trace `cache_hit=true`、19 张截图。
+> P0（旧 DeepSeek / 知乎凭据）= **ACCEPTED RISK / NOT ROTATED**，不是安全 PASS；
+> P1 内容质量残余 5 条见 `qa/v06/FINAL_QA.md` §8，发布说明必须披露。
 
 | 项 | 值 |
 |---|---|
+| run_id | `2026-12-06T14-25-52-464Z` |
 | harness | `qa/v06/tests/three-cases.mjs`（Node ≥ 20 ESM，零依赖，只用 global `fetch`） |
 | 一键脚本 | `qa/v06/run-all.ps1`（PowerShell 5.1） |
-| 结果 | `qa/v06/evidence/results-v06.json` + `results-v06.log` |
-| 真实预算 | 三用例合计 **≤ 16** 次 data API 调用（`zhihu_search` + `global_search`） |
+| 结果 | `qa/v06/evidence/results-v06.json`（35/35）+ `results-v06.log` |
+| 三用例 | `su7_buy` 5 卡 5 点 / `gpu_compare` 4 卡 4 点（A卡 1 + N卡 3）/ `vacuum_buy` 5 卡 5 点 |
+| trace | 三份归档 `qa/v06/evidence/traces/`，sha8 `0556ebd0` / `3b8bceb3` / `e5a650eb` |
+| 真实预算 | 三用例合计 **13/16**（`zhihu=10` + `global=3`） |
+| UI probe | 真 Chrome 缓存回放 **153/153、0 fail**，0 新增知乎调用；截图 19 张 |
 | 计费 | **会花钱**：3 次 clarify LLM + 3 次 search（知乎 + DeepSeek） |
 
 ## 1. 三个用例各证明什么
@@ -65,7 +73,7 @@ node qa\v06\tests\three-cases.mjs
 powershell -ExecutionPolicy Bypass -File qa\v06\run-all.ps1 -Billable
 ```
 
-诊断用（不签收，预算断言会记为 `PENDING`）：
+诊断用（不签收，预算断言记为未判定）：
 
 ```powershell
 node qa\v06\tests\three-cases.mjs --only=显卡
@@ -100,7 +108,7 @@ node qa\v06\tests\three-cases.mjs --base-url=http://127.0.0.1:8080 --out=qa\v06\
 - harness 打印 `zhihu_calls=<total>/16`，紧跟一行 `zhihu_calls_breakdown
   zhihu=<a> global=<b>`。
 - 只有 3 个用例都跑完且 search 都是 200，预算断言才判定；`--only` 诊断跑记为
-  `PENDING` 而不是 PASS，避免用 1 个用例冒充整包预算。
+  未判定而不是 PASS，避免用 1 个用例冒充整包预算。
 - 任何一条断言 FAIL，进程退出码非 0。
 
 ## 5. 通过标准（每条都是 PASS/FAIL + evidence）
@@ -189,7 +197,7 @@ node qa\v06\tests\three-cases.mjs --base-url=http://127.0.0.1:8080 --out=qa\v06\
 | `qa/v06/README.md` | 本文档 | 是 |
 | `qa/v06/evidence/results-v06.json` | 断言明细、trace sha、摘要原文 | **否**（含真实 UGC 引文） |
 | `qa/v06/evidence/results-v06.log` | 人类可读日志 | **否** |
-| `qa/v06/evidence/run-all-v06.log` | 一键脚本日志 | **否** |
+| `qa/v06/evidence/run-all-v06.log` | 历史 dry-run 汇总日志（21:40，**非本轮证据**；本轮证据见 `results-v06.json` / `.log`） | **否** |
 | `logs/traces/*_search_*.json` | 全链路 trace | **否**（`logs/` 已 gitignore） |
 
 > **注意**：`.gitignore` 已经加入 `qa/v06/evidence/`（与 v04/v05 同样处理），所以
@@ -227,12 +235,12 @@ node web\tests\smoke.mjs                        # 617 checks passed / 0 failed�
 4. **`mode_correct` / `cards_and_points` 是追加断言**：v0.6 契约没把"mode 必须是
    compare"写进 spec，但三个用例的预期是给定的，判错就是规划回归。
 5. **真实运行不要重试**：一次真实跑失败就停下，保留证据、修代码后整包重跑；
-   单用例 `--only` 诊断会花掉该用例的调用，预算断言保持 PENDING。
+   单用例 `--only` 诊断会花掉该用例的调用，预算断言保持未判定。
 
 ## 10. 相关文档
 
 - `docs/RELEASE_CHECKLIST_v0.6.md` — v0.6.0 发布清单（commit / tag 由 parent 执行）
-- `docs/ACCEPTANCE_REPORT.md` — v0.6.0 段落（当前全部 `PENDING`）
+- `docs/ACCEPTANCE_REPORT.md` — v0.6.0 QA PASS 段落（35/35、13/16、3 用例 5/4/5 卡点）
 - `docs/METRICS_REPORT.md` — v0.6.0 段落（要引用的 trace 字段清单）
 - `qa/v05/README.md` — v0.5 的零计费 gate 与两用例历史（历史，不是 v0.6 证据）
 - `deploy/DEPLOY.md` — Linux 单机部署（nginx `proxy_buffering off; proxy_read_timeout 300s;`）
