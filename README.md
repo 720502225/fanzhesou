@@ -6,12 +6,12 @@ FanZheSou 是一个面向消费、技术选型、求职转行、读研和城市�
 
 v0.4 把证据链路从“固定 3 张单句卡”升级为**规划 → 原子句池 → 最小覆盖卡 → 两级核验**：LLM QueryPlanner 先判定 `buy_or_not` / `compare`、拆选项、排除偏题噪声；所有候选先切成一池可精确引用的原子句（`P1_S2` / `P1_C1`），生成器只能引用池内 ID，Go 先做确定性一级过滤，再做一次语义二级核验；结论不足时最多补搜 1 轮（≤2 条查询），补搜后以完整列表 `replace:true` 刷新最终卡片/点列表，卡号可能重排，客户端收到 replace 时整表替换。卡片目标 3–8 张（买不买 ≤6、二选一 ≤8），每张都有 `evidence_id` / `source_id` / `option`；每条后悔点都指回原句，反悔代价有公开来源时同样挂原句，没有来源的栏目明确标“暂未查到公开实例，需自行核实”。
 
-- 当前代码版本：`v0.4.0`（`/healthz` 返回 `0.4.0`）；**尚未打 tag**
-- 验收状态：**QA PASS（202/0），安全 P0 未关闭、未签收**。QA gate 与零计费全绿；真实 DeepSeek / 知乎凭据轮换（P0）仍待 owner 执行，因此不写安全 PASS、不创建 `v0.4.0` tag
+- 当前代码版本：`v0.4.0`（`/healthz` 返回 `0.4.0`）；`v0.4.0` tag 随本次文档提交
+- 验收状态：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。QA gate 与零计费全绿；真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受风险；QA 未独立验证凭据状态。发布说明必须保留此接受风险项
 - 最终真实运行：两用例 **202 passed / 0 failed**，台账 **11/16**（知乎 9 + 全网 2）；GPU cold 18760ms、warm 27ms、cancel 17ms；扫地机器人 cold 16765ms、warm 24ms、cancel 15ms（详见 `docs/METRICS_REPORT.md` v0.4 §3）
 - 上一个已签收版本：`v0.3.0`（tag → `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.3 指标见 `docs/METRICS_REPORT.md`
-- tag 历史：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` → `c4c9076`；`v0.4.0` 待 P0 关闭后创建
-- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`（v0.4 章节 **QA PASS / SECURITY NOT SIGNED**）、`qa/v04/`
+- tag 历史：`v0.1.0-alpha` → `bb19083`；`v0.2.0-rc1` → `83fa3f0`；`v0.3.0` → `c4c9076`；`v0.4.0` 随本次文档提交
+- 验收证据与风险披露：`docs/ACCEPTANCE_REPORT.md`（v0.4 章节 **QA PASS（202/0）/ P0 ACCEPTED RISK（未轮换）**）、`qa/v04/`
 
 ## v0.4 升级一览（相对 v0.3）
 
@@ -375,7 +375,7 @@ wsl bash -lc "cd /mnt/d/projects/fanzhesou && go test -race ./..."
 wsl bash -lc "cd /mnt/d/projects/fanzhesou && bash scripts/dev-wsl.sh all"
 ```
 
-安全交接记录（2026-12-05）：`go vet ./...` 通过；`go test -race ./...` 通过（11 个有测试包）。v0.4 新增的 planner / verifier / atomic pool 单测分布在 `internal/engine` 与 `internal/search`；本轮零计费套件只落 engine/search overlay 日志。
+2026-12-06 复跑：`go vet ./...` 通过；`go test -race ./...` 通过（11 个产品测试包 + `qa/v03/gotest` 全 ok）。v0.4 新增的 planner / verifier / atomic pool 单测分布在 `internal/engine` 与 `internal/search`；零计费套件另落 engine/search overlay 日志。
 
 ### 前端（mock，无网络、无后端调用）
 
@@ -393,7 +393,7 @@ $env:CHROME_PATH = "C:\Program Files\Google\Chrome\Application\chrome.exe"
 node web\tests\smoke.mjs
 ```
 
-### QA v0.4（QA PASS 202/0；安全 P0 未关闭）
+### QA v0.4（QA PASS 202/0；P0 ACCEPTED RISK / 未轮换）
 
 ```powershell
 cd D:\projects\fanzhesou
@@ -406,12 +406,12 @@ node qa\v04\tests\final-real-v04.mjs
 - 每用例：GPU 8 卡（A 4 / N 4）、6 点（A 3 / N 3，hit 3 / uncertain 3）、6 栏反悔代价、cold 18760ms / warm 27ms / cancel 17ms、LLM 4、补搜 2；扫地机器人 6 卡、3 点全 hit、3 栏、cold 16765ms / warm 24ms / cancel 15ms、LLM 4、补搜 2。
 - 0 孤儿引用、0 citation mismatch、0 console/page error；warm 与 cancel 均 0 新增。GPU 的 2 张 N 卡 `zhihu_comment` 是评论区救援卡（原题是导购式提问），UI 用中性标题渲染，不算导购卡。
 - 证据：`qa/v04/evidence/results-final-real-v04.json`、`final-real-v04-final8.log`；零计费 `run-all-final.log` 为 **51/10/168/17 = 246/0**（`ZERO-BILLABLE QA: PASS`）。该目录含真实 UGC，按 `.gitignore` 有意不入库。
-- **结论仍是 `QA PASS / SECURITY NOT SIGNED`**：P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试；P0 凭据轮换未完成，不写安全 PASS、不打 tag。
+- **结论：`QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner）`**：P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受。QA 未独立验证凭据状态；发布说明必须保留该接受风险项。`v0.4.0` tag 随本次文档提交。
 - 本 README 不把 199/206 的修复前历史运行当验收结论；原 results JSON 已被 final8 覆盖，仅日志 `final-real-v04-final.log` 保留。
 
 ### v0.3 历史记录（不作为 v0.4 验收依据）
 
-v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metrics 22/22、late-quote-ui 10/10；真实台账 38/40（`zhihu_search=24`、`global_search=9`、`hot_list=5`），H4 签 **PASS（with documented residual R-1）**。这些数字只属于 v0.3，**不要重跑 v0.3 真实用例**；v0.4 以 `qa/v04/` 最终 202/0 为准（安全 P0 未关，未签收）。
+v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metrics 22/22、late-quote-ui 10/10；真实台账 38/40（`zhihu_search=24`、`global_search=9`、`hot_list=5`），H4 签 **PASS（with documented residual R-1）**。这些数字只属于 v0.3，**不要重跑 v0.3 真实用例**；v0.4 以 `qa/v04/` 最终 202/0 为准（P0 由 owner 接受风险、未轮换）。
 
 真实 QA 会消耗 API；`ZHIHU_MAX_CALLS` 等是日上限（4000/4000/80/80/5000），不是验收预算。
 
@@ -423,12 +423,12 @@ v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metric
 - **出站**：知乎/LLM 客户端显式 `Proxy:nil`，5s / 90s 超时；请求体 1MB 上限；IP 固定窗口限流；CORS 只允许配置的 origin。
 - **身份**：匿名 `fzs_uid` HttpOnly + SameSite=Lax；OAuth `fzs_session` HttpOnly，token 只存 Redis TTL；归档按 uid 隔离，跨 uid 404。
 - **隐私**：决策文本、澄清答案、证据摘要会发给 DeepSeek；知乎检索 query 会发给知乎开放平台。反馈是公开社区内容，不要填写手机号、地址、订单号等个人信息。本地 compose 的 MySQL 口令是公开演示值，不是生产密钥。
-- **安全审计状态**：v0.3 的 secret scan 14/14 只是历史记录；v0.4 **当前 NOT PASS** — **P1（verifier 注入 / grounding 缺口）与 Q-1（身份 / header / QuestionID）已修复**，安全交接记录 `go vet` + `go test -race` 全绿且有测试覆盖；**P0 仍未关闭**：真实 DeepSeek / 知乎凭据出现在未跟踪的 harness transcript 中，owner 必须轮换（文档不记录任何值）。P0 关闭并复扫前，不得宣称 v0.4 密钥或安全 PASS。
+- **安全审计状态**：v0.3 的 secret scan 14/14 只是历史记录；v0.4 **P0 = ACCEPTED RISK / NOT ROTATED（owner）** — **P1（verifier 注入 / grounding 缺口）与 Q-1（身份 / header / QuestionID）已修复**，`go vet` + `go test -race` 2026-12-06 复跑通过；**owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受**（文档不记录任何值）。QA 未独立验证凭据状态；发布说明必须保留该接受风险项。`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key，`/healthz` 正常。
 
 
 ## 已知限制
 
-1. **v0.4 QA PASS 但未签收、未打 tag**：代码版本 `0.4.0`，两用例真实运行 202/0、零计费 246/0；安全 P0（真实凭据轮换）未关闭，故验收语只能是 `QA PASS / SECURITY NOT SIGNED`，尚未创建 `v0.4.0` tag。
+1. **v0.4 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED（owner）；tag 随本次文档提交**：代码版本 `0.4.0`，两用例真实运行 202/0、零计费 246/0。owner 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；发布说明必须保留该接受风险项。
 2. **最终真实指标以 QA 落盘为准**：cold/warm/cancel、卡片数/后悔点数、调用台账见 `docs/METRICS_REPORT.md` v0.4 §2–§3；`qa/v04/evidence/` 含真实 UGC，按 `.gitignore` 有意不入库，只在本地保留。旧 GPU-pass / vacuum-pass / stale-v8 文件已归档且不用于签收。
 3. **补搜刷新与 badge 根因（已修复，更正旧说法）**：补搜后卡号可重排，后端以完整列表 `replace:true` 刷新，Web 收到 replace 时整表替换（非 replace 的 append 才按 `n` 合并），不是“前端按 `evidence_id` 重建”；badge 计数问题是 harness DOM 作用域修正（`.regret-point`），前端 badge 未改；max-rounds 是 harness 正则原先要求分号，现已改为 `const maxSimulationRounds\s*=\s*(\d+)`。final8 已无孤儿。
 4. **知乎 OAuth 未启用**：`.env` 的 App ID / Key 为空；真实授权、回调、收藏夹、token 过期未线上验收，只有 mock 与 disabled 路径。按第 6 节配置后才可用；核心匿名闭环不受影响。
@@ -440,16 +440,16 @@ v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metric
 10. **浏览器范围**：目标为现代 Chrome/Edge；旧版浏览器/无 JS 环境不可用。前端无构建、无 CDN、无 webfont。
 11. **v0.3 残余 R-1（历史，非 v0.4 结论）**：v0.3 真实归档 GPU card 3 的 quote 在旧 1600 字 `content_text` 前缀之外，阅读器走“摘录原句”fallback；v0.4 的 `cardContentWindow` 已让新搜索把 quote 纳入窗口，但旧归档卡没有在 v0.4 QA 中真实复跑。
 12. **前版残余（非阻塞）**：v0.2 F6 披露的重复 `fzs_uid` Set-Cookie 已在 v0.4 改为请求内单次身份解析（`server_test.go` 覆盖）；DB/SSE 卡片 `content_text` 上限、citation footer 验证范围等历史项仍记录在 `docs/ACCEPTANCE_REPORT.md` 与 `qa/security/FINAL_SECURITY_AUDIT.md`，v0.4 未逐项复验。
-13. **安全 P0**：真实 DeepSeek / 知乎凭据仍需 owner 轮换；轮换并复扫前，v0.4 不签安全 PASS、不打 tag。
+13. **安全 P0（ACCEPTED RISK / NOT ROTATED，owner）**：owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态。`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key，`/healthz` 正常。发布说明必须保留该接受风险项。
 
 ## 快速索引
 
 | 内容 | 路径 |
 |---|---|
 | API 契约（v0.1 基座 + v0.3/v0.4 增量） | `docs/api_contract.md` |
-| 任务板（v0.4 QA PASS / 安全 P0 待关） | `docs/TASK_BOARD.md` |
+| 任务板（v0.4 QA PASS / P0 接受风险） | `docs/TASK_BOARD.md` |
 | 指标报告（v0.3 历史 + v0.4 最终 202/0） | `docs/METRICS_REPORT.md` |
-| 验收报告（v0.4 QA PASS / SECURITY NOT SIGNED） | `docs/ACCEPTANCE_REPORT.md` |
+| 验收报告（v0.4 QA PASS（202/0）/ P0 接受风险） | `docs/ACCEPTANCE_REPORT.md` |
 | v0.4 QA（最终 202/0；证据不入库） | `qa/v04/` |
 | v0.3 最终 QA（历史） | `qa/v03/FINAL_QA.md` |
 | v0.2 最终 QA（历史） | `qa/FINAL_QA.md` |
@@ -457,7 +457,7 @@ v0.3 零计费套件 static-unit 59/59、mock-api 58/58、browser 54/54、metric
 | 启动/停止/构建 | `scripts/start.ps1`、`scripts/stop.ps1`、`scripts/build.ps1` |
 | WSL 检查 | `scripts/dev-wsl.sh` |
 | 前端说明 | `web/README.md` |
-| v0.4 真实证据（含 UGC，gitignore，未签收） | `qa/v04/evidence/` |
+| v0.4 真实证据（含 UGC，gitignore） | `qa/v04/evidence/` |
 | v0.3 真实证据（历史） | `qa/v03/evidence/` |
 | v0.2 真实 E2E 证据（历史） | `qa/evidence/` |
 | 前端 mock 截图 | `web/_evidence/` |

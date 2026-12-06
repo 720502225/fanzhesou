@@ -1,17 +1,17 @@
 # FanZheSou — Task Board
 
-> **v0.4.0 QA PASS / SECURITY NOT SIGNED** — code version `0.4.0` on `master` (not tagged). Final two-case real run **202/0**, ledger **11/16**; zero-billable **246/0**. Remaining gate is the P0 credential rotation (owner), so no security sign-off and no tag. Last released gate is `v0.3.0` (`c4c9076`, PASS with documented residual R-1).
+> **v0.4.0 QA PASS / P0 = ACCEPTED RISK / NOT ROTATED（owner）** — code version `0.4.0` on `master`; final two-case real run **202/0**, ledger **11/16**; zero-billable **246/0**. Owner decided on 2026-12-06 to keep the existing DeepSeek / Zhihu credentials and accept the risk (not rotated; QA did not independently verify the credential state). `v0.4.0` tag ships with this docs commit. `.env` is unchanged (mtime 2026-12-05 17:28) and PID 67340 serves `/healthz` with the existing key. Last released gate before this was `v0.3.0` (`c4c9076`, PASS with documented residual R-1).
 > Root `D:\projects\fanzhesou`; module `fanzhesou`; branch `master`. Status vocabulary: `DONE` / `IN_PROGRESS` / `PENDING` / `BLOCKED`.
 
 | Stream | Owner | Status | Exclusive paths | Acceptance |
 |---|---|---|---|---|
-| V0 | Docs / Contract | DONE | `README.md`, `docs/**` | v0.4 contract, task board, final metrics; `QA PASS / SECURITY NOT SIGNED` |
+| V0 | Docs / Contract | DONE | `README.md`, `docs/**` | v0.4 contract, task board, final metrics; `QA PASS` / P0 accepted risk（owner 未轮换） |
 | V1 | QueryPlanner & Retrieval | DONE | `internal/engine/planner.go`, `internal/engine/search.go`, `internal/engine/search_v04.go`, `internal/search/**` | `buy_or_not` / `compare`, 2–3 options, per-option queries, noise exclusion, preprobe reuse, deterministic fallback; QA 202/0 + overlay 10/10 |
 | V2 | Atomic Pool & Claim Generator | DONE | `internal/search/pool.go`, `internal/engine/generator.go`, `internal/engine/cards.go` | `P1_S2` / `P1_C1` pool, `evidence_ids` / `support_reason` / `user_match` / `match_reason`, 3–8 minimum-cover cards; QA 202/0 |
 | V3 | Two-level Verifier & Gap Search | DONE | `internal/engine/verifier.go`, `internal/engine/search_v04.go` | level-1 deterministic + level-2 semantic; `SUPPORTED/PARTIAL/UNSUPPORTED`; max 1 incremental round, ≤2 queries; final run both cases `gap_calls=2` |
 | V4 | Web v0.4 | DONE | `web/**` | compare groups, 反悔代价 links, 10-round Agent + dynamic chips, native text fragment, external real titles; final checks 118/118 + mock 168/0 |
-| V5 | QA v0.4 | DONE（QA gate） | `qa/v04/**` | two real cases **202/0**, 322 static / 272 smoke, zero-billable **51/10/168/17 = 246/0**, vet/race green at security handoff; security P0 still blocks sign-off |
-| V6 | Closeout | PENDING | `README.md`, `docs/ACCEPTANCE_REPORT.md`, tags | `v0.4.0` tag only after P0 credential rotation; no security PASS before it |
+| V5 | QA v0.4 | DONE（QA gate） | `qa/v04/**` | two real cases **202/0**, 322 static / 272 smoke, zero-billable **51/10/168/17 = 246/0**; P0 accepted risk（owner keeps existing key） |
+| V6 | Closeout | DONE | `README.md`, `docs/ACCEPTANCE_REPORT.md`, tags | `v0.4.0` tag ships with this docs commit; release note carries the P0 accepted-risk caveat |
 
 ## v0.4 acceptance criteria (verified by the final run)
 
@@ -23,14 +23,14 @@
 - Reader: quote highlight, 10–24-char native text fragment, external real title, 1440/400.
 - Ops: warm cache 0 calls; cancel <2s; 0 console/page errors; no secret leak; `go vet` + `go test -race ./...` green.
 - Budget: `qa/v04` default `QA_MAX_NEW=16`; final ledger **11/16**, latency/cards/points are final measured values in `docs/METRICS_REPORT.md` §3.
-- **No v0.4.0 tag and no security PASS until the P0 credential rotation is done. QA verdict is `QA PASS / SECURITY NOT SIGNED`.**
+- **P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06：沿用现有 DeepSeek / 知乎凭据）；`v0.4.0` tag ships with this docs commit. QA verdict: PASS (202/0).** Release note must carry this accepted-risk caveat; QA did not independently verify the credential state.
 
 ## v0.4 docs audit（2026-12-06 final sync）
 
 - Final run synced: `202/0`, 11/16 calls, midnight `quota_date` fix, review-safe `zhihu_comment` nuance; the 199/206 run is kept only as pre-fix history.
 - Corrected the earlier wrong root causes: the orphan was fixed by the backend full-list `replace:true` refresh (web replaces the list; non-replace appends merge by `n`) — not “frontend rebuilds by `evidence_id`”; the badge count was a harness DOM scope fix (`.regret-point`), not a frontend badge change; max-rounds was a harness regex that required a semicolon.
-- Closed: `qa/v04/README.md` / `ASSESSMENT.md` stale 22:40 status; `METRICS_RAW_v04.json` buy `cost_columns` now 3; `static-contract` now 51/0; `readChatGuard` regex; README refresh semantics/CSP wording; `docs/api_contract.md` §11 now carries the final QA PASS / not-signed wording; the vacuum P8 guide-body card found by manual review in the pre-fix run led to strengthened guard words and the final run is clean.
-- Still open for their owners: `internal/engine/search.go` L69 and `cards.go` L25–26 stale v0.3 comments; security P0 (credential rotation) and the `v0.4.0` tag.
+- Closed: `qa/v04/README.md` / `ASSESSMENT.md` stale 22:40 status; `METRICS_RAW_v04.json` buy `cost_columns` now 3; `static-contract` now 51/0; `readChatGuard` regex; README refresh semantics/CSP wording; `docs/api_contract.md` §11 now carries the final QA PASS / P0-accepted-risk wording; the vacuum P8 guide-body card found by manual review in the pre-fix run led to strengthened guard words and the final run is clean.
+- Still open for their owners: `internal/engine/search.go` L69 and `cards.go` L25–26 stale v0.3 comments. P0 is an **accepted risk** (owner keeps the existing DeepSeek / Zhihu key; `.env` unchanged); release note must state it. `v0.4.0` tag ships with this docs commit.
 
 ## v0.4 closeout checklist（签收前逐项关闭）
 
@@ -45,15 +45,15 @@
 | C5 | 无孤儿 `evidence_ids` | **DONE** | 0 孤儿；后端 `replace:true` 全量刷新 + Web 整表替换 |
 | C6 | hit/avoided/uncertain badge 计数 = 后悔点 | **DONE** | hit 3 / uncertain 3 / avoided 0；harness 作用域 `.regret-point` |
 | C7 | web + server 10 轮守卫 | **DONE** | 两侧常量 10；harness 正则已改为 `\s*=\s*(\d+)` |
-| C8 | `go vet ./...` + `go test -race ./...` | **DONE（安全交接记录）** | 零计费套件只落 engine/search overlay；全量 vet/race 以安全交接为准 |
+| C8 | `go vet ./...` + `go test -race ./...` | **DONE（2026-12-06 复跑）** | `go vet` + `go test -race` 通过；11 个产品测试包 + `qa/v03/gotest` 全 ok |
 | C9 | 零计费套件全绿 | **DONE** | static 51/0、go-overlay 10/0、browser 168/0、metrics 17/0 = 246/0 |
 | C10 | 最终指标占位符替换 | **DONE** | `docs/METRICS_REPORT.md` / `docs/ACCEPTANCE_REPORT.md` 已无 `<FINAL_*>` |
-| C11 | 安全 P1 + Q-1 修复 | **DONE** | verifier 注入/grounding、身份/header/QuestionID 已修并有测试；vet/race 绿（安全交接） |
-| C12 | 安全 P0 凭据轮换 | **PENDING（owner）** | 真实 DeepSeek / 知乎凭据在未跟踪 harness transcript；owner 必须轮换并复扫 |
-| C13 | 文档一致性 | **DONE（本轮）** | README、指标、验收、任务板、`qa/v04` 文档同步；`docs/api_contract.md` §11 已同步最终口径 |
-| C14 | `v0.4.0` tag / 发布 | **PENDING** | 仅 C12 关闭并签安全 PASS 后创建；当前签收语为 `QA PASS / SECURITY NOT SIGNED` |
+| C11 | 安全 P1 + Q-1 修复 | **DONE** | verifier 注入/grounding、身份/header/QuestionID 已修并有测试；vet/race 2026-12-06 复跑绿 |
+| C12 | 安全 P0 凭据处置 | **ACCEPTED RISK（owner keeps existing key）** | owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态；`.env` 未改，PID 67340 使用现有 key 正常服务 |
+| C13 | 文档一致性 | **DONE（本轮）** | README、指标、验收、任务板、`qa/v04`、`docs/api_contract.md` §11 同步 |
+| C14 | `v0.4.0` tag / 发布 | **DONE** | `v0.4.0` tag 随本次文档提交 |
 
-> 复跑命令见 `docs/METRICS_REPORT.md` v0.4 §7；真实预算默认 `QA_MAX_NEW=16`，final8 实花 11。午夜配额日由 `/healthz.quota_date` 提供，harness 不再按 UTC 取日。v0.3 的 40 次上限已作废。
+> 复跑命令见 `docs/METRICS_REPORT.md` v0.4 §7；真实预算默认 `QA_MAX_NEW=16`，final8 实花 11。午夜配额日由 `/healthz.quota_date` 提供，harness 不再按 UTC 取日。v0.3 的 40 次上限已作废。P0 为 owner 接受风险（沿用现有凭据，不轮换）；发布说明必须保留该 caveat。
 
 ---
 

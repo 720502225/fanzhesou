@@ -1,9 +1,9 @@
 # FanZheSou 验收报告
 
-## v0.4.0 验收（2026-12-06，QA PASS；安全 P0 未关闭，未签收）
+## v0.4.0 验收（2026-12-06，QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）；v0.4.0 tag 随本次文档提交）
 
-- 代码版本：`0.4.0`（后端 `/healthz` 返回值；未打 tag）。
-- 验收状态：**QA PASS；安全 P0 未关闭，未签收**。最终两用例真实运行 **202 passed / 0 failed / 0 skipped**（`status=complete`），台账新增 **11/16**；QA gate 与零计费全绿。唯一剩余门是 P0 真实凭据轮换（owner 执行），因此 **不写最终 PASS、不创建 `v0.4.0` tag**。
+- 代码版本：`0.4.0`（后端 `/healthz` 返回值；`v0.4.0` tag 随本次文档提交）。
+- 验收状态：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。最终两用例真实运行 **202 passed / 0 failed / 0 skipped**（`status=complete`），台账新增 **11/16**；QA gate 与零计费全绿。真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受该风险；QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
 - 最终证据：`qa/v04/evidence/results-final-real-v04.json`、`final-real-v04-final8.log`、`run-all-final.log`、`METRICS_RAW_v04.json`。落盘目录 `qa/v04/evidence/` 含真实 UGC 原文与截图，按 `.gitignore` 有意不入库。
 - 上一个已签收版本：`v0.3.0`（tag `c4c9076`，H4 **PASS（with documented residual R-1）**，`qa/v03/FINAL_QA.md`）；v0.2 报告保留在下方历史区。
 
@@ -12,8 +12,8 @@
 | 项 | 最终结果 | 说明 |
 |---|---|---|
 | Web 静态契约 | **322 passed / 0 failed** | `node web\tests\check_static.mjs`，2026-12-06 复跑 |
-| Web mock 冒烟 | **272 passed / 0 failed** | 前端交接记录；仓库未落该次日志，本轮未复跑 |
-| Go | `go vet ./...` + `go test -race ./...` 通过 | 安全交接记录；零计费套件只落 engine/search overlay 日志 |
+| Web mock 冒烟 | **272 passed / 0 failed** | `node web\tests\smoke.mjs`，2026-12-06 复跑；日志 `web\_evidence\smoke-final.log`（ignored） |
+| Go | `go vet ./...` + `go test -race ./...` 通过 | 2026-12-06 复跑；11 个产品测试包 + `qa/v03/gotest` 全 ok |
 | v0.4 QA harness | **202 / 202**，新增 11/16 | `qa/v04/tests/final-real-v04.mjs`，final8 |
 | v0.4 零计费 | **51 / 10 / 168 / 17 = 246 / 0** | `qa/v04/evidence/run-all-final.log`，`ZERO-BILLABLE QA: PASS` |
 
@@ -39,18 +39,19 @@
 
 > 共 7 项 = 1 孤儿 + 3 badge + 3 max-rounds。修复前那次 harness **没有报出** review 卡，但人工复核在 vacuum 发现 1 张 P8 导购正文卡；随后补强了导购词/正文守卫，final8 已无 `zhihu_argument` / `global` 导购卡（仅保留允许的 `zhihu_comment` 救援卡）。199/206 为**修复前历史运行**，其 `results-final-real-v04.json` 已被 final8 覆盖，原始日志保留为 `final-real-v04-final.log`；不用于签收。
 
-### 安全审计状态（NOT PASS，仅剩 P0）
+### 安全审计状态（P0 = ACCEPTED RISK / NOT ROTATED）
 
 | 级别 | 问题 | 状态 / 要求 |
 |---|---|---|
-| P1 | verifier 注入 / grounding 缺口 | **已修复**；安全交接记录 `go vet` + `go test -race` 全绿，并有测试覆盖 |
-| Q-1 | 身份 / header / QuestionID | **已修复**；同一交接有测试覆盖（`server_test.go` 覆盖请求内单次身份解析） |
-| P0 | 真实 DeepSeek / 知乎凭据曾出现在未跟踪的 harness transcript 中 | **未关闭**：owner 必须轮换两组凭据；轮换并复扫前不得写安全 PASS |
+| P1 | verifier 注入 / grounding 缺口 | **已修复**；`go vet` + `go test -race` 2026-12-06 复跑通过，并有测试覆盖 |
+| Q-1 | 身份 / header / QuestionID | **已修复**；同一测试覆盖请求内单次身份解析（`server_test.go`） |
+| P0 | 真实 DeepSeek / 知乎凭据曾出现在未跟踪的 harness transcript 中 | **ACCEPTED RISK / NOT ROTATED**：owner 于 2026-12-06 决定沿用现有凭据、不轮换；风险由 owner 接受。QA 未独立验证凭据状态 |
 
-- 本报告不记录任何密钥值；P0 transcript 属未跟踪文件，需 owner 轮换凭据并按需清理。
+- **运行现状**：`.env` 保持不变（mtime 2026-12-05 17:28）；当前实例 PID 67340 使用现有 key，`/healthz` 正常（`version=0.4.0`）。
+- 本报告不记录任何密钥值；未跟踪 transcript 的清理属可选清理项。
 - v0.3 的 secret scan 14/14 只是历史记录，不代表 v0.4。
 
-### 验收门（QA 全绿；剩余 1 门）
+### 验收门（全部满足；P0 为 owner 接受风险）
 
 | 门 | 状态 | 证据 |
 |---|---|---|
@@ -60,11 +61,12 @@
 | 无孤儿 `evidence_ids` / citation mismatch | **满足** | 0 孤儿；每条 point 与卡 1:1 且只引用本选项卡 |
 | 10 轮守卫（web + server） | **满足** | 两侧常量均 10；harness 正则已修 |
 | warm / cancel 0 新增、cancel <2s | **满足** | 27 / 24ms（done），17 / 15ms，0 新增 |
-| `go vet` + `go test -race` 全绿 | **满足（安全交接记录）** | 零计费套件仅落 engine/search overlay 日志 |
+| `go vet` + `go test -race` 全绿 | **满足（2026-12-06 复跑）** | `go vet` + `go test -race` 通过；11 个产品测试包 + `qa/v03/gotest` 全 ok |
 | 零计费套件全绿 | **满足** | 51 / 10 / 168 / 17 = 246 / 0，`ZERO-BILLABLE QA: PASS` |
 | 最终指标填充 | **满足** | `docs/METRICS_REPORT.md` 已无 `<FINAL_*>` |
-| 文档一致（CSP / 刷新语义 / 失败状态） | **满足** | README、指标、验收、任务板、qa/v04 已同步 |
-| **P0 凭据轮换** | **未完成（owner）** | 唯一剩余门 |
+| 文档一致（CSP / 刷新语义 / 失败状态） | **满足** | README、指标、验收、任务板、qa/v04、api_contract 已同步 |
+| **P0 风险处置** | **ACCEPTED RISK / NOT ROTATED（owner）** | owner 2026-12-06 决定沿用现有凭据、不轮换；QA 未独立验证凭据状态 |
+| 运行实例 | **正常** | PID 67340 使用现有 key，`/healthz` 200（`version=0.4.0`）；`.env` 未改 |
 
 ### 签收结论
 
@@ -73,12 +75,12 @@
 | 真实用例 1（GPU compare）延迟 / 卡片数 / 后悔点数 | 18760ms（墙钟 18969ms）/ 8（A 4 / N 4）/ 6（A 3 / N 3） |
 | 真实用例 2（扫地机器人 buy_or_not）延迟 / 卡片数 / 后悔点数 | 16765ms（墙钟 16923ms）/ 6 / 3 |
 | warm / cancel / 调用台账 | 27 / 24ms（done）；17 / 15ms；11/16（知乎 9 + 全网 2） |
-| 零计费套件 / web 套件 | 246/0；check_static 322/0、smoke 272/0（前端交接记录） |
-| 安全状态 | **NOT SIGNED**：P1 + Q-1 已修复并覆盖测试；P0 凭据轮换未完成 |
-| 结论 | **QA PASS / SECURITY NOT SIGNED**；不写“最终 PASS” |
-| `v0.4.0` tag | **未创建**（待 P0 关闭 + 复扫后） |
+| 零计费套件 / web 套件 | 246/0；check_static 322/0、smoke 272/0（2026-12-06 复跑） |
+| 安全状态 | **P0 ACCEPTED RISK / NOT ROTATED（owner）**：P1 + Q-1 已修复并覆盖测试；现有 key 继续使用；未独立验证凭据状态 |
+| 结论 | **QA PASS（202/0）；P0 ACCEPTED RISK（owner 未轮换）** |
+| `v0.4.0` tag | **随本次文档提交**（owner 维护） |
 
-**最终结论（非签收）：QA PASS（202/0）/ SECURITY NOT SIGNED。** 唯一阻塞是 P0 凭据轮换；完成后才可签安全 PASS 并创建 `v0.4.0` tag。
+**最终结论：QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 决定沿用现有凭据）。** 发布说明必须保留该接受风险项；`v0.4.0` tag 随本次文档提交。
 
 ### 文档审计发现（不计入验收，交 owner 处理）
 
@@ -86,8 +88,8 @@
 |---|---|---|
 | `internal/engine/search.go` L69 | 注释仍写 “v0.3 strict 3-card funnel” | 仅注释 stale，行为已走 v0.4 funnel |
 | `internal/engine/cards.go` L25–26 | 仍保留 v0.3 “最多 3 张 / 引用 1..3”旧 prompt | 仅旧 selection 路径/死代码，v0.4 走 generator + verifier |
-| 已关闭：`docs/api_contract.md` §11 | 已同步为 QA PASS（202/202）/ 整体未签收 / P0 待关 | 已关闭 |
-| 未跟踪的 harness transcript | 安全审计发现 P0 凭据 | **未关闭**：owner 轮换凭据并按需清理 |
+| 已关闭：`docs/api_contract.md` §11 | 已同步为 QA PASS（202/202）/ P0 接受风险 / tag 随本次文档提交 | 已关闭 |
+| 未跟踪的 harness transcript | 安全审计发现 P0 凭据 | **ACCEPTED RISK（owner）**：2026-12-06 决定沿用现有凭据、不轮换；QA 未独立验证凭据状态 |
 | 已关闭：`qa/v04` 文档 22:40 旧状态 | README / ASSESSMENT 已按 final8 刷新 | 已关闭 |
 | 已关闭：`buildMetricsRaw` buy `cost_columns=0` | `METRICS_RAW_v04.json` 现为 GPU 6 / vacuum 3 | 已关闭 |
 | 已关闭：`readChatGuard` 分号正则 | 已改为 `const maxSimulationRounds\s*=\s*(\d+)` | 已关闭 |
@@ -95,7 +97,7 @@
 
 已关闭的旧审计项（代码已变化）：`handlers_search.go` 的 “3-round” 注释、`fallbackClarifyQuestions` 的旧“退出成本”口径、`finalizeBuild` 先建卡后截点、`web/tests/smoke.mjs` 固定 3 卡断言。
 
-> **本节是 QA PASS，不是安全 PASS。** v0.4 可以按 `QA PASS / SECURITY NOT SIGNED` 写发布说明；但在 P0 凭据轮换完成、复扫通过前，不得写“v0.4 最终 PASS”，不得创建 `v0.4.0` tag。
+> **本节是 QA PASS；P0 = ACCEPTED RISK / NOT ROTATED。** 文档不记录密钥，也不宣称 QA 验证过凭据状态；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据并接受风险，发布说明必须保留此 caveat。`v0.4.0` tag 随本次文档提交。
 
 ---
 

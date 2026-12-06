@@ -1,8 +1,9 @@
 # v0.4 evidence assessment — code vs model/prompt
 
-**Status: QA PASS（202/0）/ SECURITY NOT SIGNED.** 最终两用例真实运行 202/0，台账
-11/16；零计费 246/0。安全 P0（真实 DeepSeek / 知乎凭据轮换）未关闭，故不签安全
-PASS、不创建 `v0.4.0` tag。下方 §1–§7 保留为 22:19–23:10 预修复运行的**历史分析**；
+**Status: QA PASS（202/0）/ P0 = ACCEPTED RISK / NOT ROTATED（owner keeps existing keys）/ `v0.4.0` tag ships with this docs commit.** 最终两用例
+真实运行 202/0，台账 11/16；零计费 246/0。Owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、
+不轮换，风险由 owner 接受；QA 未独立验证凭据状态。`.env` 未修改（mtime 2026-12-05 17:28），PID 67340
+使用现有 key 正常服务。发布说明必须保留该接受风险项。下方 §1–§7 保留为 22:19–23:10 预修复运行的**历史分析**；
 最终状态以本更新与本目录 `README.md` 为准。
 
 ## Final update (2026-12-06)
@@ -33,12 +34,13 @@ PASS、不创建 `v0.4.0` tag。下方 §1–§7 保留为 22:19–23:10 预修�
   刷新修复，Web 收到 replace 时整表替换，非 replace 的 append 才按 `n` 合并——
   不是“前端按 `evidence_id` 重建”；badge 计数是 harness DOM 作用域修正
   （`.regret-point`），前端 badge 未改；max-rounds 是 harness 正则要求分号。
-- **仍阻塞**：P0 真实凭据轮换（owner）——真实 DeepSeek/知乎凭据仍在未跟踪 harness
-  transcript 中。P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已
-  修复并有测试覆盖；安全交接记录 `go vet` + `go test -race` 全绿。QA 结论
-  `QA PASS / SECURITY NOT SIGNED`，`v0.4.0` tag 暂不创建。
-- §6 的 next action 1–5 已执行（final8 即那次整包复跑 + 零计费复跑）；唯一未完成
-  项是 P0 轮换。
+- **P0 = ACCEPTED RISK / NOT ROTATED**：owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、
+  不轮换，风险由 owner 接受；QA 未独立验证凭据状态。P1（verifier 注入/grounding）与
+  Q-1（身份/header/QuestionID）已修复并有测试覆盖；`go vet` + `go test -race` 2026-12-06 复跑通过。
+  `.env` 未修改（mtime 2026-12-05 17:28），PID 67340 使用现有 key 正常服务。QA 结论
+  `QA PASS（202/0）`；`v0.4.0` tag 随本次文档提交，发布说明必须保留该接受风险项。
+- §6 的 next action 1–5 已执行（final8 即那次整包复跑 + 零计费复跑）；P0 由 owner 接受风险，
+  文档不再写轮换/重启待办。
 
 ## 1. What actually happened
 

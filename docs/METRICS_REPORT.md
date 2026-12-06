@@ -6,7 +6,7 @@
 
 本报告只使用落盘原始数据，不补写、不四舍五入成“更好看”的数字。原始数据在 `qa/v03/evidence/`，独立 QA 签收在 `qa/v03/FINAL_QA.md`。
 
-> v0.4 报告见文末；v0.4 状态 **QA PASS（202/0）/ 安全 P0 未关闭，未签收**。v0.3 全部数字保持原样。
+> v0.4 报告见文末；v0.4 状态 **QA PASS（202/0）/ P0 = ACCEPTED RISK / NOT ROTATED（owner 沿用现有凭据）；v0.4.0 tag 随本次文档提交**。v0.3 全部数字保持原样。
 
 ---
 
@@ -263,11 +263,11 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 
 ---
 
-# v0.4 指标报告（QA PASS；安全 P0 未关闭，未签收）
+# v0.4 指标报告（QA PASS；P0 = ACCEPTED RISK / NOT ROTATED）
 
-> 版本：`0.4.0`（未 tag）· 最终真实运行：2026-12-06 00:24:58–00:26:00（+08:00，UTC `2026-12-05T16:24:58Z` 起）· 环境：Windows 11 后端 + MySQL 8.0.36 + Redis 7 + Chrome for Testing 159.0.8154.6
+> 版本：`0.4.0`（`v0.4.0` tag 随本次文档提交）· 最终真实运行：2026-12-06 00:24:58–00:26:00（+08:00，UTC `2026-12-05T16:24:58Z` 起）· 环境：Windows 11 后端 + MySQL 8.0.36 + Redis 7 + Chrome for Testing 159.0.8154.6
 >
-> 结论：**QA PASS（202/0），但不签收、不打 tag**。两用例真实运行 **202 passed / 0 failed / 0 skipped**，`status=complete`；台账新增 **11/16**（`zhihu_search` +9、`global_search` +2、`hot_list` / `question_discovery` / `user_data` 均 0）。QA gate 与零计费全绿；安全侧 P0（真实 DeepSeek/知乎凭据轮换）仍未关闭，故整体为 **QA PASS / SECURITY NOT SIGNED / v0.4.0 tag NOT created**。
+> 结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据）；v0.4.0 tag 随本次文档提交**。两用例真实运行 **202 passed / 0 failed / 0 skipped**，`status=complete`；台账新增 **11/16**（`zhihu_search` +9、`global_search` +2、`hot_list` / `question_discovery` / `user_data` 均 0）。QA gate 与零计费全绿；真实凭据曾出现在未跟踪 harness transcript 中，owner 选择不轮换并接受风险，QA 未独立验证凭据状态。发布说明必须保留此接受风险项。
 
 本报告只使用落盘原始数据；最终数字以 `qa/v04/evidence/results-final-real-v04.json`、`METRICS_RAW_v04.json` 与 `final-real-v04-final8.log` 为准。上方 v0.3 章节保持原样，只作历史，不作为 v0.4 结论。
 
@@ -350,10 +350,10 @@ node qa\v03\tests\final-real-v03.mjs --case=gpu
 | **合计** | **246 / 0** | `run-all-final.log` 末尾 `ZERO-BILLABLE QA: PASS` |
 | `web/tests/check_static.mjs` | **322 / 0** | 2026-12-06 本地复跑 |
 | `web/tests/smoke.mjs` | **272 / 0** | 2026-12-06 本地复跑；日志在 ignored 的 `web/_evidence/smoke-final.log` |
-| `go vet ./...` + `go test -race ./...` | 2026-12-06 复跑通过 | 全量 11 个有测试包 `ok`；零计费套件另落 engine/search overlay 日志 |
-| 安全审计 | **NOT PASS（P0 未关闭）** | P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试覆盖；P0 真实 DeepSeek/知乎凭据在未跟踪 harness transcript，owner 未轮换 |
+| `go vet ./...` + `go test -race ./...` | 2026-12-06 复跑通过 | 11 个产品测试包 + `qa/v03/gotest` 全 `ok`；零计费套件另落 engine/search overlay 日志 |
+| 安全审计 | **P0 = ACCEPTED RISK / NOT ROTATED（owner）** | P1（verifier 注入/grounding）与 Q-1（身份/header/QuestionID）已修复并有测试覆盖；owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态 |
 
-> 整体结论：**QA PASS / SECURITY NOT SIGNED**。安全 P0 关闭并复扫前，不写安全 PASS、不创建 `v0.4.0` tag。
+> 整体结论：**QA PASS（202/0）；P0 = ACCEPTED RISK / NOT ROTATED（owner 未轮换）**。发布说明必须保留该接受风险项；`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key、`/healthz` 正常；`v0.4.0` tag 随本次文档提交。
 
 ## 6. 与 v0.3 的口径差异
 
@@ -374,11 +374,8 @@ final8 已按以下顺序完成；本报告的数字即最终值，不再有 `<F
 2. 用 `counts`、`cases.*.checks`、`new_calls`、`search_elapsed_ms` / `warm.done.elapsed_ms`、`cancel`、`cards`、`points`、`verification` 回填本报告；用 `METRICS_RAW_v04.json` 的 `baseline` / `ledger_end` / `total_new` 核对台账（已核对一致）。
 3. 零计费整包复跑 → **51 / 10 / 168 / 17，合计 246/0**，证据 `run-all-final.log`，并重算 `METRICS_v04_DRYRUN.json`。
 4. `web/tests/check_static.mjs` **322/0**（2026-12-06 复跑）；`web/tests/smoke.mjs` **272/0**（2026-12-06 复跑，日志在 ignored 的 `web/_evidence/smoke-final.log`）。
-5. 仍缺 1 个门：**P0 真实凭据轮换**（owner 执行）。关闭前：
-   - 不写“安全 PASS”；
-   - 不创建 `v0.4.0` tag；
-   - 签收语只能是 `QA PASS / SECURITY NOT SIGNED`。
-6. `docs/api_contract.md` §11 已同步为最终口径（QA PASS 202/202、整体未签收、P0 待关）；后续改动保持同一措辞即可。
+5. **P0 = ACCEPTED RISK / NOT ROTATED**：owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，风险由 owner 接受；QA 未独立验证凭据状态。`.env` 未修改（mtime 2026-12-05 17:28），当前实例 PID 67340 使用现有 key；发布说明必须保留该接受风险项。
+6. `docs/api_contract.md` §11 已同步为最终口径（QA PASS 202/202、P0 接受风险、tag 随本次文档提交）；后续改动保持同一措辞即可。
 
 ## 8. v0.4 证据索引
 

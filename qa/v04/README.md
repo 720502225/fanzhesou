@@ -4,8 +4,10 @@ This directory is the independent v0.4 QA workspace. It contains a real-run
 harness (authorized separately) and a **zero-billable** regression suite that
 never calls Zhihu or DeepSeek.
 
-**Status: QA PASS（202/0）/ SECURITY NOT SIGNED。** 两用例真实运行 202/0、台账
-11/16，零计费 246/0；安全 P0（真实凭据轮换）未关闭，故不签安全 PASS、不打 tag。
+**Status: QA PASS（202/0）/ P0 = ACCEPTED RISK / NOT ROTATED（owner keeps existing keys）/ `v0.4.0` tag ships with this docs commit.** 两用例真实运行
+202/0、台账 11/16，零计费 246/0。Owner 于 2026-12-06 决定沿用现有 DeepSeek / 知乎凭据、不轮换，
+风险由 owner 接受；QA 未独立验证凭据状态。`.env` 未修改（mtime 2026-12-05 17:28），PID 67340 使用现有
+key 正常服务。发布说明必须保留该接受风险项；`evidence/` 仍不入库。
 
 ## Billable-call rules
 
@@ -125,6 +127,12 @@ Overall **202 passed / 0 failed / 0 skipped**, `status=complete`; ledger
 `41/9/0/0/0 → 50/11/0/0/0`（`total_new=11`、`max_new=16`、quota date
 `2026-12-06`）。0 orphan `evidence_ids`、0 citation mismatch、0 console/page
 error；warm/cancel spend 0。
+
+Security: **P0 = ACCEPTED RISK / NOT ROTATED** — on 2026-12-06 the owner decided to
+keep the existing DeepSeek / Zhihu credentials and accept the risk (QA did not
+independently verify the credential state). `.env` is unchanged (mtime 2026-12-05 17:28); PID 67340 serves
+with the existing key. The release note must carry this accepted-risk caveat.
+`v0.4.0` tag ships with this docs commit.
 
 Review-safe nuance: the GPU N卡 side has two `zhihu_comment` rescue cards whose
 source title is a buying-guide question; their quotes come from the rescued
