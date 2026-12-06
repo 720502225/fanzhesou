@@ -8,7 +8,10 @@
   - Checks .env exists and required variable NAMES are set; never prints values.
   - Starts Docker Desktop / compose MySQL+Redis only when needed.
   - Builds bin\fanzhesou.exe inside WSL with GOOS=windows.
-  - Writes logs\server.out.log, logs\server.err.log and PID files.
+  - Writes a per-run app log logs\fanzhesou-<yyyyMMdd-HHmmss>.log via FZS_LOG_FILE,
+    plus logs\server.out.log / logs\server.err.log for console/crash capture.
+  - Archives non-empty previous console logs to logs\archive\ before truncation.
+  - Writes PID files.
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Open
@@ -35,6 +38,24 @@ $PidFiles = @((Join-Path $LogDir 'fanzhesou.pid'), (Join-Path $LogDir 'server.pi
 
 function Write-Step([string]$Message) {
     Write-Host "[FanZheSou] $Message"
+}
+
+# Start-Process truncates its redirect targets. Keep the previous console capture
+# (up to the last restart) by moving it into logs\archive\ instead of deleting it.
+function Archive-ConsoleLog([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    $item = Get-Item -LiteralPath $Path -ErrorAction SilentlyContinue
+    if (-not $item -or $item.Length -le 0) { return }
+    $archiveDir = Join-Path $LogDir 'archive'
+    New-Item -ItemType Directory -Force -Path $archiveDir | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $dest = Join-Path $archiveDir ("{0}-{1}{2}" -f $item.BaseName, $stamp, $item.Extension)
+    try {
+        Move-Item -LiteralPath $Path -Destination $dest -Force
+        Write-Host "  Archived: $dest"
+    } catch {
+        Write-Warning "Could not archive $Path; Start-Process will truncate it. $($_.Exception.Message)"
+    }
 }
 
 function Test-Health {
@@ -204,8 +225,17 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $outLog = Join-Path $LogDir 'server.out.log'
 $errLog = Join-Path $LogDir 'server.err.log'
 
+# One durable app log per run: the server appends request/business lines here and
+# this file is never truncated by a later restart. Out/err remain crash capture.
+$runStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$runLog = Join-Path $LogDir ("fanzhesou-{0}.log" -f $runStamp)
+Archive-ConsoleLog $outLog
+Archive-ConsoleLog $errLog
+
 $env:FZS_ROOT = $Root
+$env:FZS_LOG_FILE = $runLog
 Write-Step "Starting $ExePath (hidden)"
+Write-Host "  App log: $runLog"
 $proc = Start-Process -FilePath $ExePath -WorkingDirectory $Root -WindowStyle Hidden `
     -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
 foreach ($pidFile in $PidFiles) { Set-Content -LiteralPath $pidFile -Value $proc.Id -Encoding ascii }
@@ -234,7 +264,8 @@ Write-Host 'FanZheSou is ready.'
 Write-Host "  App:    $BaseUrl/"
 Write-Host "  Health: $BaseUrl/healthz"
 Write-Host "  Quota:  $BaseUrl/api/v1/quota/me"
-Write-Host "  Logs:   $outLog"
+Write-Host "  Logs:   $runLog (app log, append mode)"
+Write-Host "  Crash:  $outLog / $errLog"
 Write-Host "  PID:    $($proc.Id)"
 if ($h) { Write-Host ("  Mode:   storage={0} cache={1} engine={2} oauth_enabled={3}" -f $h.storage, $h.cache, $h.engine, $h.oauth_enabled) }
 Write-Host 'Stop with: scripts\stop.ps1   (add -Containers to stop MySQL/Redis)'

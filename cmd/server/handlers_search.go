@@ -49,6 +49,19 @@ type searchDone struct {
 	Verification   model.VerificationStats `json:"verification"`
 }
 
+// regretCount reports how many regret points one search produced. buy_or_not
+// stores them at the top level, compare stores them per option.
+func regretCount(result model.SearchResult) int {
+	if len(result.OptionRegrets) > 0 {
+		n := 0
+		for _, opt := range result.OptionRegrets {
+			n += len(opt.RegretPoints)
+		}
+		return n
+	}
+	return len(result.RegretPoints)
+}
+
 func engineUnavailable(e Engine) bool {
 	switch e.(type) {
 	case notReadyEngine, *notReadyEngine, nil:
@@ -168,12 +181,27 @@ func (s *Server) handleSearch(c *gin.Context) {
 		s.logger.Warn("persist search result failed", "decision_id", d.ID, "error", err)
 	}
 
+	elapsedMS := time.Since(started).Milliseconds()
+	// Counts and flags only: the decision topic, answers and summary never enter
+	// the log. degraded=true means curated/fallback evidence without live signals.
+	s.logger.Info("search done",
+		"decision_id", d.ID,
+		"mode", result.Mode,
+		"evidence_count", len(result.Evidence),
+		"regret_count", regretCount(result),
+		"llm_calls", result.LLMCalls,
+		"zhihu_calls", result.ZhihuCalls,
+		"elapsed_ms", elapsedMS,
+		"cache_hit", result.CacheHit,
+		"degraded", result.Degraded,
+	)
+
 	if !doneSent {
 		emit("done", searchDone{
 			DecisionID:     d.ID,
 			EvidenceCount:  len(result.Evidence),
 			CacheHit:       result.CacheHit,
-			ElapsedMS:      time.Since(started).Milliseconds(),
+			ElapsedMS:      elapsedMS,
 			LLMCalls:       result.LLMCalls,
 			ZhihuCalls:     result.ZhihuCalls,
 			QuotaRemaining: remaining,
@@ -385,6 +413,14 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	if err := s.store.UpdateDecision(ctx, d); err != nil {
 		s.logger.Warn("persist simulation failed", "decision_id", d.ID, "error", err)
 	}
+
+	// Branch label and counts only; neither the user message nor the reply is logged.
+	s.logger.Info("simulate done",
+		"decision_id", d.ID,
+		"branch", branch,
+		"round", round,
+		"citations_count", len(citations),
+	)
 
 	_ = stream.send("done", simulateDone{
 		Round: round, Branch: branch, Reply: reply, Citations: citations, CitationsDone: len(citations) > 0, QuotaRemaining: remaining,

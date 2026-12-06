@@ -10,10 +10,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -43,7 +45,8 @@ func main() {
 	if err != nil {
 		fatal("load config", err)
 	}
-	logger := newLogger(cfg.LogLevel)
+	logger, closeLog := newLogger(root, cfg.LogLevel)
+	defer func() { _ = closeLog() }()
 	slog.SetDefault(logger)
 
 	cache, cacheMode := buildCache(cfg, logger)
@@ -165,7 +168,12 @@ func buildCache(cfg config.Config, logger *slog.Logger) (model.Cache, string) {
 	return store.NewMemoryCache(), "memory"
 }
 
-func newLogger(level string) *slog.Logger {
+// newLogger builds the process logger. Logs always go to stdout (captured as
+// logs\server.out.log by scripts\start.ps1) and, when possible, are appended to
+// FZS_LOG_FILE (default logs/server.log) so a restart does not lose history.
+// The returned closer releases the file; it is a no-op when the file cannot be
+// opened, in which case a warning is printed and logging continues on stdout.
+func newLogger(root, level string) (*slog.Logger, func() error) {
 	var lvl slog.Level
 	switch strings.ToLower(strings.TrimSpace(level)) {
 	case "debug":
@@ -177,7 +185,37 @@ func newLogger(level string) *slog.Logger {
 	default:
 		lvl = slog.LevelInfo
 	}
-	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lvl}))
+	opts := &slog.HandlerOptions{Level: lvl}
+	noopClose := func() error { return nil }
+
+	rawPath := strings.TrimSpace(os.Getenv("FZS_LOG_FILE"))
+	if rawPath == "" {
+		rawPath = filepath.Join("logs", "server.log")
+	}
+	logPath := rawPath
+	if !filepath.IsAbs(logPath) {
+		logPath = filepath.Join(root, logPath)
+	}
+	if abs, err := filepath.Abs(logPath); err == nil {
+		logPath = abs
+	}
+
+	openFile := func() (*os.File, error) {
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+			return nil, err
+		}
+		return os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	}
+	file, err := openFile()
+	if err != nil {
+		logger := slog.New(slog.NewTextHandler(os.Stdout, opts))
+		logger.Warn("runtime log file unavailable, logging to stdout only", "log_file", logPath, "error", err)
+		return logger, noopClose
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, file), opts))
+	logger.Info("runtime log file active", "log_file", logPath, "log_level", lvl.String())
+	return logger, file.Close
 }
 
 func fatal(msg string, err error) {

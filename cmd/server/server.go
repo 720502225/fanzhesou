@@ -135,7 +135,7 @@ func (s *Server) buildRouter() *gin.Engine {
 	r := gin.New()
 	r.RedirectTrailingSlash = false
 	r.HandleMethodNotAllowed = false
-	r.Use(s.recovery(), s.byokMiddleware(), s.securityHeaders(), s.cors(), s.bodyLimit(), s.ipRateLimit())
+	r.Use(s.requestLog(), s.recovery(), s.byokMiddleware(), s.securityHeaders(), s.cors(), s.bodyLimit(), s.ipRateLimit())
 
 	r.GET("/healthz", s.handleHealth)
 	r.GET("/api/v1/healthz", s.handleHealth)
@@ -193,6 +193,38 @@ func (s *Server) buildRouter() *gin.Engine {
 }
 
 // ---- middleware ----
+
+// requestLog emits one structured line per request. Only method, path, status,
+// latency and response bytes are recorded: headers, query strings, cookies,
+// bodies and BYOK keys are never read. Health probes stay at debug so the info
+// stream is dominated by real /api/v1 traffic. The middleware finishes after the
+// handler returns, which for SSE means after the stream is closed.
+func (s *Server) requestLog() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		started := time.Now()
+		c.Next()
+
+		path := truncateRunes(c.Request.URL.Path, 256)
+		level := slog.LevelDebug
+		switch {
+		case path == "/healthz" || path == "/api/v1/healthz":
+			level = slog.LevelDebug
+		case strings.HasPrefix(path, "/api/v1/"):
+			level = slog.LevelInfo
+		}
+		size := c.Writer.Size()
+		if size < 0 {
+			size = 0
+		}
+		s.logger.Log(context.Background(), level, "http request",
+			"method", c.Request.Method,
+			"path", path,
+			"status", c.Writer.Status(),
+			"latency_ms", time.Since(started).Milliseconds(),
+			"bytes", size,
+		)
+	}
+}
 
 func (s *Server) recovery() gin.HandlerFunc {
 	return gin.CustomRecovery(func(c *gin.Context, recovered any) {
