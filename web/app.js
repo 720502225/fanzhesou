@@ -2178,7 +2178,7 @@ function buildClarifyView(id) {
     const fieldset = h('fieldset', { class: 'clarify-q', dataset: { qid } });
     fieldset.append(
       h(
-        'legend',
+        'div',
         { class: 'q-head' },
         h('span', { class: 'q-index' }, String(index + 1).padStart(2, '0')),
         h('span', { class: 'q-text' }, textValue(question.text, `问题 ${index + 1}`)),
