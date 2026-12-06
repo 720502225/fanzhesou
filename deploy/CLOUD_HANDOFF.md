@@ -30,7 +30,7 @@
 | OAuth AppID/AppKey | **未写入项目 `.env`**；owner 手上有 |
 | 知乎 Access Secret / DeepSeek Key | 只在 owner 本机 `.env`，**不在 Git** |
 | 真实 OAuth 登录/退出/过期 | **未做过公网 HTTPS 联调** |
-| `zhihu-cli-skill` CLI | **未安装、未授权**（项目本身不依赖它；这是可选的 agent 工具） |
+| `zhihu-cli-skill` CLI | **不需要、明确不安装**（项目本身不依赖它；不要给云端 AI 增加额外能力） |
 | P0 | 旧 DeepSeek/知乎凭据 **ACCEPTED RISK / NOT ROTATED**；上线用新凭据 |
 
 ---
@@ -328,27 +328,17 @@ curl -sI https://<DOMAIN>/ | head -1     # HTTP/2 200
 
 ---
 
-## 9. `zhihu-cli-skill`（可选，项目本身不依赖）
+## 9. `zhihu-cli-skill`：**明确不安装、不初始化**
 
-项目是 Go 直接调用知乎 Open API，**不需要 CLI 才能运行**。只有当你（agent）想使用该 skill 的 CLI 研究/额度能力时，才需要安装：
+项目是 Go 直接调用知乎 Open API，**不需要这个 CLI 才能运行**。owner 已明确不需要给云端 AI 增加额外能力。
 
-```bash
-# 先解压/上传 skill 到服务器，例如 /opt/zhihu-skill
-bash /opt/zhihu-skill/zhihu/scripts/run.sh status
-# installed=false 时，先向 owner 请求安装同意，再：
-bash /opt/zhihu-skill/zhihu/scripts/setup.sh
-# 按输出保存 binary_path；用 stdin 注入 Access Secret，绝不明文回显：
-<binary_path> auth set --secret-stdin
-<binary_path> auth status --verify
-<binary_path> me contents --type all --limit 1
-```
+因此：
 
-注意：
-
-- `App Key` **不是** `Access Secret`；`auth set` 需要的是 owner 的 Access Secret。
-- `auth status --verify` 和 `me contents` 会消耗接口额度；得到 owner 同意再做。
-- CLI 的凭据存储与项目 `.env` 是两套，互不替代。
-- 不把 CLI 输出中的 token/secret 写入文件或回复。
+- **不要**下载、安装、运行 `zhihu-cli`；
+- **不要**执行 `setup.sh`、`auth set`、`auth status --verify` 或 `me contents`；
+- **不要**上传或解压 `zhihu-cli-skill.zip`；
+- 项目的知乎调用只使用 `.env` 里的 `ZHIHU_ACCESS_SECRET`，OAuth 只使用 `ZHIHU_OAUTH_APP_ID/APP_KEY`；
+- 不要因为看到本文档旧版本提到 CLI 就自行补装。
 
 ---
 
