@@ -52,10 +52,13 @@ var plannerSystemPrompt = `你是“反着搜”的检索规划器。你不回�
    - 回答“租房/不能接上下水” → 扫地机器人 租房 上下水 后悔
    最多使用 3 个回答；回答与决定无关时忽略。
 2. buy_or_not 给 3 条精准查询，围绕产品型号 + 用户回答里的硬伤 + 后悔语言。禁止出现：最新款、什么时候买、等新款、买哪款、怎么选、如何选、值得买——这些词会把检索推向“买新的/导购”，问不出反悔。
-3. compare 必须拆出 options，最多3个；label 是用户原话里的短标签（A卡、N卡、甲Offer），expanded 是自动展开的行话（AMD Radeon 显卡、英伟达 NVIDIA RTX 显卡）。每个 option 给 2 条查询，必须是不对称的：写清“选了它之后，什么情况下会换回另一边”，至少一条包含“换回”+另一边的短标签，例如：
-   - A卡：AMD显卡 掉驱动 换回N卡；AMD显卡 光追 FSR 画质 后悔
-   - N卡：N卡 显存不够 换回A卡；N卡 12VHPWR 供电 返厂
-   不要两边都写同一句“后悔吗”，也不要把 compare 写成“买不买”。
+3. compare 必须拆出 options，最多3个；label 是用户原话里的短标签（A卡、N卡、甲Offer），expanded 是自动展开的行话（AMD Radeon 显卡、英伟达 NVIDIA RTX 显卡）。每个 option 给 2 条查询，顺序固定：
+   - 第一条只写**该选项自身**的硬伤/后悔/返厂/烧接口/显存/驱动，绝不能出现另一边的名字，也不能写折价/出二手/价格/溢价/转卖这类交易词；
+   - 第二条写另一个不同的自身硬伤轴，并在结尾带“换回”+另一边的短标签，说明选它之后什么情况下会换回另一边。
+   例如：
+   - A卡：AMD显卡 掉驱动 黑屏 后悔；AMD显卡 光追 FSR 画质 后悔 换回 N卡
+   - N卡：N卡 显存不足 爆显存 后悔；N卡 12VHPWR 供电 烧接口 返厂 后悔 换回 A卡
+   不要两边都写同一句“后悔吗”，也不要把 compare 写成“买不买”；不要把“换回 A卡”写进 N卡的第一条查询，那会召回换卡教程而不是 N卡后悔。
 4. 查询必须是第一人称后悔/劝退语言；禁用导购词：测评、评测、推荐、排行榜、选购指南、对比、横评、实测、闭眼入、保姆级、种草、导购。也禁用“避坑、踩坑、攻略、实录、值得买”这类攻略/避雷词；改用：后悔、劝退、吃灰、闲置、返厂、退货、换回、吐槽。
 5. exclude_noise 给出这次应排除的偏题噪声词（例如用户买新卡打游戏时排除矿卡、二手、捡漏、900元老卡）；如果用户本人明确问二手/矿卡，就不要排除。
 6. global_query 搜“全网真实吐槽/后悔经历”，不要写成商品导购，不要出现第 2/3/4 条里的禁用词。
@@ -64,7 +67,7 @@ var plannerSystemPrompt = `你是“反着搜”的检索规划器。你不回�
 9. ` + verify.PromptBlacklist() + `
 
 输出结构（compare）：
-{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 掉驱动 换回 N卡","AMD Radeon 显卡 光追 画质 后悔"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 显存不够 换回 A卡","英伟达 NVIDIA RTX 显卡 12VHPWR 供电 返厂"]}],"global_query":"显卡 A卡 N卡 后悔 吐槽 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["你主要玩什么类型游戏","你的电源和机箱能不能装下","你更怕掉驱动还是显存不够"]}
+{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 掉驱动 黑屏 后悔","AMD Radeon 显卡 光追 画质 后悔 换回 N卡"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 显存不足 爆显存 后悔","英伟达 NVIDIA RTX 显卡 供电 烧接口 返厂 后悔 换回 A卡"]}],"global_query":"显卡 A卡 N卡 后悔 吐槽 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["你主要玩什么类型游戏","你的电源和机箱能不能装下","你更怕掉驱动还是显存不够"]}
 
 输出结构（buy_or_not）：
 {"decision_mode":"buy_or_not","core_entity":"小米SU7","queries":["小米SU7 没私桩 充电 后悔","小米SU7 后排 空间 后悔","小米SU7 分期 月供 后悔"],"global_query":"小米SU7 后悔 吐槽 真实体验","exclude_noise":["测评","广告"],"clarify_focus":["你的充电条件","后排是否常坐人","这笔钱怎么出"]}`
@@ -477,6 +480,7 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 				}
 			}
 			queries = ensureOptionExpansion(queries, expanded)
+			queries = normalizeCompareQueries(queries, view, other)
 			queries = ensureAsymmetricQuery(queries, view, other)
 			plan.Options = append(plan.Options, PlanOption{Label: label, Expanded: expanded, Queries: queries})
 			if len(plan.Options) == 3 {
@@ -732,6 +736,286 @@ func ensureOptionExpansion(queries []string, expanded string) []string {
 	out := append([]string(nil), queries...)
 	out[0] = first
 	return out
+}
+
+// compareTradeWords are transactional/resale facets that pull price news, used
+// listings and "how to sell" posts instead of the option's own failure story.
+// They may not appear in a compare option's primary (first dispatched) query.
+var compareTradeWords = []string{
+	"折价", "出二手", "二手", "转卖", "转手", "掉价", "保值", "溢价", "价格", "回收",
+}
+
+// optionFailureAxes splits one compare option's failure story into the primary
+// hardware mechanism and a different secondary mechanism. The two axes are
+// deliberately distinct so a plan cannot satisfy the mechanism contract with one
+// token and leave the other query on a transactional facet.
+type optionFailureAxes struct {
+	primaryTokens   []string
+	primaryPhrase   string
+	secondaryTokens []string
+	secondaryPhrase string
+	tertiaryTokens  []string
+	tertiaryPhrase  string
+}
+
+func optionFailureAxesFor(option PlanOption) optionFailureAxes {
+	lower := strings.ToLower(option.Label + " " + option.Expanded)
+	switch {
+	case containsAny(lower, []string{"a卡", "a 卡", "amd", "radeon"}):
+		return optionFailureAxes{
+			primaryTokens:   []string{"掉驱动", "驱动", "黑屏", "花屏", "闪退"},
+			primaryPhrase:   "掉驱动 黑屏 后悔",
+			secondaryTokens: []string{"光追", "画质", "fsr", "掉帧"},
+			secondaryPhrase: "光追 画质 FSR 后悔",
+			tertiaryTokens:  []string{"返修", "售后", "扯皮", "换新", "维修"},
+			tertiaryPhrase:  "驱动 返修 售后 后悔",
+		}
+	case containsAny(lower, []string{"n卡", "n 卡", "nvidia", "英伟达", "rtx"}):
+		return optionFailureAxes{
+			primaryTokens:   []string{"显存", "爆显存", "显存不足"},
+			primaryPhrase:   "显存不够 爆显存 后悔",
+			secondaryTokens: []string{"供电", "烧接口", "返厂", "12vhpwr", "电源", "接口"},
+			secondaryPhrase: "供电 烧接口 返厂 后悔",
+			tertiaryTokens:  []string{"返修", "售后", "扯皮", "换新", "维修"},
+			tertiaryPhrase:  "烧接口 售后 扯皮 后悔",
+		}
+	default:
+		return optionFailureAxes{}
+	}
+}
+
+// gapQueryForOption returns one query for a missing compare side that is a
+// different angle from every query the first pass already dispatched. It returns
+// "" when no genuinely new query exists: spending a duplicate query and calling
+// it a gap round is worse than skipping it.
+func gapQueryForOption(plan QueryPlan, option PlanOption) string {
+	dispatched := map[string]bool{}
+	for _, query := range plan.queries() {
+		dispatched[strings.ToLower(strings.TrimSpace(query.Query))] = true
+	}
+	axes := optionFailureAxesFor(option)
+	candidates := make([]string, 0, 4)
+	label := strings.TrimSpace(option.Label)
+	expanded := strings.TrimSpace(option.Expanded)
+	if expanded == "" {
+		expanded = label
+	}
+	for _, phrase := range []string{axes.tertiaryPhrase, axes.secondaryPhrase, axes.primaryPhrase} {
+		if phrase == "" {
+			continue
+		}
+		// Prefer the short user-style label for retrieval; fall back to the
+		// expanded jargon when the label is empty.
+		base := label
+		if base == "" {
+			base = expanded
+		}
+		candidates = append(candidates, cleanPlanQuery(base+" "+phrase))
+	}
+	if len(candidates) == 0 {
+		if label == "" {
+			return ""
+		}
+		candidates = append(candidates, cleanPlanQuery(label+" 后悔 踩坑 真实体验"))
+	}
+	for _, candidate := range candidates {
+		if candidate == "" {
+			continue
+		}
+		if dispatched[strings.ToLower(strings.TrimSpace(candidate))] {
+			continue
+		}
+		return candidate
+	}
+	return ""
+}
+
+// normalizeCompareQueries enforces the v0.6 compare query contract
+// deterministically (not by prompt): the first dispatched query is the option's
+// own primary hard flaw, free of the other option and of resale/price words; the
+// second query carries a different secondary mechanism and the asymmetric
+// "换回另一边" angle. This fixes the 21:12 acceptance plan
+// "显存不够 换回 A卡" + "折价 出二手 后悔", whose N卡 side retrieved switch
+// tutorials and price news but no N卡 regret.
+func normalizeCompareQueries(queries []string, option, other PlanOption) []string {
+	axes := optionFailureAxesFor(option)
+	if axes.primaryPhrase == "" {
+		return queries
+	}
+	expanded := strings.TrimSpace(option.Expanded)
+	if expanded == "" {
+		expanded = strings.TrimSpace(option.Label)
+	}
+	if expanded == "" {
+		return queries
+	}
+	out := append([]string(nil), queries...)
+	if len(out) == 0 {
+		out = append(out, cleanPlanQuery(expanded+" "+axes.primaryPhrase))
+	}
+	otherLabel := strings.TrimSpace(other.Label)
+
+	primaryIndex := -1
+	for index, query := range out {
+		if compareQueryHasPrimary(query, axes, other) {
+			primaryIndex = index
+			break
+		}
+	}
+	if primaryIndex < 0 {
+		target := weakestCompareQueryIndex(out, -1, other, axes)
+		if target < 0 {
+			target = len(out) - 1
+		}
+		out[target] = cleanPlanQuery(expanded + " " + axes.primaryPhrase)
+		primaryIndex = target
+	}
+	// A primary candidate that still names the other option or a resale facet is
+	// not an own-side hard flaw: replace it with the deterministic primary.
+	if !compareQueryHasPrimary(out[primaryIndex], axes, other) {
+		out[primaryIndex] = cleanPlanQuery(expanded + " " + axes.primaryPhrase)
+	}
+
+	secondaryIndex := -1
+	for index, query := range out {
+		if index == primaryIndex {
+			continue
+		}
+		if containsAny(strings.ToLower(query), axes.secondaryTokens) &&
+			!containsAny(strings.ToLower(query), compareTradeWords) {
+			secondaryIndex = index
+			break
+		}
+	}
+	if secondaryIndex < 0 {
+		target := weakestCompareQueryIndex(out, primaryIndex, other, axes)
+		if target < 0 {
+			// Only one query survived: keep the primary only and let
+			// ensureAsymmetricQuery add the switch-back angle afterwards.
+			if len(out) == 1 {
+				return out
+			}
+			target = 0
+			if target == primaryIndex {
+				target = len(out) - 1
+			}
+		}
+		query := expanded + " " + axes.secondaryPhrase
+		if otherLabel != "" {
+			query += " 换回 " + otherLabel
+		}
+		out[target] = cleanPlanQuery(query)
+		secondaryIndex = target
+	}
+
+	// Keep at least one "换回另一边" query even when the model already supplied
+	// clean primary/secondary queries without it.
+	if otherLabel != "" && secondaryIndex >= 0 && !containsSwitchBack(out[secondaryIndex], other) {
+		out[secondaryIndex] = cleanPlanQuery(out[secondaryIndex] + " 换回 " + otherLabel)
+	}
+
+	// The first dispatched query must be the precise own-side angle.
+	if primaryIndex != 0 {
+		out[0], out[primaryIndex] = out[primaryIndex], out[0]
+	}
+	if len(out) > 2 {
+		out = out[:2]
+	}
+	return out
+}
+
+func compareQueryHasPrimary(query string, axes optionFailureAxes, other PlanOption) bool {
+	lower := strings.ToLower(strings.TrimSpace(query))
+	if lower == "" {
+		return false
+	}
+	if !containsAny(lower, axes.primaryTokens) {
+		return false
+	}
+	if containsAny(lower, compareTradeWords) {
+		return false
+	}
+	if containsSwitchBack(lower, other) {
+		return false
+	}
+	// Naming the other option inside the primary query is exactly what turned
+	// "N卡 显存不够 换回 A卡" into A卡 switch tutorials.
+	for _, needle := range []string{other.Label, other.Expanded} {
+		needle = strings.ToLower(strings.TrimSpace(needle))
+		if needle != "" && strings.Contains(lower, needle) {
+			return false
+		}
+	}
+	for _, token := range optionTokens(other) {
+		if token != "" && strings.Contains(lower, strings.ToLower(token)) {
+			return false
+		}
+	}
+	return true
+}
+
+func containsSwitchBack(query string, other PlanOption) bool {
+	lower := strings.ToLower(strings.TrimSpace(query))
+	if !strings.Contains(lower, "换回") {
+		return false
+	}
+	label := strings.ToLower(strings.TrimSpace(other.Label))
+	if label == "" {
+		return true
+	}
+	if strings.Contains(lower, label) {
+		return true
+	}
+	for _, token := range optionTokens(other) {
+		if token != "" && strings.Contains(lower, strings.ToLower(token)) {
+			return true
+		}
+	}
+	return false
+}
+
+// weakestCompareQueryIndex picks the transaction-contaminated query first, then
+// one that names the other option / switches back, then one with no mechanism
+// token at all, then the last query that is not the primary.
+func weakestCompareQueryIndex(queries []string, primaryIndex int, other PlanOption, axes optionFailureAxes) int {
+	best := -1
+	bestScore := 1 << 30
+	for index, query := range queries {
+		if index == primaryIndex {
+			continue
+		}
+		lower := strings.ToLower(strings.TrimSpace(query))
+		score := 3
+		switch {
+		case containsAny(lower, compareTradeWords):
+			score = 0
+		case containsSwitchBack(lower, other) || compareQueryNamesOther(lower, other):
+			score = 1
+		case !containsAny(lower, axes.primaryTokens) && !containsAny(lower, axes.secondaryTokens):
+			score = 2
+		}
+		if score <= bestScore {
+			best = index
+			bestScore = score
+		}
+	}
+	return best
+}
+
+func compareQueryNamesOther(query string, other PlanOption) bool {
+	lower := strings.ToLower(query)
+	for _, needle := range []string{other.Label, other.Expanded} {
+		needle = strings.ToLower(strings.TrimSpace(needle))
+		if needle != "" && strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	for _, token := range optionTokens(other) {
+		if token != "" && strings.Contains(lower, strings.ToLower(token)) {
+			return true
+		}
+	}
+	return false
 }
 
 // ensureAsymmetricQuery guarantees every compare option carries at least one

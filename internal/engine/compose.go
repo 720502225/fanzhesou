@@ -69,6 +69,9 @@ func deterministicTitle(card model.EvidenceCard, used map[string]bool) string {
 		keywords []string
 	}
 	groups := []group{
+		{"驱动与黑屏", []string{"掉驱动", "驱动", "黑屏", "花屏", "闪退", "闪屏"}},
+		{"供电与返厂", []string{"供电", "烧接口", "接口", "返厂", "返修", "12VHPWR"}},
+		{"显存与性能", []string{"显存", "爆显存", "掉帧", "卡顿", "光追", "画质", "FSR"}},
 		{"闲置与吃灰", []string{"闲置", "吃灰", "用不上"}},
 		{"维护和耗材", []string{"维修", "维护", "耗材", "清理", "清洗", "保养"}},
 		{"转手折价", []string{"折价", "二手", "转卖", "出手", "回收"}},

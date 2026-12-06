@@ -321,10 +321,12 @@ func searchCacheKeyV04(decisionText string, answers []model.ClarifyAnswer, plan 
 	}
 	sort.Strings(normalized)
 	parts = append(parts, normalized...)
-	// v11: v0.6 changed the stance gate, summary synthesis and candidate order,
-	// so a v10 cached result would serve pre-v0.6 cards from Redis. Bumping the
-	// version retires every stale entry instead of mixing generations.
-	return cacheKey("engine:search:v11:", parts...)
+	// v12: v0.6 added compare-owned coverage repair (focused missing-side gate +
+	// at most one new supplement query per missing side), deterministic gate
+	// doors and per-option article reservation. A v11 cached result would serve
+	// the 21:12 A卡-only compare from Redis with zero Zhihu calls, hiding the fix
+	// (and possibly failing the acceptance run). Retire every stale generation.
+	return cacheKey("engine:search:v12:", parts...)
 }
 
 // bannedQueryWords must never appear in a reverse query: they turn the search

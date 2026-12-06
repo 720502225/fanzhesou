@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/search"
+	"fanzhesou/internal/trace"
 )
 
 func v04Answers() []model.ClarifyAnswer {
@@ -405,40 +407,151 @@ func TestComputeGapsTargetsMissingOptionBeforeVerifierQueries(t *testing.T) {
 	}
 }
 
-func TestGapSearchTargetsMissingOptionAndReportsActualQueries(t *testing.T) {
-	// Only A卡 sources exist. The N卡 option can never be filled from this pool,
-	// so the one gap round must actually search the N卡 planned queries. The fake
-	// generator emits nothing for the gap prompt, so the round adds no evidence:
-	// the queries are still spent and audited in zhihu_calls, but the result must
-	// not report gap_search_used for an increment that never happened.
+// TestOptionForQueryUsesSubjectNotLaterMention pins the 21:12 gap attribution
+// bug: "英伟达 NVIDIA RTX 显卡 … 换回 A卡" was assigned to A卡 because "A卡"
+// appeared at the end, which re-labeled the whole N卡 gap pool.
+func TestOptionForQueryUsesSubjectNotLaterMention(t *testing.T) {
+	plan := v04TestComparePlan()
+	cases := map[string]string{
+		"英伟达 NVIDIA RTX 显卡 显存不够 换回 A卡": "N卡",
+		"AMD Radeon 显卡 掉驱动 换回 N卡":      "A卡",
+		"N卡 烧接口 售后 扯皮 后悔":              "N卡",
+		"A卡 光追 画质 后悔":                  "A卡",
+		"显卡 后悔 吐槽":                     "",
+	}
+	for query, want := range cases {
+		if got := optionForQuery(plan, query); got != want {
+			t.Errorf("optionForQuery(%q) = %q, want %q", query, got, want)
+		}
+	}
+}
+
+// TestCompareRepairRejudgesExistingPoolBeforeSearch proves the deterministic
+// fallback order: when the first gate only kept one side but the raw pool already
+// contains a real, self-contained hard-flaw sentence for the missing side, the
+// focused second gate re-judges that exact pool sentence. No extra Zhihu call is
+// spent, the card is a real pool sentence, and the trace records the missing
+// side plus post-repair coverage.
+func TestCompareRepairRejudgesExistingPoolBeforeSearch(t *testing.T) {
+	cache := newFakeCache()
+	zhihuFake := newFakeZhihu(t)
+	zhihuFake.setCustom([]map[string]any{
+		fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
+		fakeZhihuItem("n-1", "N卡 12VHPWR 供电 售后 后悔", "https://www.zhihu.com/question/2001/answer/1", 2026, 460, "N卡 12VHPWR 接口烧了，售后扯皮很久，后悔没早查。"),
+	})
+	llm := newFakeLLM(t, func(system, user string) string {
+		switch {
+		case strings.Contains(system, "检索规划器"):
+			return `{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 后悔 踩坑","AMD Radeon 显卡 缺点 真实体验"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 后悔 踩坑","英伟达 NVIDIA RTX 显卡 缺点 真实体验"]}],"global_query":"显卡 后悔 吐槽 避雷 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["主要玩什么","电源够不够"]}`
+		case strings.Contains(system, "补判立场判定器"):
+			rows := stancePromptRows(user)
+			picks := make([]testStancePick, 0, len(rows))
+			for _, row := range rows {
+				if row.ExpectedOption == "N卡" {
+					picks = append(picks, testStancePick{ID: row.ID, Stance: stanceMajorNeg, Option: "N卡"})
+				}
+			}
+			return stancePickedJSON(picks...)
+		case strings.Contains(system, "立场判定器"):
+			rows := stancePromptRows(user)
+			picks := make([]testStancePick, 0, len(rows))
+			for _, row := range rows {
+				if row.ExpectedOption == "A卡" {
+					picks = append(picks, testStancePick{ID: row.ID, Stance: stanceRegret, Option: "A卡"})
+				}
+			}
+			return stancePickedJSON(picks...)
+		case strings.Contains(system, "证据生成器"):
+			return v04GenerationJSON(user)
+		case strings.Contains(system, "语义核验器"):
+			return v04VerifierJSON(user)
+		default:
+			return defaultLLMReply(system, user)
+		}
+	})
+	svc := newService(t, newFakeStore(), cache, llm, newZhihuClient(t, zhihuFake, cache))
+	recorder := trace.New(trace.EndpointSearch, "dec-repair", true, t.TempDir())
+	ctx := trace.WithRecorder(context.Background(), recorder)
+	result, err := svc.Search(ctx, testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", nil)
+	if err != nil {
+		t.Fatalf("Search: %v", err)
+	}
+	perOption := map[string]int{}
+	for _, card := range result.Evidence {
+		perOption[card.Option]++
+	}
+	if perOption["A卡"] == 0 || perOption["N卡"] == 0 {
+		t.Fatalf("final cards per option = %+v, want both sides present", perOption)
+	}
+	if len(result.Verification.GapQueries) != 0 || result.Verification.GapCalls != 0 {
+		t.Fatalf("pool-only repair must not spend a search: %+v", result.Verification)
+	}
+	records := planQueriesFromRecords(zhihuFake.recordsSnapshot())
+	if len(records) != 4 {
+		t.Fatalf("zhihu records = %v, want only the 4 first-pass queries", records)
+	}
+	if got := stanceCallCount(llm); got != 2 {
+		t.Fatalf("stance gate calls = %d, want first pass + one focused repair", got)
+	}
+	gap := traceSectionObject(t, recorder, "gap_search")
+	if triggered, _ := gap["triggered"].(bool); !triggered {
+		t.Fatalf("gap_search.triggered = false, want the repair recorded: %+v", gap)
+	}
+	if fromPool, _ := gap["from_pool"].(bool); !fromPool {
+		t.Fatalf("gap_search.from_pool = false, want the pool repair path: %+v", gap)
+	}
+	missingSides, _ := gap["missing_sides"].([]any)
+	if len(missingSides) != 1 || missingSides[0] != "N卡" {
+		t.Fatalf("gap_search.missing_sides = %v, want [N卡]", missingSides)
+	}
+	if queries, _ := gap["queries"].([]any); len(queries) != 0 {
+		t.Fatalf("gap_search.queries = %v, want no search for a pool repair", queries)
+	}
+	coverage, _ := gap["coverage_after"].(map[string]any)
+	if n, _ := coverage["N卡"].(float64); n < 1 {
+		t.Fatalf("gap_search.coverage_after = %v, want N卡 >= 1", coverage)
+	}
+	if calls, _ := gap["focused_gate_calls"].(float64); calls != 1 {
+		t.Fatalf("gap_search.focused_gate_calls = %v, want 1", gap["focused_gate_calls"])
+	}
+}
+
+// compare coverage contract: when the targeted supplement still finds no N卡
+// testimony, Search must fail closed instead of returning a one-sided compare,
+// and the one supplement query it really spent must be new (never a repeat of a
+// first-pass dispatch) and visible in the Zhihu call audit.
+func TestCompareRepairFailsClosedAndAuditsOnlyNewQuery(t *testing.T) {
+	// Only A卡 sources exist. The N卡 supplement is answered with the same A卡
+	// pool, so N卡 must still be considered missing.
 	items := []map[string]any{
 		fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
 		fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
 	}
 	zhihuFake, _, svc := v04SimZhihu(t, items)
-	result, err := svc.Search(context.Background(), testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", nil)
-	if err != nil {
-		t.Fatalf("Search: %v", err)
-	}
-	if result.Verification.GapSearchUsed {
-		t.Fatalf("gap round added no evidence but reported gap_search_used: %+v", result.Verification)
-	}
-	if len(result.Verification.GapQueries) != 0 || result.Verification.GapCalls != 0 {
-		t.Fatalf("gap round added no evidence but reported queries/calls: %+v", result.Verification)
+	_, err := svc.Search(context.Background(), testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", nil)
+	if !errors.Is(err, ErrCompareCoverage) {
+		t.Fatalf("Search error = %v, want ErrCompareCoverage (never a one-sided compare)", err)
 	}
 	records := planQueriesFromRecords(zhihuFake.recordsSnapshot())
-	if len(records) < 2 {
-		t.Fatalf("zhihu records = %v, want the first-pass queries plus the 2 gap queries", records)
+	if len(records) != 5 {
+		t.Fatalf("zhihu records = %v, want 4 first-pass queries + exactly 1 new N卡 supplement", records)
 	}
-	// The top-level counter must still charge the gap queries: they really hit
-	// Zhihu, so hiding them would under-report retrieval cost.
-	if result.ZhihuCalls != len(records) {
-		t.Fatalf("zhihu_calls = %d, records = %d: spent gap calls must stay audited", result.ZhihuCalls, len(records))
+	firstPass := map[string]bool{}
+	for _, query := range records[:4] {
+		firstPass[query] = true
 	}
-	used := records[len(records)-2:]
-	for _, query := range used {
-		if !containsAny(query, []string{"N卡", "NVIDIA", "英伟达"}) {
-			t.Fatalf("gap query %q does not target the deficient N卡 option: %v", query, used)
+	supplement := records[4]
+	if firstPass[supplement] {
+		t.Fatalf("supplement query %q repeats a first-pass dispatch: %v", supplement, records)
+	}
+	if !containsAny(supplement, []string{"N卡", "NVIDIA", "英伟达"}) {
+		t.Fatalf("supplement query %q does not target the deficient N卡 option", supplement)
+	}
+	for _, first := range records[:4] {
+		for _, bad := range []string{"折价", "出二手"} {
+			if strings.Contains(first, bad) {
+				t.Errorf("first-pass query %q still contains transactional word %q", first, bad)
+			}
 		}
 	}
 }
@@ -471,38 +584,27 @@ func stanceCallCount(llm *fakeLLM) int {
 	return count
 }
 
-// TestGapRoundThatAddsEvidenceReportsGapSearchUsed is the positive half of the
-// gap contract: when the incremental round really contributes N卡 evidence, the
-// stats advertise it, the Zhihu queries/calls are reported, and the new G1_
-// sentences went through a second (and final) batch stance gate whose counts are
-// surfaced in the verify stage detail.
-func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
+// TestCompareRepairAddsMissingSideWithOneNewSearch is the positive half of the
+// compare coverage contract: the first pass has only A卡 evidence, the focused
+// repair spends exactly one genuinely new N卡 hard-flaw query and one focused
+// gate call, both sides end up with cards, and the repair is advertised honestly
+// in verification and the streaming stage.
+func TestCompareRepairAddsMissingSideWithOneNewSearch(t *testing.T) {
 	cache := newFakeCache()
 	zhihuFake := newFakeZhihu(t)
-	zhihuFake.setCustom([]map[string]any{
+	aOnly := []map[string]any{
 		fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
 		fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
-	})
-	// The N卡 planned queries are executed once by the first pass (which returns
-	// only A卡 sources, so N卡 is deficient) and again by the gap round (which
-	// returns the missing N卡 sources).
+	}
+	zhihuFake.setCustom(aOnly)
+	// Both first-pass N卡 queries return only A卡 sources, so N卡 stays empty.
+	// The repair's new tertiary N卡 query returns real N卡 testimony.
 	zhihuFake.setQuerySequence(map[string][][]map[string]any{
-		"英伟达 NVIDIA RTX 显卡 后悔 踩坑": {
+		"英伟达 NVIDIA RTX 显卡 显存不够 爆显存 后悔":        {aOnly},
+		"英伟达 NVIDIA RTX 显卡 供电 烧接口 返厂 后悔 换回 A卡": {aOnly},
+		"N卡 烧接口 售后 扯皮 后悔": {
 			{
-				fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
-				fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
-			},
-			{
-				fakeZhihuItem("n-1", "N卡 同价位 显存小 后悔", "https://www.zhihu.com/question/2001/answer/1", 2026, 460, "N卡同价位只有 8G 显存，新游戏一开材质就爆显存。"),
-			},
-		},
-		"英伟达 NVIDIA RTX 显卡 缺点 真实体验": {
-			{
-				fakeZhihuItem("a-1", "A卡 掉驱动 后悔 真实体验", "https://www.zhihu.com/question/1001/answer/1", 2026, 500, "A卡更新驱动后黑屏，折腾了两天。"),
-				fakeZhihuItem("a-2", "A卡 FSR 光追 劝退", "https://www.zhihu.com/question/1002/answer/1", 2026, 420, "A卡光追性能弱，开FSR后画质糊。"),
-			},
-			{
-				fakeZhihuItem("n-2", "N卡 12VHPWR 供电 踩坑", "https://www.zhihu.com/question/2002/answer/1", 2026, 410, "N卡 12VHPWR 接口没插紧，烧了接口，售后扯皮很久。"),
+				fakeZhihuItem("n-1", "N卡 12VHPWR 供电 售后 后悔", "https://www.zhihu.com/question/2001/answer/1", 2026, 460, "N卡 12VHPWR 接口烧了，售后扯皮很久，后悔没早查。"),
 			},
 		},
 	})
@@ -513,9 +615,6 @@ func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
 		case strings.Contains(system, "立场判定器"):
 			return stanceGateJSON(user)
 		case strings.Contains(system, "证据生成器"):
-			if strings.Contains(user, "增量补搜任务") {
-				return gapGenerationJSON(user)
-			}
 			return v04GenerationJSON(user)
 		case strings.Contains(system, "语义核验器"):
 			return v04VerifierJSON(user)
@@ -525,15 +624,69 @@ func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
 	})
 	svc := newService(t, newFakeStore(), cache, llm, newZhihuClient(t, zhihuFake, cache))
 	emit, captured := captureEvents()
-	result, err := svc.Search(context.Background(), testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", emit)
+	recorder := trace.New(trace.EndpointSearch, "dec-repair-search", true, t.TempDir())
+	ctx := trace.WithRecorder(context.Background(), recorder)
+	result, err := svc.Search(ctx, testDecision("我现在想买一块显卡打游戏，我买A卡还是N卡"), v04Answers(), "", emit)
 	if err != nil {
 		t.Fatalf("Search: %v", err)
 	}
 	if !result.Verification.GapSearchUsed {
-		t.Fatalf("gap round added N卡 evidence but did not report gap_search_used: %+v", result.Verification)
+		t.Fatalf("repair added N卡 evidence but did not report gap_search_used: %+v", result.Verification)
 	}
-	if len(result.Verification.GapQueries) != 2 || result.Verification.GapCalls != 2 {
-		t.Fatalf("gap stats = %+v, want 2 queries / 2 calls", result.Verification)
+	if len(result.Verification.GapQueries) != 1 || result.Verification.GapCalls != 1 {
+		t.Fatalf("repair stats = %+v, want exactly 1 new query / 1 call", result.Verification)
+	}
+	if result.Verification.GapQueries[0] != "N卡 烧接口 售后 扯皮 后悔" {
+		t.Fatalf("repair query = %q, want the new N卡 tertiary angle", result.Verification.GapQueries[0])
+	}
+	gap := traceSectionObject(t, recorder, "gap_search")
+	if missing, _ := gap["missing_sides"].([]any); len(missing) != 1 || missing[0] != "N卡" {
+		t.Fatalf("gap_search.missing_sides = %v, want [N卡]", gap["missing_sides"])
+	}
+	if queries, _ := gap["queries"].([]any); len(queries) != 1 || queries[0] != "N卡 烧接口 售后 扯皮 后悔" {
+		t.Fatalf("gap_search.queries = %v, want the one new N卡 query", gap["queries"])
+	}
+	if targets, _ := gap["query_targets"].([]any); len(targets) != 1 || targets[0] != "N卡" {
+		t.Fatalf("gap_search.query_targets = %v, want [N卡]", gap["query_targets"])
+	}
+	coverage, _ := gap["coverage_after"].(map[string]any)
+	if a, _ := coverage["A卡"].(float64); a < 1 {
+		t.Fatalf("gap_search.coverage_after = %v, want A卡 >= 1", coverage)
+	}
+	if n, _ := coverage["N卡"].(float64); n < 1 {
+		t.Fatalf("gap_search.coverage_after = %v, want N卡 >= 1", coverage)
+	}
+	if calls, _ := gap["calls"].(float64); calls != 1 {
+		t.Fatalf("gap_search.calls = %v, want 1 supplement call", gap["calls"])
+	}
+	// The first pass wrote its summary before N卡 had any card, so it may say the
+	// N卡 side has no evidence. Repair must clear it and rebuild from the final,
+	// both-sided point set.
+	if strings.TrimSpace(result.Summary) == "" {
+		t.Fatal("repaired compare result has an empty summary")
+	}
+	if len(result.Evidence) > 0 && strings.Contains(result.Summary, result.Evidence[0].Quote) {
+		t.Fatalf("summary repeats card 1's quote: %q", result.Summary)
+	}
+	for _, stale := range []string{"候选句没有", "没有 N 卡", "没有N卡", "无法判断 N 卡", "无法判断N卡", "N卡没有"} {
+		if strings.Contains(result.Summary, stale) {
+			t.Fatalf("summary kept the stale pre-repair claim %q: %q", stale, result.Summary)
+		}
+	}
+	nSummary := ""
+	for _, option := range result.OptionRegrets {
+		if option.Option.Label != "N卡" {
+			continue
+		}
+		nSummary = option.Summary
+	}
+	if strings.TrimSpace(nSummary) == "" {
+		t.Fatalf("N卡 option summary is empty after repair: %+v", result.OptionRegrets)
+	}
+	for _, stale := range []string{"没有", "暂无", "未找到", "无法判断"} {
+		if strings.Contains(nSummary, stale) {
+			t.Fatalf("N卡 option summary kept stale copy %q: %q", stale, nSummary)
+		}
 	}
 	perOption := map[string]int{}
 	for _, card := range result.Evidence {
@@ -542,9 +695,21 @@ func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
 	if perOption["A卡"] == 0 || perOption["N卡"] == 0 {
 		t.Fatalf("final cards per option = %+v, want both sides present", perOption)
 	}
-	// One batch for the first pass plus one batch for the new G1_ sentences.
+	// One batch for the first pass plus one focused batch for the N卡 repair.
 	if got := stanceCallCount(llm); got != 2 {
-		t.Fatalf("stance gate calls = %d, want exactly 2 (first pass + one gap batch)", got)
+		t.Fatalf("stance gate calls = %d, want exactly 2 (first pass + one focused repair)", got)
+	}
+	// The repair may not re-run the old gap round or duplicate first-pass queries.
+	records := planQueriesFromRecords(zhihuFake.recordsSnapshot())
+	if len(records) != 5 {
+		t.Fatalf("zhihu records = %v, want 4 first-pass queries + exactly 1 repair query", records)
+	}
+	for _, first := range records[:4] {
+		for _, banned := range []string{"折价", "出二手"} {
+			if strings.Contains(first, banned) {
+				t.Errorf("first-pass query %q still contains transactional word %q", first, banned)
+			}
+		}
 	}
 	gapGateSurfaced := false
 	for _, stage := range captured.stages {
@@ -553,7 +718,7 @@ func TestGapRoundThatAddsEvidenceReportsGapSearchUsed(t *testing.T) {
 		}
 	}
 	if !gapGateSurfaced {
-		t.Fatalf("gap gate stats were not surfaced in a stage detail: %+v", captured.stages)
+		t.Fatalf("repair gate stats were not surfaced in a stage detail: %+v", captured.stages)
 	}
 }
 
@@ -597,7 +762,7 @@ func TestSearchCacheKeySeparatesPlanQueries(t *testing.T) {
 	if keyA == keyB {
 		t.Fatal("cache key must change when the planned queries change")
 	}
-	if !strings.Contains(keyA, "engine:search:v11:") {
+	if !strings.Contains(keyA, "engine:search:v12:") {
 		t.Fatalf("cache key version not bumped: %q", keyA)
 	}
 }

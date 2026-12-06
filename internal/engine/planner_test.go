@@ -242,6 +242,108 @@ func TestPlannerAnswerRiskFacetsSkipSatisfiedAnswers(t *testing.T) {
 	}
 }
 
+// The v0.6 acceptance run produced a compare plan whose N卡 side was searched
+// only on transactional facets ("掉价 出二手 后悔"), which pulled price news and
+// left the N卡 side without usable testimony. normalizePlan must force the
+// option's hardware failure mechanism into at least one query.
+func TestPlannerNormalizeForcesCompareMechanismQuery(t *testing.T) {
+	plan := normalizePlan(QueryPlan{
+		Mode:       "compare",
+		CoreEntity: "显卡",
+		Options: []PlanOption{
+			{Label: "A卡", Expanded: "AMD Radeon 显卡", Queries: []string{"AMD Radeon 显卡 折价 出二手 后悔", "AMD Radeon 显卡 价格 虚高 后悔"}},
+			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡", Queries: []string{"英伟达 NVIDIA RTX 显卡 掉价 出二手 后悔", "英伟达 NVIDIA RTX 显卡 价格 虚高 后悔"}},
+		},
+	}, "我买显卡a卡还是n卡", nil)
+	if len(plan.Options) != 2 {
+		t.Fatalf("options = %+v", plan.Options)
+	}
+	for _, option := range plan.Options {
+		joined := strings.ToLower(strings.Join(option.Queries, " "))
+		if !containsAny(joined, []string{"掉驱动", "显存", "驱动"}) {
+			t.Errorf("option %s queries lost the failure mechanism: %v", option.Label, option.Queries)
+		}
+	}
+	assertNoPlanPoisonOrTiming(t, plan)
+}
+
+// The 21:12 acceptance plan wrote the N卡 primary as "显存不够 换回 A卡" and the
+// second query as the transactional "折价 出二手 后悔". normalizePlan must replace
+// the transactional angle with the option's own secondary hard flaw, keep the
+// switch-back query, and never let the primary name the other option.
+func TestPlannerNormalizeReplacesTransactionalCompareQuery(t *testing.T) {
+	plan := normalizePlan(QueryPlan{
+		Mode:       "compare",
+		CoreEntity: "显卡",
+		Options: []PlanOption{
+			{Label: "A卡", Expanded: "AMD Radeon 显卡", Queries: []string{"AMD Radeon 显卡 掉驱动 黑屏 换回 N卡", "AMD Radeon 显卡 光追 画质 后悔"}},
+			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡", Queries: []string{"英伟达 NVIDIA RTX 显卡 显存不够 换回 A卡", "英伟达 NVIDIA RTX 显卡 折价 出二手 后悔"}},
+		},
+	}, "我买显卡a卡还是n卡", nil)
+	if len(plan.Options) != 2 {
+		t.Fatalf("options = %+v", plan.Options)
+	}
+	var nQueries []string
+	for _, option := range plan.Options {
+		if option.Label != "N卡" {
+			continue
+		}
+		if len(option.Queries) != 2 {
+			t.Fatalf("N卡 queries = %v, want 2", option.Queries)
+		}
+		nQueries = option.Queries
+		joined := strings.ToLower(strings.Join(option.Queries, " "))
+		if !containsAny(joined, []string{"供电", "返厂", "烧接口"}) {
+			t.Errorf("N卡 lost its own secondary hard-flaw axis: %v", option.Queries)
+		}
+		if !strings.Contains(joined, "换回") || !strings.Contains(joined, "a卡") {
+			t.Errorf("N卡 lost the asymmetric switch-back query: %v", option.Queries)
+		}
+		primary := strings.ToLower(option.Queries[0])
+		if strings.Contains(primary, "换回") || strings.Contains(primary, "折价") ||
+			strings.Contains(primary, "二手") || strings.Contains(primary, "价格") {
+			t.Errorf("N卡 primary query still contains switch-back/trade words: %q", option.Queries[0])
+		}
+		if strings.Contains(primary, "a卡") {
+			t.Errorf("N卡 primary query names the other option: %q", option.Queries[0])
+		}
+		if !containsAny(primary, []string{"显存", "爆显存", "显存不足"}) {
+			t.Errorf("N卡 primary query lost its own hard flaw: %q", option.Queries[0])
+		}
+	}
+	if len(nQueries) != 2 {
+		t.Fatalf("N卡 option not found: %+v", plan.Options)
+	}
+	assertNoPlanPoisonOrTiming(t, plan)
+}
+
+// Every compare option's first dispatched query must be an own-side hard flaw,
+// never a transactional or cross-option query, even when the model writes only
+// resale facets for both sides.
+func TestPlannerComparePrimaryIsOwnSideHardFlaw(t *testing.T) {
+	plan := normalizePlan(QueryPlan{
+		Mode:       "compare",
+		CoreEntity: "显卡",
+		Options: []PlanOption{
+			{Label: "A卡", Expanded: "AMD Radeon 显卡", Queries: []string{"AMD Radeon 显卡 折价 出二手 后悔", "AMD Radeon 显卡 价格 虚高 后悔"}},
+			{Label: "N卡", Expanded: "英伟达 NVIDIA RTX 显卡", Queries: []string{"英伟达 NVIDIA RTX 显卡 掉价 出二手 后悔", "英伟达 NVIDIA RTX 显卡 价格 虚高 后悔"}},
+		},
+	}, "我买显卡a卡还是n卡", nil)
+	for _, option := range plan.Options {
+		primary := strings.ToLower(option.Queries[0])
+		other := "n卡"
+		if option.Label == "N卡" {
+			other = "a卡"
+		}
+		if strings.Contains(primary, other) || containsAny(primary, compareTradeWords) {
+			t.Errorf("%s primary = %q, want own-side hard flaw without %q/trade words", option.Label, option.Queries[0], other)
+		}
+		if !containsAny(primary, []string{"掉驱动", "驱动", "显存"}) {
+			t.Errorf("%s primary = %q, want its own failure mechanism", option.Label, option.Queries[0])
+		}
+	}
+}
+
 // assertNoPlanPoisonOrTiming pins the v0.6 query hygiene contract for every
 // entity/option query and the global query.
 func assertNoPlanPoisonOrTiming(t *testing.T, plan QueryPlan) {

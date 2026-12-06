@@ -106,6 +106,7 @@ func (s *Service) runFunnelV04(
 		return &funnelResultV04{result: empty, first: empty}, nil
 	}
 	pool := search.BuildAtomicPool(candidates)
+	rawPool := pool
 	if tr != nil {
 		tr.addTiming("filter", time.Since(filterStarted))
 		tr.recordFilterDrops(sourceDrops)
@@ -188,6 +189,62 @@ func (s *Service) runFunnelV04(
 	first.ZhihuCalls = outcome.zhihuSearchCalls
 	first.Degraded = degraded
 
+	// Compare mode has one bounded repair round instead of the generic gap
+	// round: it re-judges only a missing side, may spend at most one new query
+	// per missing side, and fails closed if a side is still empty. The generic
+	// gap round never runs for compare, so repair + gap can never double-spend
+	// the incremental retrieval budget.
+	if plan.isCompare() {
+		repairStarted := time.Now()
+		repair, repairErr := s.repairCompareCoverage(ctx, decision, plan, byokKey, rawPool, pool, accepted, stats, first, now, outcome, llmCalls, degraded)
+		if tr != nil {
+			tr.addTiming("gap", time.Since(repairStarted))
+			tr.recordGapSearch(gapTraceData{
+				Triggered:        repair.report.FocusedGateCalls > 0 || repair.report.SearchCalls > 0,
+				TriggerItems:     repair.report.TriggerItems,
+				Queries:          repair.report.Queries,
+				PlannedQueries:   repair.report.Queries,
+				QueryTargets:     repair.report.QueryTargets,
+				RawCount:         repair.report.RawCount,
+				GateStats:        repair.report.GateStats,
+				Contributed:      repair.report.Contributed,
+				Calls:            repair.report.SearchCalls,
+				MissingSides:     repair.report.MissingBefore,
+				CoverageAfter:    repair.report.CoverageAfter,
+				FocusedGateCalls: repair.report.FocusedGateCalls,
+				SearchedSides:    repair.report.SearchedSides,
+				Skipped:          repair.report.Skipped,
+				FromPool:         repair.report.FromPool,
+			})
+		}
+		if repairErr != nil {
+			return nil, repairErr
+		}
+		finalOut := repair.result
+		finalOut.LLMCalls = llmCalls + repair.report.FocusedGateCalls
+		finalOut.ZhihuCalls = outcome.zhihuSearchCalls + repair.report.SearchCalls
+		if repair.report.Contributed {
+			finalOut.Verification.GapSearchUsed = true
+			finalOut.Verification.GapQueries = append([]string(nil), repair.report.Queries...)
+			finalOut.Verification.GapCalls = repair.report.SearchCalls
+		} else {
+			finalOut.Verification.GapSearchUsed = false
+			finalOut.Verification.GapQueries = nil
+			finalOut.Verification.GapCalls = 0
+		}
+		if len(finalOut.Evidence) == 0 {
+			finalOut.Degraded = true
+		}
+		return &funnelResultV04{
+			result:       finalOut,
+			first:        first,
+			gapUsed:      repair.report.Contributed,
+			gapSearched:  repair.report.FocusedGateCalls > 0 || repair.report.SearchCalls > 0,
+			gapCalls:     repair.report.SearchCalls,
+			gapGateStats: repair.report.GateStats,
+		}, nil
+	}
+
 	result := first
 	gapSearched := false
 	gapContributed := false
@@ -206,7 +263,7 @@ func (s *Service) runFunnelV04(
 	if len(gap.Items) > 0 && len(gap.Queries) > 0 && s.deps.Zhihu != nil && s.deps.Zhihu.HasSecret() {
 		gapSearched = true
 		gapQueriesUsed = append([]string(nil), gap.Queries...)
-		newItems, gapCalls, _ := s.fetchGapQueries(gapCtx, plan, gap.Queries)
+		newItems, gapCalls, _ := s.fetchGapQueries(gapCtx, plan, gap.Queries, gap.Targets)
 		gapCallsUsed = gapCalls
 		gapRawCount = len(newItems)
 		if len(newItems) > 0 {
@@ -532,7 +589,7 @@ func (s *Service) fetchRetrievalV04(
 	return outcome
 }
 
-func (s *Service) fetchGapQueries(ctx context.Context, plan QueryPlan, queries []string) ([]searchItemV04, int, int) {
+func (s *Service) fetchGapQueries(ctx context.Context, plan QueryPlan, queries []string, targets []string) ([]searchItemV04, int, int) {
 	client := s.deps.Zhihu
 	if client == nil || !client.HasSecret() || len(queries) == 0 {
 		return nil, 0, 0
@@ -541,8 +598,14 @@ func (s *Service) fetchGapQueries(ctx context.Context, plan QueryPlan, queries [
 	items := make([]searchItemV04, 0)
 	calls := 0
 	failures := 0
-	for _, query := range queries {
-		option := optionForQuery(plan, query)
+	for index, query := range queries {
+		option := ""
+		if index < len(targets) {
+			option = targets[index]
+		}
+		if option == "" {
+			option = optionForQuery(plan, query)
+		}
 		queryStarted := time.Now()
 		resp, err := client.Search(ctx, query, 8)
 		elapsed := time.Since(queryStarted)
@@ -564,14 +627,37 @@ func (s *Service) fetchGapQueries(ctx context.Context, plan QueryPlan, queries [
 	return items, calls, failures
 }
 
+// optionForQuery resolves which compare option a query targets by its subject,
+// not by any later mention. The 21:12 trace showed "英伟达 NVIDIA RTX 显卡 …
+// 换回 A卡" being attributed to A卡 simply because "A卡" appeared at the end,
+// which mislabeled the whole gap round. The earliest option mention wins, and a
+// mention at the start of the query is preferred over any later one.
 func optionForQuery(plan QueryPlan, query string) string {
-	lower := strings.ToLower(query)
+	lower := strings.ToLower(strings.TrimSpace(query))
+	if lower == "" {
+		return ""
+	}
+	best := ""
+	bestIndex := len(lower) + 1
 	for _, option := range plan.Options {
-		if strings.Contains(lower, strings.ToLower(option.Label)) || strings.Contains(lower, strings.ToLower(option.Expanded)) {
-			return option.Label
+		needles := []string{option.Label, option.Expanded}
+		needles = append(needles, optionTokens(option)...)
+		for _, needle := range needles {
+			needle = strings.ToLower(strings.TrimSpace(needle))
+			if needle == "" {
+				continue
+			}
+			index := strings.Index(lower, needle)
+			if index < 0 {
+				continue
+			}
+			if index < bestIndex {
+				best = option.Label
+				bestIndex = index
+			}
 		}
 	}
-	return ""
+	return best
 }
 
 func dropQuery(queries []plannedQuery, query string) []plannedQuery {
@@ -1190,12 +1276,27 @@ func (t *searchTrace) recordGapSearch(data gapTraceData) {
 	if t == nil {
 		return
 	}
+	coverage := data.CoverageAfter
+	if coverage == nil {
+		coverage = map[string]int{}
+	}
+	queryTargets := data.QueryTargets
+	if queryTargets == nil {
+		queryTargets = []string{}
+	}
 	t.gap = gapSearchTraceSection{
-		Triggered:      data.Triggered,
-		TriggerItems:   nonNilStrings(data.TriggerItems),
-		Queries:        nonNilStrings(data.Queries),
-		PlannedQueries: nonNilStrings(data.PlannedQueries),
-		RawCount:       data.RawCount,
+		Triggered:        data.Triggered,
+		TriggerItems:     nonNilStrings(data.TriggerItems),
+		Queries:          nonNilStrings(data.Queries),
+		PlannedQueries:   nonNilStrings(data.PlannedQueries),
+		QueryTargets:     queryTargets,
+		RawCount:         data.RawCount,
+		MissingSides:     nonNilStrings(data.MissingSides),
+		CoverageAfter:    coverage,
+		FocusedGateCalls: data.FocusedGateCalls,
+		SearchedSides:    nonNilStrings(data.SearchedSides),
+		Skipped:          nonNilStrings(data.Skipped),
+		FromPool:         data.FromPool,
 		GateStats: stanceStatsTrace{
 			Batches:      data.GateStats.Batches,
 			Judged:       data.GateStats.Judged,
@@ -1481,25 +1582,39 @@ type verifierTraceSection struct {
 }
 
 type gapTraceData struct {
-	Triggered      bool
-	TriggerItems   []string
-	Queries        []string
-	PlannedQueries []string
-	RawCount       int
-	GateStats      stanceStats
-	Contributed    bool
-	Calls          int
+	Triggered        bool
+	TriggerItems     []string
+	Queries          []string
+	PlannedQueries   []string
+	QueryTargets     []string
+	RawCount         int
+	GateStats        stanceStats
+	Contributed      bool
+	Calls            int
+	MissingSides     []string
+	CoverageAfter    map[string]int
+	FocusedGateCalls int
+	SearchedSides    []string
+	Skipped          []string
+	FromPool         bool
 }
 
 type gapSearchTraceSection struct {
-	Triggered      bool             `json:"triggered"`
-	TriggerItems   []string         `json:"trigger_items"`
-	Queries        []string         `json:"queries"`
-	PlannedQueries []string         `json:"planned_queries"`
-	RawCount       int              `json:"raw_count"`
-	GateStats      stanceStatsTrace `json:"gate_stats"`
-	Contributed    bool             `json:"contributed"`
-	Calls          int              `json:"calls"`
+	Triggered        bool             `json:"triggered"`
+	TriggerItems     []string         `json:"trigger_items"`
+	Queries          []string         `json:"queries"`
+	PlannedQueries   []string         `json:"planned_queries"`
+	QueryTargets     []string         `json:"query_targets"`
+	RawCount         int              `json:"raw_count"`
+	GateStats        stanceStatsTrace `json:"gate_stats"`
+	Contributed      bool             `json:"contributed"`
+	Calls            int              `json:"calls"`
+	MissingSides     []string         `json:"missing_sides"`
+	CoverageAfter    map[string]int   `json:"coverage_after"`
+	FocusedGateCalls int              `json:"focused_gate_calls"`
+	SearchedSides    []string         `json:"searched_sides"`
+	Skipped          []string         `json:"skipped"`
+	FromPool         bool             `json:"from_pool"`
 }
 
 type finalCardTrace struct {

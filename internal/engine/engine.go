@@ -59,6 +59,11 @@ var (
 	// ErrLLMUnavailable is returned when a generation path requires DeepSeek
 	// but neither a configured key nor an injected provider is available.
 	ErrLLMUnavailable = errors.New("engine: deepseek is not configured")
+	// ErrCompareCoverage is returned when a compare search still has no real
+	// evidence for one side after the bounded repair round. Emitting a one-sided
+	// comparison would present an asymmetric decision as if both sides had been
+	// searched, so the search fails closed instead.
+	ErrCompareCoverage = errors.New("engine: compare mode is missing evidence for one option; refusing to return a one-sided comparison")
 )
 
 // Deps is the engine's dependency set. Provider is optional and exists so tests

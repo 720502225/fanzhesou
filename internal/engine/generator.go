@@ -315,10 +315,14 @@ func fmtAtomicPool(pool []search.AtomicSentence) string {
 }
 
 // gapRequest is the only bridge from the verifier to incremental retrieval. It
-// is capped to one round and never becomes a search loop.
+// is capped to one round and never becomes a search loop. Targets is parallel to
+// Queries and names the deficient compare option each query repairs; Skipped
+// records sides for which no genuinely new query exists (so no call is spent).
 type gapRequest struct {
 	Items   []string
 	Queries []string
+	Targets []string
+	Skipped []string
 }
 
 // normalizeGapQueries keeps at most two valid, non-shopping queries.

@@ -28,11 +28,12 @@ var clarifySystemPrompt = `你是“反着搜”的决策澄清助手。你不�
 A. 大额消费/重资产（车、房、留学、昂贵培训/择校、装修等）：
    - 第 1 题必须问支付能力，但用决策口吻，不刺探隐私。例如“这笔钱是全款轻松拿下，还是需要分期/动用大部分积蓄？”（车、房可按首付/月供改写）。
    - 另外 2 题问这个品类最大的硬约束：
-     * 车（含新能源/纯电）：充电条件（有没有私人充电桩/小区能不能装/固定车位）、日常通勤与长途补能、家庭空间与乘坐人数；
+     * 车（含新能源/纯电）：充电条件（有没有私人充电桩/固定车位/小区能不能装）、日常通勤与长途补能、家庭空间与乘坐人数；
      * 房：首付与月供占家庭现金流、通勤与学区、未来 3-5 年是否确定定居；
+     * 相机/投影/万元数码/笔记本等昂贵设备：这笔钱怎么出（财务承受力）、该品类自己的硬约束（画幅/镜头/亮度/投射距离/便携/性能）、使用频率与闲置转手；
      * 留学/读研/大额培训/择校：总花费与回报周期、语言/毕业/录取的硬门槛、这 1-3 年能不能脱产或异地；
      * 装修/大件：预算上限、施工/安装条件、后续维护成本。
-B. 小额消费（家电、数码、小家具等）：不要问存款、积蓄、月薪；只问买回来会不会闲置、维护/清理/耗材麻不麻烦、真实使用频率和场景。
+B. 小额消费（普通家电、小数码、小家具等）：不要问存款、积蓄、月薪，也不要问全款/分期/月供；3 题里必须至少有 1 题问真实使用频率或“会不会闲置/吃灰”，1 题问维护/清理/耗材麻不麻烦，剩下 1 题问品类硬约束或替代方案。不要照搬大额消费的支付能力问题。相机、投影、万元数码、笔记本等昂贵设备不属于这一类：必须按 A 类问财务承受力 + 品类硬约束。
 C. 职业/学业/人生选择（辞职、跳槽、读研、转行、搬家、结婚、创业等）：3 题都问“3 年后的底线”和“你最不能接受什么”：最坏结果、可承受的空窗/试错期、不能牺牲的东西（收入/家庭/健康/自由）。
 D. compare（A 还是 B）：3 题全部问 A 与 B 的不对称差异轴，不要问“买不买”，也不要把问题写成只问其中一边。优先问：哪一边的哪种翻车你更怕、你更离不开哪一边的独有能力、如果选错要换回另一边你损失什么。
 E. 未发售/预售产品：问有没有玩过/用过前代、愿不愿意为它先升级现有设备、跳票/延期时能不能等。
@@ -162,13 +163,17 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 	meta.Plan = plan
 	meta.Topic = plan.CoreEntity
 
-	key := cacheKey("engine:clarify:v5:", decisionText, background, plan.Mode, plan.CoreEntity, strings.Join(plan.optionLabels(), "|"))
+	// v6: the cache key carries no engine mode, so a deterministic fallback that a
+	// demo/no-key instance (or a transient provider failure) produced used to be
+	// served to a later LLM-backed run. The version bump retires those entries and
+	// fallback answers are no longer written to the cache at all.
+	key := cacheKey("engine:clarify:v6:", decisionText, background, plan.Mode, plan.CoreEntity, strings.Join(plan.optionLabels(), "|"))
 	if data, ok := s.cacheGet(ctx, key); ok {
 		var payload clarifyPayload
 		if err := json.Unmarshal(data, &payload); err == nil {
 			if questions := validateQuestions(payload.Questions, decisionText); len(questions) >= 3 {
 				meta.UsedFallback = payload.UsedFallback
-				return questions, meta, nil
+				return applyClarifyGuards(questions, decisionText, plan), meta, nil
 			}
 		}
 	}
@@ -209,10 +214,16 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 	if len(questions) < 3 {
 		return nil, meta, errors.New("engine: clarify generation failed")
 	}
+	questions = applyClarifyGuards(questions, decisionText, plan)
 	meta.UsedFallback = usedFallback
 
-	if data, err := json.Marshal(clarifyPayload{Questions: questions, UsedFallback: usedFallback}); err == nil {
-		s.cacheSet(ctx, key, data, clarifyCacheTTL)
+	// Only a real model answer is cacheable. Caching a fallback would let a
+	// keyless/demo instance or a one-off provider outage pin the deterministic
+	// questions for the whole TTL, even after the model becomes available again.
+	if !usedFallback {
+		if data, err := json.Marshal(clarifyPayload{Questions: questions, UsedFallback: usedFallback}); err == nil {
+			s.cacheSet(ctx, key, data, clarifyCacheTTL)
+		}
 	}
 	return copyQuestions(questions), meta, nil
 }
@@ -364,13 +375,18 @@ func domainFallbackQuestions(decisionText, signals string) []model.ClarifyQuesti
 	}
 	switch {
 	case containsAny(haystack, []string{"扫地机器人", "扫拖机器人", "扫地机", "扫拖一体"}):
+		// Small consumer goods must ask about idle risk and maintenance cost, not
+		// only about category fit: the v0.6 acceptance run caught this fallback
+		// asking hair/threshold/water only, with no usage-frequency or upkeep
+		// question. Keep one category hard constraint (thresholds/water) as the
+		// third slot.
 		return []model.ClarifyQuestion{
-			bankQuestion("q1", "家里掉毛最多的是长发成员还是宠物？",
-				"长发成员", "猫狗掉毛", "两者都有", "基本不掉毛"),
-			bankQuestion("q2", "机器要跨过的门槛或地毯有几处？",
-				"没有门槛", "1-2处", "3处以上", "有长毛地毯"),
-			bankQuestion("q3", "基座能接上下水，还是只能用水箱？",
-				"能接上下水", "只能用水箱", "位置还没定", "租房不方便"),
+			bankQuestion("q1", "买回来后你大概多久用一次？",
+				"每天都用", "每周几次", "每月几次", "大概率吃灰"),
+			bankQuestion("q2", "清理缠毛、洗拖布、倒尘盒这些维护，你能接受到什么程度？",
+				"愿意每周弄", "每月弄一次", "最好免维护", "完全不想动手"),
+			bankQuestion("q3", "家里门槛、地毯和基座上下水，哪项最难处理？",
+				"门槛多", "有长毛地毯", "只能用水箱", "都还好"),
 		}
 	case containsAny(haystack, preprobePSUWords):
 		return []model.ClarifyQuestion{
@@ -400,13 +416,7 @@ func domainFallbackQuestions(decisionText, signals string) []model.ClarifyQuesti
 				"高帧数", "最高画质", "便携", "均衡"),
 		}
 	case plannerIsCarDecision(decisionText):
-		return []model.ClarifyQuestion{
-			financialCapacityQuestion(),
-			bankQuestion("q2", "你平时靠什么充电，有没有私人充电桩？",
-				"有私人充电桩", "小区能装但没装", "只能公共充电", "公司单位能充"),
-			bankQuestion("q3", "后排经常坐满人吗，空间对你重要吗？",
-				"经常坐满人", "偶尔坐人", "基本自己开", "主要接送孩子"),
-		}
+		return carClarifyQuestions()
 	case plannerIsLargeTicketStudy(decisionText):
 		return []model.ClarifyQuestion{
 			financialCapacityQuestion(),
@@ -434,6 +444,8 @@ func domainFallbackQuestions(decisionText, signals string) []model.ClarifyQuesti
 			bankQuestion("q3", "这件事里你绝对不能牺牲什么？",
 				"现金流安全", "家人支持", "身体健康", "个人时间"),
 		}
+	case isLargeTicketDevice(decisionText):
+		return largeTicketDeviceQuestions(decisionText)
 	case classifyDecision(decisionText) == categoryPurchase:
 		return []model.ClarifyQuestion{
 			bankQuestion("q1", "买回来后你大概多久用一次？",
@@ -481,6 +493,272 @@ func containsAny(s string, needles []string) bool {
 		}
 	}
 	return false
+}
+
+// ---- small-consumer question contract -------------------------------------
+//
+// v0.6 requires a small everyday purchase to be clarified on idle risk and
+// upkeep, never on deposit/instalments. The acceptance run caught the model
+// ignoring that prompt and asking a large-ticket "全款还是分期" question, so the
+// contract is enforced deterministically instead of trusting the model.
+
+var (
+	smallConsumerIdleMarkers     = []string{"多久用一次", "用一次", "用几次", "使用频率", "吃灰", "闲置"}
+	smallConsumerUpkeepMarkers   = []string{"维护", "清理", "耗材", "清洗", "打理"}
+	financialCapacityProbeTokens = []string{"全款", "分期", "积蓄", "月供", "首付", "存款"}
+)
+
+func isSmallConsumerDecision(decisionText string) bool {
+	if classifyDecision(decisionText) != categoryPurchase {
+		return false
+	}
+	if plannerIsCarDecision(decisionText) || isLargeTicketDevice(decisionText) {
+		return false
+	}
+	return true
+}
+
+// largeTicketDeviceWords identify devices whose price/ownership burden makes the
+// payment-capacity question mandatory even though they are "数码/家电" purchases.
+var largeTicketDeviceWords = []string{
+	"相机", "微单", "单反", "镜头", "摄像机", "运动相机", "无人机", "云台",
+	"投影仪", "投影机", "激光电视", "投影", "工作站",
+}
+
+var largeTicketDeviceBudgetRE = regexp.MustCompile(`\d+(?:\.\d+)?\s*万|(?:[5-9]\d{3}|[1-9]\d{4,})\s*元|上万|一万|两万|好几万`)
+
+// isLargeTicketDevice separates cameras, projectors and 万元数码 from genuinely
+// small everyday purchases. The v0.6 small-consumer guard must never turn
+// "2万预算买相机" into idle/maintenance-only questions while dropping the
+// payment-capacity question.
+func isLargeTicketDevice(decisionText string) bool {
+	lower := strings.ToLower(strings.TrimSpace(decisionText))
+	if lower == "" {
+		return false
+	}
+	if containsAny(lower, largeTicketDeviceWords) {
+		return true
+	}
+	if largeTicketDeviceBudgetRE.MatchString(lower) {
+		return true
+	}
+	return false
+}
+
+// largeTicketDeviceQuestions is the deterministic 3-question bank for an
+// expensive device: cash capacity first, then the category's own hard constraint,
+// then usage/exit. It is not the small-consumer idle/maintenance bank.
+func largeTicketDeviceQuestions(decisionText string) []model.ClarifyQuestion {
+	lower := strings.ToLower(decisionText)
+	name := "这台设备"
+	hardConstraint := bankQuestion("q2", "画幅、便携、安装条件或后期耗材，哪项对你最硬？",
+		"画质和画幅", "重量和便携", "安装/摆放", "后期耗材")
+	switch {
+	case containsAny(lower, []string{"相机", "微单", "单反", "镜头", "摄像机", "运动相机", "无人机"}):
+		name = "相机"
+		hardConstraint = bankQuestion("q2", "你主要拍人像、视频还是旅行？画幅、镜头群和便携哪项最卡你？",
+			"画幅和画质", "镜头群", "重量和便携", "视频规格")
+	case containsAny(lower, []string{"投影仪", "投影机", "激光电视", "投影"}):
+		name = "投影"
+		hardConstraint = bankQuestion("q2", "你打算放在客厅还是卧室？投射距离、亮度和摆放条件哪项最卡你？",
+			"投射距离", "亮度", "摆放/吊装", "噪音和散热")
+	case containsAny(lower, []string{"笔记本", "游戏本", "工作站", "电脑"}):
+		name = "电脑"
+		hardConstraint = bankQuestion("q2", "性能、重量、续航和扩展性，哪项对你最硬？",
+			"性能和显存", "重量和续航", "屏幕素质", "接口和扩展")
+	}
+	return []model.ClarifyQuestion{
+		financialCapacityQuestion(),
+		hardConstraint,
+		bankQuestion("q3", name+"买回来后你预计多久用一次，闲置或转手你能接受吗？",
+			"每天都用", "每周几次", "每月几次", "大概率吃灰"),
+	}
+}
+
+// applyClarifyGuards rewrites questions that the model answered off-contract.
+// It is idempotent. Small everyday purchases are forced onto idle/upkeep; cars,
+// housing and expensive devices keep their financial-capacity and category-hard-
+// constraint questions instead of being collapsed into the small-consumer bank.
+func applyClarifyGuards(questions []model.ClarifyQuestion, decisionText string, plan QueryPlan) []model.ClarifyQuestion {
+	if plan.isCompare() {
+		return questions
+	}
+	switch {
+	case isSmallConsumerDecision(decisionText):
+		return applySmallConsumerGuard(questions, decisionText)
+	case plannerIsCarDecision(decisionText):
+		return ensureQuestionCoverage(questions, decisionText, []coverageProbe{
+			{financialCapacityQuestion(), isFinancialCapacityQuestion},
+			{bankQuestion("q2", "你平时靠什么充电，有没有固定车位或私人充电桩？",
+				"有私人充电桩", "有固定车位", "只能公共充电", "公司单位能充"), isChargingQuestion},
+			{bankQuestion("q3", "后排经常坐满人吗，空间对你重要吗？",
+				"经常坐满人", "偶尔坐人", "基本自己开", "主要接送孩子"), isSpaceQuestion},
+		}, carClarifyQuestions())
+	case classifyDecision(decisionText) == categoryHousing:
+		return ensureQuestionCoverage(questions, decisionText, []coverageProbe{
+			{financialCapacityQuestion(), isFinancialCapacityQuestion},
+			{bankQuestion("q2", "未来3-5年你确定定居这个城市吗？",
+				"确定定居", "可能换城市", "还没想好", "只是投资"), isSettlementQuestion},
+			{bankQuestion("q3", "通勤、学区、居住面积，你最不能妥协哪项？",
+				"通勤时间", "学区", "居住面积", "总价"), isCommuteOrSchoolQuestion},
+		}, housingClarifyQuestions())
+	case isLargeTicketDevice(decisionText):
+		bank := largeTicketDeviceQuestions(decisionText)
+		return ensureQuestionCoverage(questions, decisionText, []coverageProbe{
+			{bank[0], isFinancialCapacityQuestion},
+			{bank[1], isDeviceHardConstraintQuestion},
+		}, bank)
+	default:
+		return questions
+	}
+}
+
+// applySmallConsumerGuard is the v0.6 small-consumer contract: idle risk and
+// upkeep are mandatory, and a payment-capacity probe is removed.
+func applySmallConsumerGuard(questions []model.ClarifyQuestion, decisionText string) []model.ClarifyQuestion {
+	idle := bankQuestion("q1", "买回来后你大概多久用一次？",
+		"每天都用", "每周几次", "每月几次", "大概率吃灰")
+	upkeep := bankQuestion("q2", "维护、清理或耗材，你能接受到什么程度？",
+		"愿意每周弄", "每月弄一次", "最好免维护", "完全不想动手")
+	// Keep at most one of the model's own category questions; drop any financial
+	// probe and the model's own idle/upkeep attempts (the bank questions above are
+	// stable and already carry the required chips).
+	category := model.ClarifyQuestion{}
+	haveCategory := false
+	for _, question := range questions {
+		text := question.Text
+		if containsAny(text, financialCapacityProbeTokens) {
+			continue
+		}
+		if containsAny(text, smallConsumerIdleMarkers) || containsAny(text, smallConsumerUpkeepMarkers) {
+			continue
+		}
+		category = question
+		haveCategory = true
+		break
+	}
+	out := []model.ClarifyQuestion{idle, upkeep}
+	if haveCategory {
+		out = append(out, category)
+	} else {
+		out = append(out, bankQuestion("q3", "家里现在的替代方案够用吗？",
+			"完全够用", "勉强凑合", "明显不够", "根本没有替代"))
+	}
+	if adjusted := validateQuestions(out, decisionText); len(adjusted) == 3 {
+		return adjusted
+	}
+	// validateQuestions rejected one of the composed questions: fall back to the
+	// deterministic small-consumer bank rather than returning a broken set.
+	return validateQuestions(domainFallbackQuestions(decisionText, ""), decisionText)
+}
+
+type coverageProbe struct {
+	question model.ClarifyQuestion
+	matches  func(string) bool
+}
+
+// ensureQuestionCoverage keeps the model's questions but replaces an unrelated
+// slot when a mandatory dimension (money / charging / space / settlement /
+// commute / device hard constraint) is missing. If the repaired set no longer
+// validates, the deterministic fallback bank wins.
+func ensureQuestionCoverage(
+	questions []model.ClarifyQuestion,
+	decisionText string,
+	probes []coverageProbe,
+	fallback []model.ClarifyQuestion,
+) []model.ClarifyQuestion {
+	out := append([]model.ClarifyQuestion(nil), questions...)
+	for _, probe := range probes {
+		covered := false
+		for _, question := range out {
+			if probe.matches(question.Text) {
+				covered = true
+				break
+			}
+		}
+		if covered {
+			continue
+		}
+		target := -1
+		for index := len(out) - 1; index >= 0; index-- {
+			if !matchesAnyCoverageProbe(out[index].Text, probes) {
+				target = index
+				break
+			}
+		}
+		if target < 0 && len(out) > 0 {
+			target = len(out) - 1
+		}
+		if target >= 0 {
+			out[target] = probe.question
+		} else {
+			out = append(out, probe.question)
+		}
+	}
+	for len(out) > 3 {
+		out = out[:3]
+	}
+	for index := range out {
+		out[index].ID = fmt.Sprintf("q%d", index+1)
+		out[index].AllowExtra = true
+	}
+	if adjusted := validateQuestions(out, decisionText); len(adjusted) == 3 {
+		return adjusted
+	}
+	return validateQuestions(fallback, decisionText)
+}
+
+func matchesAnyCoverageProbe(text string, probes []coverageProbe) bool {
+	for _, probe := range probes {
+		if probe.matches(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func isFinancialCapacityQuestion(text string) bool {
+	return containsAny(text, []string{"全款", "分期", "积蓄", "月供", "首付", "可支配", "预算压力"})
+}
+
+func isChargingQuestion(text string) bool {
+	return containsAny(text, []string{"充电", "私桩", "车位", "家充"})
+}
+
+func isSpaceQuestion(text string) bool {
+	return containsAny(text, []string{"空间", "后排", "坐满", "坐人", "乘坐", "五口"})
+}
+
+func isSettlementQuestion(text string) bool {
+	return containsAny(text, []string{"定居", "换城市", "3-5年", "五年", "长期居住"})
+}
+
+func isCommuteOrSchoolQuestion(text string) bool {
+	return containsAny(text, []string{"通勤", "学区", "学校", "上班"})
+}
+
+func isDeviceHardConstraintQuestion(text string) bool {
+	return containsAny(text, []string{"画幅", "镜头", "亮度", "投射", "便携", "性能", "重量", "安装", "摆放", "耗材", "视频规格", "屏幕"})
+}
+
+func carClarifyQuestions() []model.ClarifyQuestion {
+	return []model.ClarifyQuestion{
+		financialCapacityQuestion(),
+		bankQuestion("q2", "你平时靠什么充电，有没有固定车位或私人充电桩？",
+			"有私人充电桩", "有固定车位", "只能公共充电", "公司单位能充"),
+		bankQuestion("q3", "后排经常坐满人吗，空间对你重要吗？",
+			"经常坐满人", "偶尔坐人", "基本自己开", "主要接送孩子"),
+	}
+}
+
+func housingClarifyQuestions() []model.ClarifyQuestion {
+	return []model.ClarifyQuestion{
+		financialCapacityQuestion(),
+		bankQuestion("q2", "未来3-5年你确定定居这个城市吗？",
+			"确定定居", "可能换城市", "还没想好", "只是投资"),
+		bankQuestion("q3", "通勤、学区、居住面积，你最不能妥协哪项？",
+			"通勤时间", "学区", "居住面积", "总价"),
+	}
 }
 
 // purchaseIntentIn reports whether the decision is about buying/choosing a

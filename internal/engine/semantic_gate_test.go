@@ -74,6 +74,7 @@ func stanceTestSentence(id, option, title, text string, votes int) search.Atomic
 			FromZhihu:  true,
 			Votes:      votes,
 			Year:       2025,
+			Body:       text,
 		},
 	}
 }
@@ -256,14 +257,17 @@ func TestSemanticGateCompareMixedBatch(t *testing.T) {
 		t.Fatalf("gate returned error: %v", err)
 	}
 	// P1 and P2 carry picks (two articles < stanceSparseArticles), so both keep
-	// up to two sentences: REGRET first, then the MAJOR_NEG one.
+	// up to two sentences: REGRET first, then the MAJOR_NEG one. P1_S3 is a
+	// dangling "它…" fragment and is now dropped deterministically before the
+	// model sees it; P3_S1 has no resolvable compare option. The remaining 5
+	// sentences are judged in one batch.
 	requireStanceIDs(t, out, "P1_S1", "P1_S2", "P2_S1", "P2_S2")
-	requireStanceStats(t, stats, stanceStats{Batches: 1, Judged: 6, Picked: 4, Regret: 2, Negative: 2, Rejected: 3, MissingCount: 0})
+	requireStanceStats(t, stats, stanceStats{Batches: 1, Judged: 5, Picked: 4, Regret: 2, Negative: 2, Rejected: 3, MissingCount: 0})
 	if calls != 1 || llm.callCount() != 1 {
 		t.Fatalf("llm calls = %d/%d, want exactly 1 for the whole 3-article batch", calls, llm.callCount())
 	}
-	if got, want := stats.Judged+1, len(pool); got != want {
-		t.Fatalf("judged %d + 1 unsendable compare sentence = %d, want pool %d", stats.Judged, got, want)
+	if got, want := stats.Judged+2, len(pool); got != want {
+		t.Fatalf("judged %d + 2 deterministically-dropped sentences = %d, want pool %d", stats.Judged, got, want)
 	}
 	if stats.MissingCount != 0 {
 		t.Fatalf("missing_count = %d, want 0 for a complete pass", stats.MissingCount)
@@ -362,7 +366,9 @@ func TestSemanticGatePicksOnlyDropsUnpickedSentences(t *testing.T) {
 		t.Fatalf("gate returned error: %v", err)
 	}
 	requireStanceIDs(t, out, "P1_S2", "P1_S3")
-	requireStanceStats(t, stats, stanceStats{Batches: 1, Judged: 5, Picked: 2, Regret: 2, Negative: 0, Rejected: 3, MissingCount: 0})
+	// P1_S1 is the dangling-reference fragment and is dropped deterministically
+	// before the batch; the remaining 4 sentences are judged.
+	requireStanceStats(t, stats, stanceStats{Batches: 1, Judged: 4, Picked: 2, Regret: 2, Negative: 0, Rejected: 3, MissingCount: 0})
 	if calls != 1 || llm.callCount() != 1 {
 		t.Fatalf("llm calls = %d/%d, want exactly 1", calls, llm.callCount())
 	}
@@ -474,7 +480,137 @@ func TestSemanticGateRequiresConfiguredLLM(t *testing.T) {
 	requireStanceStats(t, stats, stanceStats{Batches: 0, Judged: 0, Picked: 0, Regret: 0, Negative: 0, Rejected: 1, MissingCount: 1})
 }
 
-// TestSemanticGateEmptyPoolMakesNoCall covers the cheap short-circuit.
+// TestSemanticGateDeterministicPreSendDoors covers the A4/A5 self-containment
+// and provenance gaps: a dangling reference, a non-verbatim sentence and an
+// advertorial body are dropped before the model is called, while a legitimate
+// rescued comment stays. The drops must be broken-down reasons with
+// missing_count still zero (a deterministic drop is not a missing judgment).
+func TestSemanticGateDeterministicPreSendDoors(t *testing.T) {
+	stanceIdentityShuffle(t)
+	commentSource := search.Candidate{
+		ContentID:    "c-comment",
+		Option:       "A卡",
+		Title:        "横评导购：五款显卡推荐",
+		URL:          "https://www.zhihu.com/question/900/answer/1",
+		SourceKind:   "zhihu_comment",
+		IsReviewOrAd: true,
+		FromZhihu:    true,
+		Votes:        0,
+		Year:         2026,
+		Comments:     []string{"买回来三个月就闲置了，清理一次要半小时。"},
+	}
+	verbatimBody := "A卡更新驱动后黑屏，售后拖了半个月才回话。\n就这个xx问题也是后来又折腾了我一次的罪魁祸首。"
+	pool := []search.AtomicSentence{
+		{
+			ID: "P1_S1", SourceKey: "P1", SentenceID: "S1",
+			Text: "A卡更新驱动后黑屏，售后拖了半个月才回话。",
+			Source: search.Candidate{
+				ContentID: "c1", Option: "A卡", Title: "A卡真实使用记录",
+				URL: "https://www.zhihu.com/question/1/answer/1", SourceKind: "zhihu_argument",
+				FromZhihu: true, Body: verbatimBody,
+			},
+		},
+		{
+			ID: "P1_S2", SourceKey: "P1", SentenceID: "S2",
+			Text: "就这个xx问题也是后来又折腾了我一次的罪魁祸首。",
+			Source: search.Candidate{
+				ContentID: "c1", Option: "A卡", Title: "A卡真实使用记录",
+				URL: "https://www.zhihu.com/question/1/answer/1", SourceKind: "zhihu_argument",
+				FromZhihu: true, Body: verbatimBody,
+			},
+		},
+		{
+			ID: "P2_S1", SourceKey: "P2", SentenceID: "S1",
+			Text: "这款旗舰参数全面领先，闭眼入就对了。",
+			Source: search.Candidate{
+				ContentID: "c2", Option: "A卡", Title: "显卡选购指南",
+				URL: "https://www.zhihu.com/question/2/answer/1", SourceKind: "zhihu_argument",
+				FromZhihu: true, IsReviewOrAd: true, Votes: 8000,
+				Body: "这款旗舰参数全面领先，闭眼入就对了。",
+			},
+		},
+		{
+			ID: "P3_S1", SourceKey: "P3", SentenceID: "C1",
+			Text:   "买回来三个月就闲置了，清理一次要半小时。",
+			Source: commentSource,
+		},
+		{
+			ID: "P4_S1", SourceKey: "P4", SentenceID: "S1",
+			Text: "这句根本不在原文里。",
+			Source: search.Candidate{
+				ContentID: "c4", Option: "A卡", Title: "来源不可定位",
+				URL: "https://www.zhihu.com/question/4/answer/1", SourceKind: "zhihu_argument",
+				FromZhihu: true, Body: "完全不同的正文内容，与引用的句子无关。",
+			},
+		},
+	}
+	service, llm := newStanceGateService(t, func(system, user string) string {
+		return stancePickedRowsReply(user, func(testStanceRow) string { return stanceRegret })
+	})
+	ctx, tr := stanceTraceContext(t)
+	out, stats, _, err := service.gateSemanticPool(ctx, &model.Decision{DecisionText: "A卡还是N卡"}, stanceTestComparePlan(), pool, "")
+	if err != nil {
+		t.Fatalf("gate returned error: %v", err)
+	}
+	requireStanceIDs(t, out, "P1_S1", "P3_S1")
+	requireStanceStats(t, stats, stanceStats{Batches: 1, Judged: 2, Picked: 2, Regret: 2, Negative: 0, Rejected: 3, MissingCount: 0})
+	if stats.MissingCount != 0 {
+		t.Fatalf("deterministic drops must not be reported as missing judgments: %+v", stats)
+	}
+	if llm.callCount() != 1 {
+		t.Fatalf("llm calls = %d, want 1 (only the two legitimate sentences)", llm.callCount())
+	}
+	// The trace must name each deterministic reason.
+	reasons := map[string]string{}
+	for _, judgment := range tr.stance.Judgments {
+		reasons[judgment.ID] = judgment.DropReason
+	}
+	for id, want := range map[string]string{
+		"P1_S2": "fragment",
+		"P2_S1": "review/ad body",
+		"P4_S1": "not verbatim",
+	} {
+		if !strings.Contains(reasons[id], want) {
+			t.Errorf("%s drop reason = %q, want %q", id, reasons[id], want)
+		}
+	}
+}
+
+// TestStanceMergeReservesOneArticlePerOption reproduces the structural failure
+// where six A卡 REGRET articles fill the article cap and push out N卡's only
+// MAJOR_NEG article. Compare mode must reserve one article per option before
+// filling the remaining slots, without raising the article/sentence caps.
+func TestStanceMergeReservesOneArticlePerOption(t *testing.T) {
+	plan := stanceTestComparePlan()
+	pool := make([]search.AtomicSentence, 0, 7)
+	for index := 0; index < 6; index++ {
+		id := "P" + string(rune('1'+index)) + "_S1"
+		text := "A卡第" + string(rune('1'+index)) + "次掉驱动黑屏，折腾很久，真的后悔。"
+		pool = append(pool, stanceTestSentence(id, "A卡", "A卡真实记录", text, 100))
+	}
+	pool = append(pool, stanceTestSentence("P7_S1", "N卡", "N卡真实记录", "N卡供电接口烧了，返厂扯皮很久。", 90))
+	sendPlan := buildStanceSendPlan(plan, pool)
+	verdicts := make([]stanceVerdict, len(pool))
+	for index := range pool {
+		verdicts[index] = stanceVerdict{judged: true, picked: true, stance: stanceRegret}
+	}
+	verdicts[len(pool)-1].stance = stanceMajorNeg
+	kept, picked := mergeStancePicks(plan, sendPlan, verdicts)
+	if picked != len(pool) {
+		t.Fatalf("picked = %d, want every pick counted (%d)", picked, len(pool))
+	}
+	keptOptions := map[string]int{}
+	for _, index := range kept {
+		keptOptions[optionForAtomicSentence(plan, pool[index])]++
+	}
+	if keptOptions["A卡"] == 0 || keptOptions["N卡"] == 0 {
+		t.Fatalf("merge kept %v, want both A卡 and N卡 represented", keptOptions)
+	}
+	if len(kept) != stanceMaxArticles {
+		t.Fatalf("kept %d articles, want the article cap %d", len(kept), stanceMaxArticles)
+	}
+}
+
 func TestSemanticGateEmptyPoolMakesNoCall(t *testing.T) {
 	service, llm := newStanceGateService(t, func(system, user string) string {
 		return stancePickedJSON()

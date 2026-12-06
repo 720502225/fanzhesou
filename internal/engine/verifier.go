@@ -907,9 +907,12 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 		return gapRequest{}
 	}
 
-	queries := make([]string, 0, 3)
+	queries := make([]string, 0, 2)
+	targets := make([]string, 0, 2)
+	skipped := make([]string, 0, 2)
+	deficient := make([]PlanOption, 0, 2)
 	seen := map[string]bool{}
-	addQuery := func(query string) bool {
+	addQuery := func(query, option string) bool {
 		if len(queries) >= 2 {
 			return false
 		}
@@ -919,12 +922,12 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 		}
 		seen[query] = true
 		queries = append(queries, query)
+		targets = append(targets, option)
 		return true
 	}
 
 	if plan.isCompare() {
 		// Severity order: 0-point options, then 1-point options.
-		deficient := make([]PlanOption, 0, len(plan.Options))
 		for _, option := range plan.Options {
 			if count, ok := missingPoints[option.Label]; ok && count == 0 {
 				deficient = append(deficient, option)
@@ -935,39 +938,37 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 				deficient = append(deficient, option)
 			}
 		}
-		// One planned query per deficient option first (cap 2), so two deficient
-		// sides each get one slot.
+		// One genuinely-new hard-flaw query per deficient option (cap 2). A
+		// first-pass query is never repeated: a duplicate costs a Zhihu call and
+		// returns the same top10, which is not a gap round.
 		for _, option := range deficient {
 			if len(queries) >= 2 {
 				break
 			}
-			for _, query := range option.Queries {
-				if addQuery(query) {
-					break
-				}
-			}
-		}
-		// One option with two queries: use its second angle if a slot remains.
-		for _, option := range deficient {
-			if len(queries) >= 2 {
-				break
-			}
-			for _, query := range option.Queries {
-				addQuery(query)
+			query := gapQueryForOption(plan, option)
+			if query == "" || !addQuery(query, option.Label) {
+				skipped = append(skipped, fmt.Sprintf("选项 %s 没有新的硬伤检索角度，跳过补搜", option.Label))
 			}
 		}
 	} else if len(accepted.Points) < 3 {
 		for _, query := range plan.BuyQueries {
-			addQuery(query)
+			if addQuery(query, "") {
+				continue
+			}
 		}
 	}
 	// Verifier suggestions are a last resort, never a replacement for the
-	// missing option's own planned query.
+	// missing option's own new hard-flaw query. In compare mode they may only
+	// fill a slot for an option that is actually deficient; a query about the
+	// already-covered side is not a gap.
 	for _, query := range verifierQueries {
 		if len(queries) >= 2 {
 			break
 		}
-		addQuery(query)
+		if plan.isCompare() && !queryTargetsDeficientOption(deficient, query) {
+			continue
+		}
+		addQuery(query, "")
 	}
 	if len(queries) == 0 {
 		if plan.isCompare() {
@@ -975,22 +976,19 @@ func computeGaps(plan QueryPlan, accepted level1Result, verifierQueries []string
 				if _, ok := missingPoints[option.Label]; !ok {
 					continue
 				}
-				addQuery(option.Expanded + " 后悔 踩坑")
+				if addQuery(gapQueryForOption(plan, option), option.Label) {
+					continue
+				}
+				skipped = append(skipped, fmt.Sprintf("选项 %s 没有新的硬伤检索角度，跳过补搜", option.Label))
 				if len(queries) == 2 {
 					break
 				}
-			}
-			for _, option := range plan.Options {
-				if len(queries) == 2 {
-					break
-				}
-				addQuery(option.Expanded + " 后悔 踩坑")
 			}
 		} else {
-			addQuery(plan.CoreEntity + " 后悔 代价")
+			addQuery(plan.CoreEntity+" 后悔 代价", "")
 		}
 	}
-	return gapRequest{Items: items, Queries: normalizeGapQueries(queries)}
+	return gapRequest{Items: items, Queries: queries, Targets: targets, Skipped: skipped}
 }
 
 func countPointsForOption(points []generatedPoint, option string) int {
@@ -1001,6 +999,20 @@ func countPointsForOption(points []generatedPoint, option string) int {
 		}
 	}
 	return count
+}
+
+// queryTargetsDeficientOption reports whether a verifier-suggested query names
+// one of the compare options that actually has a coverage gap.
+func queryTargetsDeficientOption(deficient []PlanOption, query string) bool {
+	if len(deficient) == 0 {
+		return false
+	}
+	for _, option := range deficient {
+		if optionMentionedIn(query, option) {
+			return true
+		}
+	}
+	return false
 }
 
 // orderPointsForBuild interleaves compare points by option (A1,N1,A2,N2...) so a
@@ -1041,6 +1053,64 @@ func orderPointsForBuild(plan QueryPlan, points []generatedPoint) []generatedPoi
 		}
 	}
 	return append(out, remaining...)
+}
+
+// finalPerSourceLimit is the card budget for one source article: one card once
+// three or more distinct sources are eligible, two while only one or two sources
+// survived. It mirrors the stance-merge sparse cap but is computed on the final
+// eligible point set, so an appended gap/repair source can tighten it.
+func finalPerSourceLimit(points []generatedPoint, index map[string]search.AtomicSentence) int {
+	distinct := map[string]bool{}
+	for _, point := range points {
+		for _, id := range capEvidenceIDs(point.EvidenceIDs, maxEvidencePerClaim) {
+			sentence, ok := index[id]
+			if !ok {
+				continue
+			}
+			distinct[finalSourceKey(sentence)] = true
+		}
+	}
+	if len(distinct) >= 3 {
+		return 1
+	}
+	return 2
+}
+
+// limitPointEvidenceSources truncates one claim's evidence to the sources that
+// still have card budget. The returned usage map is committed by the caller only
+// after the point (and its cards) is actually accepted, so a point dropped by the
+// card budget cannot consume another point's slot.
+func limitPointEvidenceSources(
+	ids []string,
+	index map[string]search.AtomicSentence,
+	used map[string]int,
+	limit int,
+) ([]string, map[string]int) {
+	kept := make([]string, 0, len(ids))
+	local := map[string]int{}
+	for _, id := range ids {
+		sentence, ok := index[id]
+		if !ok {
+			continue
+		}
+		key := finalSourceKey(sentence)
+		if used[key]+local[key] >= limit {
+			continue
+		}
+		local[key]++
+		kept = append(kept, id)
+	}
+	return kept, local
+}
+
+func finalSourceKey(sentence search.AtomicSentence) string {
+	if key := strings.TrimSpace(sentence.SourceKey); key != "" {
+		return strings.ToUpper(key)
+	}
+	if id := strings.TrimSpace(sentence.Source.ContentID); id != "" {
+		return strings.ToUpper(id)
+	}
+	return strings.ToUpper(strings.TrimSpace(sentence.ID))
 }
 
 // finalizeBuild turns verified claims into the minimum covering card set and
@@ -1098,7 +1168,16 @@ func finalizeBuild(
 
 	points := make([]generatedPoint, 0, len(accepted.Points))
 	optionPointCount := map[string]int{}
-	for _, point := range orderPointsForBuild(plan, accepted.Points) {
+	orderedPoints := orderPointsForBuild(plan, accepted.Points)
+	// The product contract is one card per source once at least three distinct
+	// sources are in play (two while fewer than three survived). mergeStancePicks
+	// applies the same rule to the first gate pass, but a later gap/repair can add
+	// a third source after a first pass that legitimately had two cards from one
+	// article. Enforce the final contract here so cards, points and citations stay
+	// in sync instead of leaking a 2-card article into a 3-source result.
+	sourceLimit := finalPerSourceLimit(orderedPoints, index)
+	sourceUses := map[string]int{}
+	for _, point := range orderedPoints {
 		if len(points) >= 6 {
 			// Cap before cards are chosen so a later truncation can never leave an
 			// uncited (orphan) card behind.
@@ -1113,12 +1192,21 @@ func finalizeBuild(
 			continue
 		}
 		point.EvidenceIDs = capEvidenceIDs(point.EvidenceIDs, maxEvidencePerClaim)
+		var pointSourceUses map[string]int
+		point.EvidenceIDs, pointSourceUses = limitPointEvidenceSources(point.EvidenceIDs, index, sourceUses, sourceLimit)
+		if len(point.EvidenceIDs) == 0 {
+			stats.DroppedPoints++
+			continue
+		}
 		ids, ok := include(point.EvidenceIDs)
 		if !ok || len(ids) == 0 {
 			stats.DroppedPoints++
 			continue
 		}
 		point.EvidenceIDs = ids
+		for key, count := range pointSourceUses {
+			sourceUses[key] += count
+		}
 		optionPointCount[point.Option]++
 		points = append(points, point)
 	}

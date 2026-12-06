@@ -302,3 +302,202 @@ func TestClarifyIdentityRegexOnlyBlocksPrivacyProbes(t *testing.T) {
 		}
 	}
 }
+
+// The v0.6 acceptance run caught a cache-poisoning failure: a keyless demo
+// instance wrote deterministic fallback questions into the shared Redis under a
+// key that carried no engine mode, and the later LLM-backed run was served those
+// cached questions. A fallback answer must never be cached.
+func TestClarifyFallbackIsNotCached(t *testing.T) {
+	ctx := context.Background()
+	cache := newFakeCache()
+	demo := New(Deps{Store: newFakeStore(), Cache: cache, AllowDemoFallback: true})
+	fallbackQuestions, err := demo.Clarify(ctx, testDecision("要不要买扫地机器人"), "")
+	if err != nil || len(fallbackQuestions) != 3 {
+		t.Fatalf("demo Clarify = %d, %v", len(fallbackQuestions), err)
+	}
+
+	llm := newFakeLLM(t, func(string, string) string { return clarifyJSON })
+	svc := newService(t, newFakeStore(), cache, llm, nil)
+	questions, err := svc.Clarify(ctx, testDecision("要不要买扫地机器人"), "")
+	if err != nil || len(questions) != 3 {
+		t.Fatalf("LLM-backed Clarify = %d, %v", len(questions), err)
+	}
+	if got := llm.callCount(); got != 1 {
+		t.Fatalf("LLM calls = %d, want 1: a cached fallback must not be served to an LLM-backed service", got)
+	}
+}
+
+func TestClarifySmallConsumerFallbackAsksIdleAndMaintenance(t *testing.T) {
+	text := "要不要买一台扫地机器人"
+	questions := validateQuestions(domainFallbackQuestions(text, ""), text)
+	if len(questions) != 3 {
+		t.Fatalf("fallback questions = %d, want 3", len(questions))
+	}
+	joined := ""
+	for _, question := range questions {
+		joined += question.Text + " "
+		if identityQuestionRE.MatchString(question.Text) {
+			t.Errorf("small-consumer fallback probes identity: %q", question.Text)
+		}
+	}
+	if !containsAny(joined, []string{"多久用一次", "吃灰", "用一次"}) {
+		t.Errorf("small-consumer fallback must ask about usage frequency/idle: %q", joined)
+	}
+	if !containsAny(joined, []string{"维护", "清理", "耗材"}) {
+		t.Errorf("small-consumer fallback must ask about maintenance cost: %q", joined)
+	}
+}
+
+// The same acceptance run showed the model answering a cheap everyday purchase
+// with a large-ticket payment question and no upkeep question. The deterministic
+// guard must correct that on the model path too, while keeping one of the
+// model's own category questions.
+func TestClarifyLargeTicketDeviceKeepsFinancialAndHardConstraint(t *testing.T) {
+	devices := []string{
+		"我预算2万想买一台相机",
+		"想买一台投影仪放客厅",
+		"2万预算买一台笔记本",
+	}
+	for _, text := range devices {
+		if isSmallConsumerDecision(text) {
+			t.Errorf("%q was misclassified as a small everyday purchase", text)
+		}
+		questions := validateQuestions(domainFallbackQuestions(text, ""), text)
+		if len(questions) != 3 {
+			t.Fatalf("%q fallback questions = %d, want 3", text, len(questions))
+		}
+		joined := ""
+		for _, question := range questions {
+			joined += question.Text + " "
+		}
+		if !containsAny(joined, []string{"全款", "分期", "积蓄", "月供", "首付"}) {
+			t.Errorf("%q must ask financial capacity: %q", text, joined)
+		}
+		if !containsAny(joined, []string{"画幅", "镜头", "亮度", "投射", "性能", "重量", "屏幕", "便携"}) {
+			t.Errorf("%q must ask its category hard constraint: %q", text, joined)
+		}
+		guarded := applyClarifyGuards(questions, text, fallbackPlan(text, nil))
+		if len(guarded) != 3 {
+			t.Fatalf("%q guarded questions = %d, want 3", text, len(guarded))
+		}
+		guardedJoined := ""
+		for _, question := range guarded {
+			guardedJoined += question.Text + " "
+		}
+		if !containsAny(guardedJoined, []string{"全款", "分期", "积蓄", "月供"}) {
+			t.Errorf("%q guard collapsed the financial question: %q", text, guardedJoined)
+		}
+	}
+}
+
+func TestClarifyCarGuardRequiresMoneyChargingAndSpace(t *testing.T) {
+	text := "想买小米SU7"
+	modelQuestions := []model.ClarifyQuestion{
+		{ID: "q1", Text: "你平时靠什么充电，有没有固定车位？", Chips: []string{"有固定车位", "只能公共充电", "公司能充"}, AllowExtra: true},
+		{ID: "q2", Text: "后排经常坐满人吗，空间对你重要吗？", Chips: []string{"经常坐满", "偶尔坐人", "基本自己开"}, AllowExtra: true},
+		{ID: "q3", Text: "你更喜欢哪一种车身颜色？", Chips: []string{"白色", "黑色", "灰色"}, AllowExtra: true},
+	}
+	guarded := applyClarifyGuards(modelQuestions, text, fallbackPlan(text, nil))
+	if len(guarded) != 3 {
+		t.Fatalf("car guarded questions = %d, want 3", len(guarded))
+	}
+	joined := ""
+	for _, question := range guarded {
+		joined += question.Text + " "
+	}
+	for _, want := range []string{"全款", "分期", "充电", "空间"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("car guard lost %q: %q", want, joined)
+		}
+	}
+}
+
+func TestClarifyHousingGuardRequiresMoneySettlementAndCommute(t *testing.T) {
+	text := "要不要在杭州买房"
+	modelQuestions := []model.ClarifyQuestion{
+		{ID: "q1", Text: "通勤和学区你最看重哪个？", Chips: []string{"通勤时间", "学区", "居住面积"}, AllowExtra: true},
+		{ID: "q2", Text: "你喜欢什么样的装修风格？", Chips: []string{"简约", "原木", "现代"}, AllowExtra: true},
+		{ID: "q3", Text: "未来3-5年你确定定居这个城市吗？", Chips: []string{"确定定居", "可能换城市", "还没想好"}, AllowExtra: true},
+	}
+	guarded := applyClarifyGuards(modelQuestions, text, fallbackPlan(text, nil))
+	if len(guarded) != 3 {
+		t.Fatalf("housing guarded questions = %d, want 3", len(guarded))
+	}
+	joined := ""
+	for _, question := range guarded {
+		joined += question.Text + " "
+	}
+	for _, want := range []string{"全款", "分期", "定居", "通勤", "学区"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("housing guard lost %q: %q", want, joined)
+		}
+	}
+}
+
+func TestClarifyGuardsLeaveCareerQuestionsAlone(t *testing.T) {
+	text := "该不该辞职去读研"
+	questions := validateQuestions(domainFallbackQuestions(text, ""), text)
+	if len(questions) != 3 {
+		t.Fatalf("career fallback questions = %d, want 3", len(questions))
+	}
+	guarded := applyClarifyGuards(questions, text, fallbackPlan(text, nil))
+	if len(guarded) != 3 {
+		t.Fatalf("career guarded questions = %d, want 3", len(guarded))
+	}
+	for index := range questions {
+		if guarded[index].Text != questions[index].Text {
+			t.Errorf("career question %d was rewritten: %q -> %q", index, questions[index].Text, guarded[index].Text)
+		}
+	}
+}
+
+func TestClarifyGuardsStillKeepVacuumSmallConsumerBank(t *testing.T) {
+	text := "要不要买一台扫地机器人"
+	if !isSmallConsumerDecision(text) {
+		t.Fatalf("%q must remain a small-consumer decision", text)
+	}
+	questions := validateQuestions(domainFallbackQuestions(text, ""), text)
+	joined := ""
+	for _, question := range questions {
+		joined += question.Text + " "
+	}
+	if !containsAny(joined, []string{"多久用一次", "维护", "清理"}) {
+		t.Fatalf("vacuum questions lost idle/upkeep: %q", joined)
+	}
+	if containsAny(joined, []string{"全款", "分期", "积蓄", "月供"}) {
+		t.Fatalf("vacuum questions probe payment capacity: %q", joined)
+	}
+}
+
+// The acceptance run showed the model answering a cheap everyday purchase with
+// a large-ticket payment question and no upkeep question. The deterministic guard
+// must correct that on the model path too, while keeping one category question.
+func TestClarifySmallConsumerLlmAnswerIsCorrected(t *testing.T) {
+	llm := newFakeLLM(t, func(string, string) string {
+		return `{"questions":[
+{"id":"q1","text":"这笔钱是全款轻松拿下，还是需要分期或动用大部分积蓄？","chips":["全款轻松","需要分期","动用大部分积蓄","还没算过总账"],"allow_extra":true},
+{"id":"q2","text":"如果买回来一年只用几次，你能接受它占着钱和空间吗？","chips":["能接受","会心疼钱","会嫌占地方","完全不能接受"],"allow_extra":true},
+{"id":"q3","text":"不买它的话，你现在的替代方案够用吗？","chips":["完全够用","勉强凑合","明显不够","根本没有替代"],"allow_extra":true}]}`
+	})
+	svc := newService(t, newFakeStore(), newFakeCache(), llm, nil)
+	questions, err := svc.Clarify(context.Background(), testDecision("我要不要买一个扫地机器人"), "")
+	if err != nil {
+		t.Fatalf("Clarify: %v", err)
+	}
+	if len(questions) != 3 {
+		t.Fatalf("questions = %d, want 3", len(questions))
+	}
+	joined := ""
+	for _, question := range questions {
+		joined += question.Text + " "
+	}
+	if containsAny(joined, []string{"全款", "分期", "积蓄", "月供", "首付"}) {
+		t.Errorf("small-consumer questions must not probe payment capacity: %q", joined)
+	}
+	if !containsAny(joined, []string{"多久用一次"}) {
+		t.Errorf("small-consumer questions must ask usage frequency: %q", joined)
+	}
+	if !containsAny(joined, []string{"维护", "清理", "耗材"}) {
+		t.Errorf("small-consumer questions must ask upkeep: %q", joined)
+	}
+}
