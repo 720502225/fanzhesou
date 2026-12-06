@@ -67,11 +67,25 @@ func (s *Service) planDecision(ctx context.Context, decision *model.Decision, an
 	if decision == nil || strings.TrimSpace(decision.DecisionText) == "" {
 		return QueryPlan{}, 0, ErrInvalidDecision
 	}
+	started := time.Now()
+	// The collector is only installed by Search, so the Clarify call keeps
+	// recording nothing even though it shares this function.
+	traceRecorder := searchTraceFrom(ctx)
+	recordPlan := func(plan QueryPlan, usedFallback bool, source string, cacheHit bool) {
+		if traceRecorder == nil {
+			return
+		}
+		traceRecorder.recordPlanner(time.Since(started), plan, usedFallback, source, cacheHit)
+	}
 	key := cacheKey("engine:planner:v1:", strings.TrimSpace(decision.DecisionText), formatPlanAnswers(answers), purpose)
 	if data, ok := s.cacheGet(ctx, key); ok {
 		var cached QueryPlan
 		if json.Unmarshal(data, &cached) == nil {
 			if plan := normalizePlan(cached, decision.DecisionText, answers); plan.Mode != "" {
+				// A cache hit does not reveal whether the stored plan originally
+				// came from the model or the fallback, so plan_source= cache is the
+				// honest trace value and used_fallback stays false.
+				recordPlan(plan, false, "cache", true)
 				return plan, 0, nil
 			}
 		}
@@ -88,6 +102,7 @@ func (s *Service) planDecision(ctx context.Context, decision *model.Decision, an
 					if data, marshalErr := json.Marshal(plan); marshalErr == nil {
 						s.cacheSet(ctx, key, data, plannerCacheTTL)
 					}
+					recordPlan(plan, false, "llm", false)
 					return plan, llmCalls, nil
 				}
 			}
@@ -97,6 +112,7 @@ func (s *Service) planDecision(ctx context.Context, decision *model.Decision, an
 	if data, err := json.Marshal(plan); err == nil {
 		s.cacheSet(ctx, key, data, plannerCacheTTL)
 	}
+	recordPlan(plan, true, "fallback", false)
 	return plan, llmCalls, nil
 }
 

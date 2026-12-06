@@ -234,8 +234,16 @@ Archive-ConsoleLog $errLog
 
 $env:FZS_ROOT = $Root
 $env:FZS_LOG_FILE = $runLog
+# v0.5 trace artifacts: preserve an explicitly provided TRACE_LOG_DIR (QA/CI or a
+# user shell), otherwise use this run's local logs\traces. TRACE_LOG_ENABLED is
+# inherited untouched, so an explicit false still disables recording.
+if ([string]::IsNullOrWhiteSpace($env:TRACE_LOG_DIR)) {
+    $env:TRACE_LOG_DIR = Join-Path $LogDir 'traces'
+}
+New-Item -ItemType Directory -Force -Path $env:TRACE_LOG_DIR | Out-Null
 Write-Step "Starting $ExePath (hidden)"
-Write-Host "  App log: $runLog"
+Write-Host "  App log:   $runLog"
+Write-Host "  Trace dir: $env:TRACE_LOG_DIR"
 $proc = Start-Process -FilePath $ExePath -WorkingDirectory $Root -WindowStyle Hidden `
     -RedirectStandardOutput $outLog -RedirectStandardError $errLog -PassThru
 foreach ($pidFile in $PidFiles) { Set-Content -LiteralPath $pidFile -Value $proc.Id -Encoding ascii }
@@ -265,6 +273,7 @@ Write-Host "  App:    $BaseUrl/"
 Write-Host "  Health: $BaseUrl/healthz"
 Write-Host "  Quota:  $BaseUrl/api/v1/quota/me"
 Write-Host "  Logs:   $runLog (app log, append mode)"
+Write-Host "  Traces: $env:TRACE_LOG_DIR (latest_search/latest_clarify/latest_simulate.json)"
 Write-Host "  Crash:  $outLog / $errLog"
 Write-Host "  PID:    $($proc.Id)"
 if ($h) { Write-Host ("  Mode:   storage={0} cache={1} engine={2} oauth_enabled={3}" -f $h.storage, $h.cache, $h.engine, $h.oauth_enabled) }

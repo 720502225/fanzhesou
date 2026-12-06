@@ -7,6 +7,71 @@ import (
 	"fanzhesou/internal/verify"
 )
 
+// CandidateDrop is one retrieval item or candidate that the deterministic
+// evidence funnel removed. It exists only for diagnostics (the search trace):
+// collecting a drop never changes which candidates are built.
+//
+// Stage is the funnel step that made the decision. The engine records
+// usableItem/relevanceScore/isNoise; this package records dedupe, IsReviewOrAd,
+// candidate_cap and sentenceSplit. Reason names the exact marker, score or cap
+// that rejected the item.
+type CandidateDrop struct {
+	ContentID string
+	Title     string
+	Source    string // zhihu | global | github
+	Stage     string
+	Reason    string
+}
+
+// RescuedComment records one review/ad item that survived only through its
+// comment samples (Candidate.SourceKind == zhihu_comment).
+type RescuedComment struct {
+	ContentID string
+	Title     string
+	Source    string
+	// CommentCount is the number of comment samples the candidate actually
+	// contributed (clamped to the contract cap).
+	CommentCount int
+	// SentenceCount is the number of numbered comment sentences ([C1]..[Ck]).
+	SentenceCount int
+}
+
+// SurvivingCandidate is one candidate that reached the atomic pool. SourceKey is
+// the P1..Pn key BuildAtomicPool assigns by candidate order, so it matches the
+// atomic sentence IDs (P1_S1...) in the same trace.
+type SurvivingCandidate struct {
+	Key           string
+	SourceKey     string
+	Option        string
+	SourceKind    string
+	ContentType   string
+	Title         string
+	Votes         int
+	Year          int
+	SentenceCount int
+}
+
+// CandidateObservation collects the funnel's decision data. A nil observation
+// disables recording; every field is additive and never read back by the build.
+type CandidateObservation struct {
+	Dropped         []CandidateDrop
+	RescuedComments []RescuedComment
+	Surviving       []SurvivingCandidate
+	// LowValueSentences counts source fragments discarded as low-value while
+	// splitting the surviving candidates (see SplitStats).
+	LowValueSentences int
+	// SurvivingSentences counts accepted numbered sentences across the surviving
+	// candidates, i.e. the raw atomic sentences before the pool flatten.
+	SurvivingSentences int
+}
+
+func (o *CandidateObservation) addDrops(drops []CandidateDrop) {
+	if o == nil || len(drops) == 0 {
+		return
+	}
+	o.Dropped = append(o.Dropped, drops...)
+}
+
 // BuildCandidates applies the v0.3 evidence funnel to normalized retrieval
 // items:
 //
@@ -22,16 +87,62 @@ import (
 // Candidates are ordered by source (Zhihu first) and VoteUpCount so the k1..kn
 // IDs are stable for tests and for the AI selection contract.
 func BuildCandidates(items []SourceItem) []Candidate {
+	return BuildCandidatesObserved(items, nil)
+}
+
+// BuildCandidatesObserved is BuildCandidates plus the observation-only funnel
+// record. The returned candidates, their order and their keys are identical to
+// BuildCandidates; the observation is written after every decision is made and
+// is never consulted while building.
+func BuildCandidatesObserved(items []SourceItem, obs *CandidateObservation) []Candidate {
 	if len(items) == 0 {
 		return nil
 	}
-	unique := dedupeSourceItems(items)
+	unique, dedupeDrops := dedupeSourceItemsObserved(items)
+	obs.addDrops(dedupeDrops)
+	// Low-value sentence drops are attributed to the source item key so only the
+	// candidates that survive the cap contribute to the pool's raw count.
+	lowValueByKey := make(map[string]int, len(unique))
 	zhihu := make([]Candidate, 0, len(unique))
 	global := make([]Candidate, 0, len(unique))
 	for _, item := range unique {
-		candidate, ok := candidateFromSource(item)
+		reviewReason := ReviewOrAdReason(item.Title, item.Body)
+		stats := &SplitStats{}
+		candidate, ok := candidateFromSource(item, reviewReason, stats)
+		lowValueByKey[sourceItemKey(item)] += stats.LowValue
 		if !ok {
+			source := "zhihu"
+			if item.IsGlobal {
+				source = "global"
+			}
+			stage, reason := "sentenceSplit", "no usable sentence"
+			if reviewReason != "" {
+				stage = "IsReviewOrAd"
+				if item.IsGlobal {
+					reason = reviewReason + " (global review/ad page excluded)"
+				} else {
+					reason = reviewReason + " (no usable comment sample rescued)"
+				}
+			}
+			obs.addDrops([]CandidateDrop{{
+				ContentID: item.ContentID,
+				Title:     item.Title,
+				Source:    source,
+				Stage:     stage,
+				Reason:    reason,
+			}})
 			continue
+		}
+		if candidate.IsReviewOrAd {
+			if obs != nil {
+				obs.RescuedComments = append(obs.RescuedComments, RescuedComment{
+					ContentID:     candidate.ContentID,
+					Title:         candidate.Title,
+					Source:        sourceOfCandidate(candidate),
+					CommentCount:  len(candidate.Comments),
+					SentenceCount: len(candidate.Sentences),
+				})
+			}
 		}
 		if candidate.FromZhihu {
 			zhihu = append(zhihu, candidate)
@@ -42,9 +153,11 @@ func BuildCandidates(items []SourceItem) []Candidate {
 	sortCandidates(zhihu)
 	sortCandidates(global)
 	if len(zhihu) > maxZhihuCandidates {
+		obs.addDrops(candidateCapDrops(zhihu[maxZhihuCandidates:], "zhihu candidate cap 9 exceeded"))
 		zhihu = zhihu[:maxZhihuCandidates]
 	}
 	if len(global) > maxGlobalCandidates {
+		obs.addDrops(candidateCapDrops(global[maxGlobalCandidates:], "global candidate cap 3 exceeded"))
 		global = global[:maxGlobalCandidates]
 	}
 	out := make([]Candidate, 0, len(zhihu)+len(global))
@@ -53,17 +166,86 @@ func BuildCandidates(items []SourceItem) []Candidate {
 	for index := range out {
 		out[index].Key = "k" + itoa(index+1)
 	}
+	if obs != nil {
+		for index, candidate := range out {
+			obs.Surviving = append(obs.Surviving, SurvivingCandidate{
+				Key:           candidate.Key,
+				SourceKey:     "P" + itoa(index+1),
+				Option:        candidate.Option,
+				SourceKind:    candidate.SourceKind,
+				ContentType:   candidate.ContentType,
+				Title:         candidate.Title,
+				Votes:         candidate.Votes,
+				Year:          candidate.Year,
+				SentenceCount: len(candidate.Sentences),
+			})
+			obs.SurvivingSentences += len(candidate.Sentences)
+			obs.LowValueSentences += lowValueByKey[sourceItemKey(SourceItem{
+				ContentID: candidate.ContentID,
+				URL:       candidate.URL,
+			})]
+		}
+	}
 	return out
 }
 
+// candidateCapDrops describes the candidates removed by the prompt-size cap.
+func candidateCapDrops(dropped []Candidate, reason string) []CandidateDrop {
+	out := make([]CandidateDrop, 0, len(dropped))
+	for _, candidate := range dropped {
+		out = append(out, CandidateDrop{
+			ContentID: candidate.ContentID,
+			Title:     candidate.Title,
+			Source:    sourceOfCandidate(candidate),
+			Stage:     "candidate_cap",
+			Reason:    reason,
+		})
+	}
+	return out
+}
+
+// sourceOfCandidate maps a candidate back to its retrieval source family.
+func sourceOfCandidate(candidate Candidate) string {
+	if candidate.FromZhihu {
+		return "zhihu"
+	}
+	return "global"
+}
+
+// sourceItemKey reproduces the dedupe key of dedupeSourceItemsObserved so a
+// surviving candidate can be matched back to the stats collected for its item.
+func sourceItemKey(item SourceItem) string {
+	key := strings.TrimSpace(item.ContentID)
+	if key == "" {
+		key = strings.TrimSpace(normalizeURL(item.URL))
+	}
+	return strings.ToLower(key)
+}
+
+// dedupeSourceItems keeps the richer copy of each item. It is the no-observation
+// wrapper; BuildCandidatesObserved uses the observed variant.
 func dedupeSourceItems(items []SourceItem) []SourceItem {
+	out, _ := dedupeSourceItemsObserved(items)
+	return out
+}
+
+func dedupeSourceItemsObserved(items []SourceItem) ([]SourceItem, []CandidateDrop) {
 	out := make([]SourceItem, 0, len(items))
+	drops := make([]CandidateDrop, 0)
 	index := map[string]int{}
 	for _, item := range items {
 		item.Title = strings.TrimSpace(item.Title)
 		item.URL = strings.TrimSpace(item.URL)
 		item.Body = strings.TrimSpace(item.Body)
+		source := "zhihu"
+		if item.IsGlobal {
+			source = "global"
+		}
 		if item.URL == "" {
+			drops = append(drops, CandidateDrop{
+				ContentID: item.ContentID, Title: item.Title, Source: source,
+				Stage: "dedupe", Reason: "empty url",
+			})
 			continue
 		}
 		key := strings.TrimSpace(item.ContentID)
@@ -71,6 +253,10 @@ func dedupeSourceItems(items []SourceItem) []SourceItem {
 			key = strings.TrimSpace(normalizeURL(item.URL))
 		}
 		if key == "" {
+			drops = append(drops, CandidateDrop{
+				ContentID: item.ContentID, Title: item.Title, Source: source,
+				Stage: "dedupe", Reason: "empty content id and url",
+			})
 			continue
 		}
 		key = strings.ToLower(key)
@@ -80,24 +266,29 @@ func dedupeSourceItems(items []SourceItem) []SourceItem {
 			if item.Votes > out[existing].Votes || (item.Votes == out[existing].Votes && len(item.Body) > len(out[existing].Body)) {
 				out[existing] = item
 			}
+			drops = append(drops, CandidateDrop{
+				ContentID: item.ContentID, Title: item.Title, Source: source,
+				Stage: "dedupe", Reason: "duplicate of " + key + " (kept richer copy)",
+			})
 			continue
 		}
 		index[key] = len(out)
 		out = append(out, item)
 	}
-	return out
+	return out, drops
 }
 
-func candidateFromSource(item SourceItem) (Candidate, bool) {
+func candidateFromSource(item SourceItem, reviewReason string, stats *SplitStats) (Candidate, bool) {
 	title := strings.TrimSpace(item.Title)
 	body := strings.TrimSpace(item.Body)
-	review := IsReviewOrAd(title, body)
+	review := reviewReason != ""
 	comments := clampComments(item.Comments)
 	base := Candidate{
 		ContentID:    strings.TrimSpace(item.ContentID),
 		Option:       strings.TrimSpace(item.Option),
 		Title:        title,
 		URL:          strings.TrimSpace(item.URL),
+		ContentType:  strings.TrimSpace(item.ContentType),
 		Comments:     comments,
 		Votes:        item.Votes,
 		Year:         item.Year,
@@ -112,7 +303,7 @@ func candidateFromSource(item SourceItem) (Candidate, bool) {
 			// review/ad page is excluded outright.
 			return Candidate{}, false
 		}
-		sentences := RescueComments(comments)
+		sentences := RescueCommentsWithStats(comments, stats)
 		if len(sentences) == 0 {
 			return Candidate{}, false
 		}
@@ -121,7 +312,7 @@ func candidateFromSource(item SourceItem) (Candidate, bool) {
 		base.Sentences = sentences
 		return base, true
 	}
-	sentences := SplitNumbered(body, "S")
+	sentences := SplitNumberedWithStats(body, "S", stats)
 	if len(sentences) == 0 {
 		return Candidate{}, false
 	}

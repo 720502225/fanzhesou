@@ -51,9 +51,29 @@ type level1Result struct {
 	Stats  model.VerificationStats
 }
 
+// level1Rejection is one claim the deterministic level-1 gate removed. It is
+// observation-only diagnostic data: it never feeds back into the filter.
+type level1Rejection struct {
+	ID     string
+	Title  string
+	Reason string
+}
+
 // level1Filter is the deterministic <1ms gate: known evidence IDs, valid option,
 // no AI slop, no empty/oversized copy. It never calls the network.
 func level1Filter(payload generationPayload, plan QueryPlan, pool []search.AtomicSentence) level1Result {
+	return level1FilterObserved(payload, plan, pool, nil)
+}
+
+// level1FilterObserved is level1Filter plus one callback per rejected claim. The
+// callback is invoked after the rejection has already been counted, so the
+// filtered result is byte-for-byte identical whether observe is nil or not.
+func level1FilterObserved(
+	payload generationPayload,
+	plan QueryPlan,
+	pool []search.AtomicSentence,
+	observe func(level1Rejection),
+) level1Result {
 	index := search.AtomicByID(pool)
 	validOptions := map[string]bool{}
 	for _, label := range plan.optionLabels() {
@@ -62,24 +82,38 @@ func level1Filter(payload generationPayload, plan QueryPlan, pool []search.Atomi
 	out := level1Result{
 		Points: make([]generatedPoint, 0, len(payload.Points)),
 	}
-	reject := func() { out.Stats.Level1Rejected++ }
-	for _, point := range payload.Points {
+	report := func(point generatedPoint, position int, reason string) {
+		if observe == nil {
+			return
+		}
+		id := strings.TrimSpace(point.ID)
+		if id == "" {
+			id = fmt.Sprintf("model_point_%d", position+1)
+		}
+		observe(level1Rejection{ID: id, Title: strings.TrimSpace(point.Title), Reason: reason})
+	}
+	reject := func(point generatedPoint, position int, reason string) {
+		out.Stats.Level1Rejected++
+		report(point, position, reason)
+	}
+	for position, point := range payload.Points {
 		point.ID = strings.TrimSpace(point.ID)
 		point.Title = clampText(point.Title, 24)
 		point.Detail = clampText(point.Detail, 120)
 		point.Option = strings.TrimSpace(point.Option)
-		if point.Title == "" || point.Detail == "" || countHan(point.Title) == 0 || countHan(point.Detail) < 8 {
-			reject()
+		if reason := level1TextRejection(point); reason != "" {
+			reject(point, position, reason)
 			continue
 		}
-		if verify.ContainsAISlop(point.Title) || verify.ContainsAISlop(point.Detail) || isGenericPointTitle(point.Title) {
-			reject()
+		if reason := level1StyleRejection(point); reason != "" {
+			reject(point, position, reason)
 			continue
 		}
 		if plan.isCompare() && !validOptions[point.Option] {
+			raw := point.Option
 			point.Option = matchPlanOption(point.Option, plan)
 			if point.Option == "" {
-				reject()
+				reject(point, position, "unknown option: "+raw)
 				continue
 			}
 		}
@@ -87,12 +121,19 @@ func level1Filter(payload generationPayload, plan QueryPlan, pool []search.Atomi
 			point.Option = ""
 		}
 		ids := validEvidenceIDs(point.EvidenceIDs, index)
+		reason := ""
+		if len(ids) == 0 {
+			reason = "no valid evidence id"
+		}
 		if plan.isCompare() {
 			ids = idsForOption(ids, point.Option, index)
+			if len(ids) == 0 && reason == "" {
+				reason = "no evidence id for option " + point.Option
+			}
 		}
 		ids = capEvidenceIDs(ids, maxEvidencePerClaim)
 		if len(ids) == 0 {
-			reject()
+			reject(point, position, reason)
 			continue
 		}
 		point.EvidenceIDs = ids
@@ -101,9 +142,37 @@ func level1Filter(payload generationPayload, plan QueryPlan, pool []search.Atomi
 		point.MatchReason = clampText(point.MatchReason, 100)
 		out.Points = append(out.Points, point)
 	}
-	out, droppedPoints := applyDeterministicGrounding(out, index)
+	// The grounding/dedupe counters are incremented by their own helpers, so the
+	// observation callbacks below report without touching Stats.
+	out, droppedPoints := applyDeterministicGroundingObserved(out, index, report)
 	out.Stats.Level1Rejected += droppedPoints
-	return dedupeGenerated(out)
+	return dedupeGeneratedObserved(out, report)
+}
+
+// level1TextRejection names the copy/shape failure that rejects a claim, or "".
+func level1TextRejection(point generatedPoint) string {
+	switch {
+	case point.Title == "":
+		return "empty title"
+	case point.Detail == "":
+		return "empty detail"
+	case countHan(point.Title) == 0:
+		return "title has no han characters"
+	case countHan(point.Detail) < 8:
+		return fmt.Sprintf("detail han count %d < 8", countHan(point.Detail))
+	}
+	return ""
+}
+
+// level1StyleRejection names the AI-slop/generic-title failure, or "".
+func level1StyleRejection(point generatedPoint) string {
+	switch {
+	case verify.ContainsAISlop(point.Title) || verify.ContainsAISlop(point.Detail):
+		return "ai slop"
+	case isGenericPointTitle(point.Title):
+		return "generic title"
+	}
+	return ""
 }
 
 func matchPlanOption(raw string, plan QueryPlan) string {
@@ -342,53 +411,81 @@ func sanitizePointReasons(point generatedPoint, evidence groundingEvidence) gene
 // The exact quote of a cited sentence is the always-valid fallback: it is pool
 // data, never model text, so a fabricated number cannot survive the door.
 func groundGeneratedPoint(point generatedPoint, index map[string]search.AtomicSentence) (generatedPoint, bool) {
+	grounded, ok, _ := groundGeneratedPointDetail(point, index)
+	return grounded, ok
+}
+
+// groundGeneratedPointDetail is groundGeneratedPoint plus the observation-only
+// rejection reason. The returned point and boolean are identical.
+func groundGeneratedPointDetail(point generatedPoint, index map[string]search.AtomicSentence) (generatedPoint, bool, string) {
 	ids := capEvidenceIDs(point.EvidenceIDs, maxEvidencePerClaim)
 	point.EvidenceIDs = ids
 	evidence := groundingEvidenceFor(ids, index)
 	if evidence.corpus == "" {
 		// Nothing resolved to check against; the caller's existing ID checks
 		// (level 1 / finalizeBuild include) decide what happens to the claim.
-		return point, true
+		return point, true, ""
 	}
-	if len(ungroundedText(point.Detail, evidence)) == 0 {
+	if issues := ungroundedText(point.Detail, evidence); len(issues) == 0 {
 		if len(ungroundedText(point.Title, evidence)) > 0 {
 			point.Title = conservativeTitle(point.Detail)
 		}
-		return sanitizePointReasons(point, evidence), true
+		return sanitizePointReasons(point, evidence), true, ""
+	} else {
+		// Keep the exact ungrounded tokens: a fabricated number/URL is the most
+		// important thing a trace can show about a rejected claim.
+		reason := "grounding: ungrounded " + strings.Join(issues, ",") + " (no cited sentence grounds the claim)"
+		for _, id := range ids {
+			sentence, ok := index[id]
+			if !ok {
+				continue
+			}
+			text := clampText(sentence.Text, 120)
+			if text == "" || verify.ContainsAISlop(text) {
+				continue
+			}
+			single := groundingEvidenceFor([]string{id}, index)
+			title := conservativeTitle(text)
+			if len(ungroundedText(title, single)) > 0 {
+				continue
+			}
+			point.Detail = text
+			point.Title = title
+			point.EvidenceIDs = []string{id}
+			return sanitizePointReasons(point, single), true, ""
+		}
+		// No cited sentence can ground even its own exact quote (empty/slop-only
+		// text): fail closed rather than ship the model's fabricated copy.
+		return generatedPoint{}, false, reason
 	}
-	for _, id := range ids {
-		sentence, ok := index[id]
-		if !ok {
-			continue
-		}
-		text := clampText(sentence.Text, 120)
-		if text == "" || verify.ContainsAISlop(text) {
-			continue
-		}
-		single := groundingEvidenceFor([]string{id}, index)
-		title := conservativeTitle(text)
-		if len(ungroundedText(title, single)) > 0 {
-			continue
-		}
-		point.Detail = text
-		point.Title = title
-		point.EvidenceIDs = []string{id}
-		return sanitizePointReasons(point, single), true
-	}
-	// No cited sentence can ground even its own exact quote (empty/slop-only
-	// text): fail closed rather than ship the model's fabricated copy.
-	return generatedPoint{}, false
 }
 
 // applyDeterministicGrounding enforces the provenance gate over the whole point
 // set. It returns how many points had to be rejected outright.
 func applyDeterministicGrounding(in level1Result, index map[string]search.AtomicSentence) (level1Result, int) {
+	return applyDeterministicGroundingObserved(in, index, nil)
+}
+
+// applyDeterministicGroundingObserved is applyDeterministicGrounding plus one
+// callback per rejected point. The rejected count and returned points are
+// identical whether observe is nil or not.
+func applyDeterministicGroundingObserved(
+	in level1Result,
+	index map[string]search.AtomicSentence,
+	observe func(generatedPoint, int, string),
+) (level1Result, int) {
 	droppedPoints := 0
 	points := make([]generatedPoint, 0, len(in.Points))
-	for _, point := range in.Points {
-		grounded, ok := groundGeneratedPoint(point, index)
+	for position, point := range in.Points {
+		grounded, ok, reason := groundGeneratedPointDetail(point, index)
 		if !ok {
 			droppedPoints++
+			if observe != nil {
+				if reason == "" {
+					reason = "grounding: rejected"
+				}
+				observe(point, position, reason)
+			}
 			continue
 		}
 		points = append(points, grounded)
@@ -398,21 +495,37 @@ func applyDeterministicGrounding(in level1Result, index map[string]search.Atomic
 }
 
 func groundVerifiedPoint(point generatedPoint, index map[string]search.AtomicSentence) (generatedPoint, bool, bool) {
-	grounded, ok := groundGeneratedPoint(point, index)
+	grounded, ok, narrowed, _ := groundVerifiedPointDetail(point, index)
+	return grounded, ok, narrowed
+}
+
+// groundVerifiedPointDetail is groundVerifiedPoint plus the observation-only
+// rejection reason. The point and booleans are identical.
+func groundVerifiedPointDetail(point generatedPoint, index map[string]search.AtomicSentence) (generatedPoint, bool, bool, string) {
+	grounded, ok, reason := groundGeneratedPointDetail(point, index)
 	if !ok {
-		return generatedPoint{}, false, false
+		return generatedPoint{}, false, false, reason
 	}
 	narrowed := grounded.Title != point.Title || grounded.Detail != point.Detail
-	return grounded, true, narrowed
+	return grounded, true, narrowed, ""
 }
 
 func dedupeGenerated(in level1Result) level1Result {
+	return dedupeGeneratedObserved(in, nil)
+}
+
+// dedupeGeneratedObserved is dedupeGenerated plus one callback per dropped
+// duplicate. The returned points, IDs and rejection count are identical.
+func dedupeGeneratedObserved(in level1Result, observe func(generatedPoint, int, string)) level1Result {
 	seenPoints := map[string]bool{}
 	points := in.Points[:0]
-	for _, point := range in.Points {
+	for position, point := range in.Points {
 		key := strings.ToLower(strings.TrimSpace(point.Title + "\x00" + point.Detail))
 		if seenPoints[key] {
 			in.Stats.Level1Rejected++
+			if observe != nil {
+				observe(point, position, "duplicate point (same title+detail)")
+			}
 			continue
 		}
 		seenPoints[key] = true
@@ -442,7 +555,30 @@ func (s *Service) verifyClaims(
 	level1 level1Result,
 	index map[string]search.AtomicSentence,
 	byokKey string,
-) (level1Result, []string, int, error) {
+) (verified level1Result, gaps []string, calls int, verifyErr error) {
+	started := time.Now()
+	traceRecorder := searchTraceFrom(ctx)
+	gapPhase := searchTracePhase(ctx) == tracePhaseGap
+	// Observation-only state for the trace. It never feeds back into the verifier.
+	var observedChecks []verifierCheck
+	var observedRejections []verifierRejectionTrace
+	var observedGapQueries []string
+	defer func() {
+		if traceRecorder == nil || gapPhase {
+			return
+		}
+		traceRecorder.recordVerifierLevel2(time.Since(started), verifyErr, observedChecks, observedGapQueries, observedRejections)
+	}()
+	reportRejection := func(point generatedPoint, reason string) {
+		if traceRecorder == nil || gapPhase {
+			return
+		}
+		observedRejections = append(observedRejections, verifierRejectionTrace{
+			ID:     strings.TrimSpace(point.ID),
+			Title:  strings.TrimSpace(point.Title),
+			Reason: reason,
+		})
+	}
 	if len(level1.Points) == 0 {
 		return level1, nil, 0, nil
 	}
@@ -460,6 +596,8 @@ func (s *Service) verifyClaims(
 	if err := decodeJSONObject(raw, &payload); err != nil {
 		return level1, nil, calls, err
 	}
+	gapQueries := normalizeGapQueries(payload.GapQueries)
+	observedGapQueries = gapQueries
 	statusByID := map[string]verifierCheck{}
 	for _, check := range payload.Checks {
 		key := strings.ToLower(strings.TrimSpace(check.ID))
@@ -467,17 +605,23 @@ func (s *Service) verifyClaims(
 		// cannot forge prompt structure; map the echoed ID back to the real one.
 		if original, ok := promptIDs[key]; ok {
 			key = strings.ToLower(original)
+			check.ID = original // observation-only: the map key was already resolved
 		}
 		statusByID[key] = check
+		if traceRecorder != nil && !gapPhase {
+			observedChecks = append(observedChecks, check)
+		}
 	}
 	if len(statusByID) == 0 {
 		// A text-only or malformed verifier response is treated as an unavailable
 		// second level: level 1 already guarantees every ID exists and every text
 		// passes the deterministic gates. The caller marks the search degraded.
-		level1, droppedPoints := applyDeterministicGrounding(level1, index)
+		level1, droppedPoints := applyDeterministicGroundingObserved(level1, index, func(point generatedPoint, position int, reason string) {
+			reportRejection(point, reason)
+		})
 		level1.Stats.Supported = len(level1.Points)
 		level1.Stats.Unsupported += droppedPoints
-		return level1, normalizeGapQueries(payload.GapQueries), calls, nil
+		return level1, gapQueries, calls, nil
 	}
 	out := level1Result{Stats: level1.Stats}
 	for _, point := range level1.Points {
@@ -486,9 +630,10 @@ func (s *Service) verifyClaims(
 			// same atomic pool. Level 1 already verified the ID and text; do not
 			// let a batch verifier's missing row silently erase the only evidence
 			// for one side of a comparison. They still pass the provenance gate.
-			grounded, ok, narrowed := groundVerifiedPoint(point, index)
+			grounded, ok, narrowed, reason := groundVerifiedPointDetail(point, index)
 			if !ok {
 				out.Stats.Unsupported++
+				reportRejection(point, "fill point unusable: "+reason)
 				continue
 			}
 			if narrowed {
@@ -502,6 +647,7 @@ func (s *Service) verifyClaims(
 		check, ok := statusByID[strings.ToLower(strings.TrimSpace(point.ID))]
 		if !ok {
 			out.Stats.Unsupported++
+			reportRejection(point, "no verifier check row")
 			continue
 		}
 		status := strings.ToUpper(strings.TrimSpace(check.Status))
@@ -513,9 +659,10 @@ func (s *Service) verifyClaims(
 		}
 		switch status {
 		case "SUPPORTED":
-			grounded, ok, narrowed := groundVerifiedPoint(point, index)
+			grounded, ok, narrowed, reason := groundVerifiedPointDetail(point, index)
 			if !ok {
 				out.Stats.Unsupported++
+				reportRejection(point, "SUPPORTED but "+reason)
 				continue
 			}
 			if narrowed {
@@ -538,22 +685,25 @@ func (s *Service) verifyClaims(
 				fallback, ok := conservativePointFromEvidence(point, check, index)
 				if !ok {
 					out.Stats.Unsupported++
+					reportRejection(point, "PARTIAL: no conservative quote could be grounded")
 					continue
 				}
 				candidate = fallback
 			}
-			grounded, ok, _ := groundVerifiedPoint(candidate, index)
+			grounded, ok, _, reason := groundVerifiedPointDetail(candidate, index)
 			if !ok {
 				out.Stats.Unsupported++
+				reportRejection(point, "PARTIAL narrowed copy "+reason)
 				continue
 			}
 			out.Stats.Partial++
 			out.Points = append(out.Points, grounded)
 		default:
 			out.Stats.Unsupported++
+			reportRejection(point, "status "+status)
 		}
 	}
-	return out, normalizeGapQueries(payload.GapQueries), calls, nil
+	return out, gapQueries, calls, nil
 }
 
 type verifierClaim struct {

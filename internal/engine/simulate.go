@@ -94,6 +94,17 @@ type simPayload struct {
 	Suggestions []string `json:"suggestions"`
 }
 
+// SimulateMeta is the observation-only record of one future-self turn: the
+// first raw model output, whether the silent retry fired and why, and the final
+// reply returned to the caller. It never changes the reply pipeline; Simulate
+// keeps its original signature and returns FinalReply.
+type SimulateMeta struct {
+	RawReply       string
+	RetryTriggered bool
+	RetryReason    string
+	FinalReply     string
+}
+
 // Simulate produces one free-form future-self Agent reply. There is no template
 // fallback: if the model is unavailable or its output cannot pass the hard
 // checks after one silent retry, the caller gets an honest error.
@@ -103,18 +114,27 @@ type simPayload struct {
 // option, buy_or_not keeps every card. The returned citations are 1-based
 // against the branch-specific cards, matching what the prompt saw.
 func (s *Service) Simulate(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byokKey string) (string, []int, []string, error) {
+	meta, citations, suggestions, err := s.SimulateWithMeta(ctx, decision, result, branch, message, round, byokKey)
+	return meta.FinalReply, citations, suggestions, err
+}
+
+// SimulateWithMeta is Simulate plus the raw/retry/final observation fields used
+// by the v0.5 trace. The generation and verification flow, prompts and error
+// contract are byte-for-byte the same as Simulate.
+func (s *Service) SimulateWithMeta(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byokKey string) (SimulateMeta, []int, []string, error) {
+	meta := SimulateMeta{}
 	if !validDecision(decision) {
-		return "", nil, nil, ErrInvalidDecision
+		return meta, nil, nil, ErrInvalidDecision
 	}
 	if round < 1 || round > maxAgentRounds {
-		return "", nil, nil, ErrInvalidRound
+		return meta, nil, nil, ErrInvalidRound
 	}
 	message = strings.TrimSpace(message)
 	if message == "" {
-		return "", nil, nil, ErrInvalidMessage
+		return meta, nil, nil, ErrInvalidMessage
 	}
 	if err := ctx.Err(); err != nil {
-		return "", nil, nil, err
+		return meta, nil, nil, err
 	}
 	branch = normalizeBranch(branch)
 	if isCompareResult(result) {
@@ -125,10 +145,10 @@ func (s *Service) Simulate(ctx context.Context, decision *model.Decision, result
 		branch = defaultSimulationBranch
 	}
 	if len(result.Evidence) == 0 {
-		return "", nil, nil, ErrNoEvidence
+		return meta, nil, nil, ErrNoEvidence
 	}
 	if !s.llmConfigured(byokKey) {
-		return "", nil, nil, ErrLLMUnavailable
+		return meta, nil, nil, ErrLLMUnavailable
 	}
 
 	// The server saves the current user message before calling Simulate, so the
@@ -142,15 +162,18 @@ func (s *Service) Simulate(ctx context.Context, decision *model.Decision, result
 	raw, _, err := s.analyze(ctx, byokKey, system, user)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", nil, nil, ctx.Err()
+			return meta, nil, nil, ctx.Err()
 		}
-		return "", nil, nil, err
+		return meta, nil, nil, err
 	}
+	meta.RawReply = raw
 
 	reply, suggestions, retryReason := parseAgentReply(raw, result)
 	if retryReason != "" {
+		meta.RetryTriggered = true
+		meta.RetryReason = retryReason
 		if err := ctx.Err(); err != nil {
-			return "", nil, nil, err
+			return meta, nil, nil, err
 		}
 		// One silent rewrite attempt. The rejected output is included as
 		// material so the model can correct length/slop instead of guessing.
@@ -158,9 +181,9 @@ func (s *Service) Simulate(ctx context.Context, decision *model.Decision, result
 		retryRaw, _, retryErr := s.analyze(ctx, byokKey, system, retryUser)
 		if retryErr != nil {
 			if ctx.Err() != nil {
-				return "", nil, nil, ctx.Err()
+				return meta, nil, nil, ctx.Err()
 			}
-			return "", nil, nil, retryErr
+			return meta, nil, nil, retryErr
 		}
 		reply, suggestions, retryReason = parseAgentReply(retryRaw, result)
 		if retryReason != "" {
@@ -172,18 +195,20 @@ func (s *Service) Simulate(ctx context.Context, decision *model.Decision, result
 			if repaired, repairedSuggestions, ok := repairBlockedReply(retryRaw, result); ok {
 				citations := verify.ParseCitations(repaired)
 				repairedSuggestions = fillSuggestions(repairedSuggestions, result, message)
-				return repaired, citations, repairedSuggestions, nil
+				meta.FinalReply = repaired
+				return meta, citations, repairedSuggestions, nil
 			}
 			// Keep the reason in the internal error so the server log can show
 			// which hard check failed; the SSE layer still returns a fixed,
 			// non-leaking message to the browser.
-			return "", nil, nil, fmt.Errorf("%w: %s", ErrSimulationBlocked, retryReason)
+			return meta, nil, nil, fmt.Errorf("%w: %s", ErrSimulationBlocked, retryReason)
 		}
 	}
 
 	citations := verify.ParseCitations(reply)
 	suggestions = fillSuggestions(suggestions, result, message)
-	return reply, citations, suggestions, nil
+	meta.FinalReply = reply
+	return meta, citations, suggestions, nil
 }
 
 func buildAgentRetryPrompt(user, rejected, reason string) string {

@@ -6,6 +6,7 @@
 bin/
 *.exe
 logs/
+logs/traces/
 *.log
 tmp/
 data/

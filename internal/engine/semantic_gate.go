@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/search"
@@ -107,6 +108,7 @@ type stancePromptRow struct {
 type stanceVerdict struct {
 	stance     string
 	option     string
+	reason     string // model-supplied reason; observation only
 	seen       bool
 	duplicate  bool
 	wellFormed bool
@@ -144,8 +146,18 @@ func (s *Service) gateSemanticPool(
 	plan QueryPlan,
 	pool []search.AtomicSentence,
 	byokKey string,
-) ([]search.AtomicSentence, stanceStats, int, error) {
-	var stats stanceStats
+) (kept []search.AtomicSentence, stats stanceStats, calls int, err error) {
+	started := time.Now()
+	// These are filled only for the trace; they are never read by the gate.
+	var expectedByIndex []string
+	var verdicts []stanceVerdict
+	traceRecorder := searchTraceFrom(ctx)
+	defer func() {
+		if traceRecorder == nil || searchTracePhase(ctx) == tracePhaseGap {
+			return
+		}
+		traceRecorder.recordStanceGate(time.Since(started), kept, stats, err, pool, plan, expectedByIndex, verdicts)
+	}()
 	if len(pool) == 0 {
 		return nil, stats, 0, nil
 	}
@@ -165,7 +177,7 @@ func (s *Service) gateSemanticPool(
 	// assigned to a side, so they are never sent and are dropped fail-closed;
 	// this is what keeps one option's complaints from leaking into the other.
 	rows := make([]stancePromptRow, 0, len(pool))
-	expectedByIndex := make([]string, len(pool))
+	expectedByIndex = make([]string, len(pool))
 	idIndex := make(map[string]int, len(pool)*2)
 	for index, sentence := range pool {
 		id := strings.TrimSpace(sentence.ID)
@@ -217,7 +229,7 @@ func (s *Service) gateSemanticPool(
 		return nil, stats, calls, fmt.Errorf("engine: semantic stance gate: %w", err)
 	}
 
-	verdicts := make([]stanceVerdict, len(pool))
+	verdicts = make([]stanceVerdict, len(pool))
 	for _, judgment := range payload.Judgments {
 		key := strings.ToUpper(strings.TrimSpace(judgment.ID))
 		index, ok := idIndex[key]
@@ -236,6 +248,7 @@ func (s *Service) gateSemanticPool(
 		case stanceRegret, stanceNegative, stanceReject:
 			verdicts[index].stance = stance
 			verdicts[index].option = strings.TrimSpace(judgment.Option)
+			verdicts[index].reason = strings.TrimSpace(judgment.Reason)
 			verdicts[index].wellFormed = true
 		default:
 			// Malformed stance (missing, SUPPORTED, MAYBE...): fail closed.

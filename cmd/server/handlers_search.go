@@ -14,6 +14,7 @@ import (
 	"fanzhesou/internal/engine"
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/quota"
+	"fanzhesou/internal/trace"
 )
 
 type searchRequest struct {
@@ -108,6 +109,30 @@ func (s *Server) handleSearch(c *gin.Context) {
 	if !ok {
 		return
 	}
+
+	// v0.5 trace: the identity and decision are resolved, so the search trace
+	// can be created before any quota/external work. The recorder rides on the
+	// context for internal/engine/search, which fills the other nine sections.
+	// This handler owns only the request section; Finalize runs on every return.
+	tr := trace.New("search", d.ID, s.cfg.TraceLogEnabled, s.cfg.TraceLogDir)
+	defer tr.Finalize()
+	ctx = trace.WithRecorder(ctx, tr)
+	answers := req.Answers
+	if answers == nil {
+		answers = []model.ClarifyAnswer{}
+	}
+	tr.Set("request", map[string]any{
+		"decision_id":     d.ID,
+		"decision_text":   d.DecisionText,
+		"clarify_answers": answers,
+		"cache_hits": map[string]any{
+			"planner":  false,
+			"preprobe": false,
+			"search":   false,
+		},
+		"degraded": false,
+	})
+
 	remaining := 0
 	mode := quota.ModeFree
 	if byok {
@@ -169,6 +194,15 @@ func (s *Server) handleSearch(c *gin.Context) {
 		})
 		return
 	}
+
+	// Merge only the fields this handler owns so the search engine's
+	// request.cache_hits.planner/preprobe and any other request keys survive.
+	tr.Merge("request", map[string]any{
+		"degraded": result.Degraded,
+		"cache_hits": map[string]any{
+			"search": result.CacheHit,
+		},
+	})
 
 	d.Status = model.DecisionSearched
 	if raw, err := json.Marshal(req.Answers); err == nil {
@@ -281,9 +315,60 @@ func normalizeSimulationMessageBranch(branch string) string {
 	return branch
 }
 
+// simulateMetaEngine is the observation-only extension engine.Service already
+// implements. The base Engine contract is unchanged; a fake without it still
+// works and the trace records only the final reply.
+type simulateMetaEngine interface {
+	SimulateWithMeta(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byokKey string) (engine.SimulateMeta, []int, []string, error)
+}
+
+// simulateTraceCards records the branch-visible evidence cards in the same
+// order/numbering the model prompt sees. compare keeps only the chosen option's
+// cards and renumbers 1..N; buy_or_not keeps every card. It never changes the
+// result passed to the engine.
+func simulateTraceCards(result model.SearchResult, branch string) []map[string]any {
+	cards := make([]map[string]any, 0, len(result.Evidence))
+	compare := strings.EqualFold(strings.TrimSpace(result.Mode), "compare")
+	position := 0
+	for _, card := range result.Evidence {
+		if compare && strings.TrimSpace(card.Option) != branch {
+			continue
+		}
+		position++
+		n := card.N
+		if compare || n <= 0 {
+			// compare material is renumbered 1..N for the selected branch; a
+			// card without an explicit number falls back to its position.
+			n = position
+		}
+		cards = append(cards, map[string]any{
+			"n":           n,
+			"evidence_id": card.EvidenceID,
+			"option":      card.Option,
+			"title":       card.Title,
+			"quote":       card.Quote,
+		})
+	}
+	return cards
+}
+
+// simulateTraceHistory lists the prior messages of this branch, so the trace
+// shows exactly what history the round was built on.
+func simulateTraceHistory(messages []model.SimMessage, branch string) []map[string]any {
+	out := make([]map[string]any, 0, len(messages))
+	for _, m := range messages {
+		if normalizeSimulationMessageBranch(m.Branch) != branch {
+			continue
+		}
+		out = append(out, map[string]any{"round": m.Round, "role": m.Role})
+	}
+	return out
+}
+
 // handleSimulate streams one free-form future-self Agent turn. It never charges
 // quota: the 10-round cap is the limit.
 func (s *Server) handleSimulate(c *gin.Context) {
+	started := time.Now()
 	ctx := c.Request.Context()
 	if engineUnavailable(s.engine) {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"code": "engine_unavailable", "message": "模拟服务暂未就绪"})
@@ -350,6 +435,28 @@ func (s *Server) handleSimulate(c *gin.Context) {
 		return
 	}
 
+	// v0.5 trace: branch/round are validated and the prior history is loaded, so
+	// no rejected request produces a file. Sections are filled after the turn,
+	// but the recorder is attached now for any engine-side observation.
+	tr := trace.New("simulate", d.ID, s.cfg.TraceLogEnabled, s.cfg.TraceLogDir)
+	defer tr.Finalize()
+	ctx = trace.WithRecorder(ctx, tr)
+	tr.Set("request", map[string]any{
+		"decision_id":  d.ID,
+		"branch":       branch,
+		"round":        round,
+		"user_message": message,
+	})
+	tr.Set("cards", simulateTraceCards(result, branch))
+	tr.Set("history_rounds", simulateTraceHistory(existing, branch))
+	recordSimTrace := func(final string, simMeta engine.SimulateMeta) {
+		tr.Set("raw_reply", simMeta.RawReply)
+		tr.Set("retry_triggered", simMeta.RetryTriggered)
+		tr.Set("retry_reason", simMeta.RetryReason)
+		tr.Set("final_reply", final)
+		tr.Set("timing", map[string]any{"elapsed_ms": time.Since(started).Milliseconds()})
+	}
+
 	mode := quota.ModeFree
 	if byok {
 		mode = quota.ModeByok
@@ -370,8 +477,19 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	defer stream.close()
 	_ = stream.send("meta", simulateMeta{DecisionID: d.ID, Round: round, Mode: mode, Branch: branch})
 
-	reply, citations, _, simErr := s.engine.Simulate(ctx, d, result, branch, message, round, key)
+	var reply string
+	var citations []int
+	var simMeta engine.SimulateMeta
+	var simErr error
+	if metaEngine, ok := s.engine.(simulateMetaEngine); ok {
+		simMeta, citations, _, simErr = metaEngine.SimulateWithMeta(ctx, d, result, branch, message, round, key)
+		reply = simMeta.FinalReply
+	} else {
+		reply, citations, _, simErr = s.engine.Simulate(ctx, d, result, branch, message, round, key)
+		simMeta.FinalReply = reply
+	}
 	if simErr != nil {
+		recordSimTrace("", simMeta)
 		s.logger.Warn("simulate failed", "decision_id", d.ID, "error", simErr)
 		msg := "对话服务暂时不可用，请重试"
 		if !errors.Is(simErr, engine.ErrLLMUnavailable) && !errors.Is(simErr, engine.ErrSimulationBlocked) {
@@ -385,6 +503,7 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	}
 	reply = strings.TrimSpace(reply)
 	if reply == "" {
+		recordSimTrace("", simMeta)
 		_ = stream.send("error", errorEvent{Code: "simulate_empty", Message: "这次没有生成内容，可以换个问法", Retryable: true})
 		return
 	}
@@ -413,6 +532,9 @@ func (s *Server) handleSimulate(c *gin.Context) {
 	if err := s.store.UpdateDecision(ctx, d); err != nil {
 		s.logger.Warn("persist simulation failed", "decision_id", d.ID, "error", err)
 	}
+	// Record the reply actually streamed (after trimming), with the engine's raw
+	// output and retry decision alongside it.
+	recordSimTrace(reply, simMeta)
 
 	// Branch label and counts only; neither the user message nor the reply is logged.
 	s.logger.Info("simulate done",

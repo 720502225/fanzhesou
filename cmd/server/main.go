@@ -129,6 +129,8 @@ func main() {
 		"engine", engineMode,
 		"oauth_enabled", cfg.OAuthEnabled(),
 		"zhihu_configured", cfg.ZhihuConfigured(),
+		"trace_enabled", cfg.TraceLogEnabled,
+		"trace_dir", cfg.TraceLogDir,
 		"config", cfg,
 	)
 

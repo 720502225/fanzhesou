@@ -50,6 +50,8 @@ const (
 	DefaultWebDir          = "web"
 	DefaultRedisPort       = "16379"
 	DefaultHTTPPort        = "8080"
+	// DefaultTraceLogDir is where the non-invasive trace logger writes JSON dumps.
+	DefaultTraceLogDir = "logs/traces"
 
 	// New v2 per-API call budgets (see docs/TASK_BOARD.md §Budget).
 	DefaultGlobalMaxCalls   = 4000
@@ -149,6 +151,11 @@ type Config struct {
 	SchemaPath string
 	// WebDir is the absolute path of the static web directory.
 	WebDir string
+	// TraceLogEnabled toggles the non-invasive JSON trace logger (default true).
+	TraceLogEnabled bool
+	// TraceLogDir is the absolute directory trace JSON files are written to
+	// (default <root>/logs/traces). Git ignores logs/, so traces stay local.
+	TraceLogDir string
 }
 
 // Load reads <root>/.env (optional), applies process-environment overrides, normalizes
@@ -273,6 +280,14 @@ func Load(root string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("config: WEB_DIR: %w", err)
 	}
+	cfg.TraceLogEnabled, err = envBool("TRACE_LOG_ENABLED", true)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.TraceLogDir, err = normalizeTraceLogDir(root, envOr("TRACE_LOG_DIR", DefaultTraceLogDir))
+	if err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
 }
@@ -300,7 +315,7 @@ func (c Config) String() string {
 
 // LogFields returns the redacted key/value pairs used for structured logging.
 func (c Config) LogFields() map[string]string {
-	out := make(map[string]string, 14)
+	out := make(map[string]string, 32)
 	for _, f := range c.orderedFields() {
 		out[f.k] = f.v
 	}
@@ -348,6 +363,8 @@ func (c Config) orderedFields() []field {
 		{"log_level", c.LogLevel},
 		{"schema_path", c.SchemaPath},
 		{"web_dir", c.WebDir},
+		{"trace_log_enabled", strconv.FormatBool(c.TraceLogEnabled)},
+		{"trace_log_dir", c.TraceLogDir},
 	}
 }
 
@@ -715,6 +732,24 @@ func resolveProjectPath(root, raw string) (string, error) {
 	abs, err := filepath.Abs(p)
 	if err != nil {
 		return "", fmt.Errorf("resolve %q: %w", raw, err)
+	}
+	return abs, nil
+}
+
+// normalizeTraceLogDir validates TRACE_LOG_DIR and anchors relative values at the
+// project root. The directory itself is created lazily by the trace logger, so Load
+// must not require it to exist (or to be writable yet).
+func normalizeTraceLogDir(root, raw string) (string, error) {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		p = DefaultTraceLogDir
+	}
+	if strings.ContainsRune(p, 0) {
+		return "", errors.New("config: TRACE_LOG_DIR must not contain NUL bytes")
+	}
+	abs, err := resolveProjectPath(root, p)
+	if err != nil {
+		return "", fmt.Errorf("config: TRACE_LOG_DIR: %w", err)
 	}
 	return abs, nil
 }

@@ -10,6 +10,7 @@ import (
 
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/verify"
+	"fanzhesou/internal/zhihu"
 )
 
 var clarifySystemPrompt = `你是“反着搜”的决策澄清助手。你不给建议，只问出会改变结论、而且只有用户本人能回答的高信号问题。
@@ -47,17 +48,59 @@ const clarifyExample = `示例A（显卡，只示意维度，不要照抄）：
 
 type clarifyPayload struct {
 	Questions []model.ClarifyQuestion `json:"questions"`
+	// UsedFallback is trace-only metadata; older cache entries decode it as
+	// false. It never changes which questions are returned.
+	UsedFallback bool `json:"used_fallback,omitempty"`
 }
 
 // ClarifyMeta is the optional degraded/pre-probe information for the HTTP
 // layer. Clarify keeps its original signature; callers that want to surface
 // degraded=true can call ClarifyWithMeta.
+//
+// PreprobeQuery, PreprobeTitles and UsedFallback are observation-only fields
+// added for v0.5 trace recording. They never influence the generated questions
+// or the degraded flag; the HTTP layer copies them into latest_clarify.json.
 type ClarifyMeta struct {
 	Degraded         bool
 	Signals          string
 	Topic            string
 	PreprobeCacheHit bool
 	Plan             QueryPlan
+
+	// PreprobeQuery is the exact query the bounded pre-probe sent (or would
+	// send on a cache hit). Empty when no pre-probe ran.
+	PreprobeQuery string
+	// PreprobeTitles are the raw returned Zhihu titles, in response order,
+	// capped for the trace. They are never re-used as prompt material here.
+	PreprobeTitles []string
+	// UsedFallback reports whether the questions came from the deterministic
+	// domain/scenario bank instead of the model output (including cache hits
+	// that stored fallback questions).
+	UsedFallback bool
+}
+
+// maxTracePreprobeTitles bounds the raw title list recorded in the clarify
+// trace. It is an observation cap only; generation reads the full item list.
+const maxTracePreprobeTitles = 10
+
+// preprobeRawTitles copies the raw returned titles for trace recording. It does
+// not mutate or filter the items the prompt/cache use.
+func preprobeRawTitles(items []zhihu.Item) []string {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]string, 0, maxTracePreprobeTitles)
+	for _, item := range items {
+		title := strings.TrimSpace(item.Title)
+		if title == "" {
+			continue
+		}
+		out = append(out, truncateRunes(title, 120))
+		if len(out) >= maxTracePreprobeTitles {
+			break
+		}
+	}
+	return out
 }
 
 var genericQuestionMarkers = []string{
@@ -106,6 +149,7 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 	// decision and which entities/options the pre-probe should use.
 	plan, _, _ := s.planDecision(ctx, decision, nil, "", "clarify")
 	meta.Plan = plan
+	meta.PreprobeQuery = plan.preprobeQuery()
 
 	// The probe feeds the LLM prompt, and its raw items are also reused by
 	// Search as one of its three angles. Run it whenever either consumer can
@@ -118,6 +162,8 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 			Topic:            probe.Topic,
 			PreprobeCacheHit: probe.CacheHit,
 			Plan:             plan,
+			PreprobeQuery:    plan.preprobeQuery(),
+			PreprobeTitles:   preprobeRawTitles(probe.Items),
 		}
 	} else {
 		meta.Degraded = true
@@ -133,6 +179,7 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 		var payload clarifyPayload
 		if err := json.Unmarshal(data, &payload); err == nil {
 			if questions := validateQuestions(payload.Questions, decisionText); len(questions) >= 2 {
+				meta.UsedFallback = payload.UsedFallback
 				return questions, meta, nil
 			}
 		}
@@ -162,17 +209,21 @@ func (s *Service) ClarifyWithMeta(ctx context.Context, decision *model.Decision,
 			questions = validateQuestions(payload.Questions, decisionText)
 		}
 	}
+	usedFallback := false
 	if len(questions) < 2 {
 		questions = validateQuestions(domainFallbackQuestions(decisionText, meta.Signals), decisionText)
+		usedFallback = true
 	}
 	if len(questions) < 2 {
 		questions = validateQuestions(scenarioQuestions(decisionText), decisionText)
+		usedFallback = true
 	}
 	if len(questions) < 2 {
 		return nil, meta, errors.New("engine: clarify generation failed")
 	}
+	meta.UsedFallback = usedFallback
 
-	if data, err := json.Marshal(clarifyPayload{Questions: questions}); err == nil {
+	if data, err := json.Marshal(clarifyPayload{Questions: questions, UsedFallback: usedFallback}); err == nil {
 		s.cacheSet(ctx, key, data, clarifyCacheTTL)
 	}
 	return copyQuestions(questions), meta, nil

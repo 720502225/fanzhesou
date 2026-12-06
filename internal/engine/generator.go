@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/search"
@@ -58,21 +59,36 @@ func (s *Service) generateClaims(
 	byokKey string,
 	gap *gapRequest,
 ) (generationPayload, int, error) {
+	started := time.Now()
+	traceRecorder := searchTraceFrom(ctx)
+	gapPhase := searchTracePhase(ctx) == tracePhaseGap
+	// record captures the raw model output (never the deterministic fallback) for
+	// the trace; the gap round keeps the first-pass section intact.
+	record := func(callErr error, payload generationPayload) {
+		if traceRecorder == nil || gapPhase {
+			return
+		}
+		traceRecorder.recordGenerator(time.Since(started), callErr, payload)
+	}
 	if len(pool) == 0 {
+		record(nil, generationPayload{})
 		return generationPayload{}, 0, nil
 	}
 	prompt := buildGeneratorUserPrompt(decision, answers, plan, pool, gap)
 	raw, llmCalls, err := s.analyze(ctx, byokKey, generatorSystemPrompt, prompt)
 	if err != nil {
+		record(err, generationPayload{})
 		return generationPayload{}, llmCalls, err
 	}
 	var payload generationPayload
 	if err := decodeJSONObject(raw, &payload); err != nil {
+		record(err, generationPayload{})
 		return generationPayload{}, llmCalls, err
 	}
 	if len(payload.Points) == 0 && len(payload.LegacyPoints) > 0 {
 		payload.Points = payload.LegacyPoints
 	}
+	record(nil, payload)
 	return payload, llmCalls, nil
 }
 

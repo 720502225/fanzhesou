@@ -11,9 +11,19 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"fanzhesou/internal/engine"
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/quota"
+	"fanzhesou/internal/trace"
 )
+
+// clarifyMetaEngine is the observation-only extension engine.Service already
+// implements. The base Engine contract stays unchanged, so a test fake without
+// ClarifyWithMeta still works; the handler then records only the fields it can
+// observe itself.
+type clarifyMetaEngine interface {
+	ClarifyWithMeta(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, engine.ClarifyMeta, error)
+}
 
 var zhihuQuestionURLRE = regexp.MustCompile(`https?://(?:www\.)?zhihu\.com/question/\d+`)
 
@@ -23,6 +33,7 @@ type clarifyRequest struct {
 }
 
 func (s *Server) handleClarify(c *gin.Context) {
+	started := time.Now()
 	ctx := c.Request.Context()
 	var req clarifyRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -72,12 +83,31 @@ func (s *Server) handleClarify(c *gin.Context) {
 		}
 	}
 
-	questions, err := s.engine.Clarify(ctx, decision, background)
+	// ClarifyWithMeta is the engine-side observation hook: the pre-probe query,
+	// the raw returned Zhihu titles and the fallback flag. A plain Engine (the
+	// not-ready placeholder or an older fake) is still accepted; the trace then
+	// simply has no pre-probe detail.
+	var clarifyMeta engine.ClarifyMeta
+	var questions []model.ClarifyQuestion
+	var err error
+	if metaEngine, ok := s.engine.(clarifyMetaEngine); ok {
+		questions, clarifyMeta, err = metaEngine.ClarifyWithMeta(ctx, decision, background)
+	} else {
+		questions, err = s.engine.Clarify(ctx, decision, background)
+	}
+	handlerFallback := false
+	rawQuestionCount := len(questions)
 	if err != nil || len(questions) == 0 {
 		questions = fallbackClarifyQuestions()
 		degraded = true
+		handlerFallback = true
 	}
 	questions = sanitizeClarifyQuestions(questions)
+	// sanitizeClarifyQuestions itself falls back to the deterministic bank when
+	// fewer than two usable questions remain.
+	if !handlerFallback && rawQuestionCount < 2 {
+		handlerFallback = true
+	}
 
 	if err := s.store.CreateDecision(ctx, decision); err != nil {
 		s.logger.Error("create decision failed", "error", err)
@@ -90,6 +120,14 @@ func (s *Server) handleClarify(c *gin.Context) {
 			s.logger.Warn("persist clarify questions failed", "error", err)
 		}
 	}
+
+	// The decision now exists, so the clarify trace can carry a real
+	// decision_id. Finalize writes latest_clarify.json; nothing in the response
+	// or generation flow depends on the recorder.
+	tr := trace.New("clarify", decision.ID, s.cfg.TraceLogEnabled, s.cfg.TraceLogDir)
+	defer tr.Finalize()
+	ctx = trace.WithRecorder(ctx, tr)
+	recordClarifyTrace(tr, decision, text, source, clarifyMeta, questions, handlerFallback, time.Since(started))
 
 	matched := s.matchCollections(ctx, ident, text)
 	state, qerr := s.quota.StatusFor(ctx, ident.UserKey, false)
@@ -106,6 +144,34 @@ func (s *Server) handleClarify(c *gin.Context) {
 		Background:         background,
 		Degraded:           degraded,
 	})
+}
+
+// recordClarifyTrace fills the four clarify sections. It is observation-only:
+// the request/preprobe/questions/timing values never flow back into the
+// response or the persisted decision. trace.Finalize adds trace_id and the
+// recorder timestamp and writes latest_clarify.json.
+func recordClarifyTrace(tr *trace.Recorder, decision *model.Decision, text, source string, meta engine.ClarifyMeta, questions []model.ClarifyQuestion, handlerFallback bool, elapsed time.Duration) {
+	queries := make([]string, 0, 1)
+	if query := strings.TrimSpace(meta.PreprobeQuery); query != "" {
+		queries = append(queries, query)
+	}
+	titles := append([]string(nil), meta.PreprobeTitles...)
+	if titles == nil {
+		titles = []string{}
+	}
+	tr.Set("request", map[string]any{
+		"decision_id":   decision.ID,
+		"decision_text": text,
+		"source":        source,
+	})
+	tr.Set("preprobe", map[string]any{
+		"queries":       queries,
+		"raw_titles":    titles,
+		"used_fallback": meta.UsedFallback || handlerFallback,
+		"degraded":      meta.Degraded || handlerFallback,
+	})
+	tr.Set("questions", questions)
+	tr.Set("timing", map[string]any{"elapsed_ms": elapsed.Milliseconds()})
 }
 
 func sanitizeClarifyQuestions(in []model.ClarifyQuestion) []model.ClarifyQuestion {

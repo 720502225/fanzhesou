@@ -11,6 +11,7 @@ import (
 
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/preprobe"
+	"fanzhesou/internal/trace"
 	"fanzhesou/internal/zhihu"
 )
 
@@ -41,7 +42,14 @@ func FlightMetrics() FlightStats {
 // plan, stage, evidence, evidence_append, regret, regret_append and summary. The
 // server adds meta/done. It degrades rather than failing when a source or the LLM
 // is unavailable; only invalid input or a cancelled context returns an error.
-func (s *Service) Search(ctx context.Context, decision *model.Decision, answers []model.ClarifyAnswer, byokKey string, emit func(event string, data any)) (model.SearchResult, error) {
+func (s *Service) Search(ctx context.Context, decision *model.Decision, answers []model.ClarifyAnswer, byokKey string, emit func(event string, data any)) (result model.SearchResult, err error) {
+	// Trace installation is the only non-behavioural side effect: the collector
+	// records what the funnel decided and is written once, after Search returns.
+	if recorder := trace.FromContext(ctx); recorder != nil && recorder.Enabled() {
+		tr := newSearchTrace(recorder)
+		ctx = withSearchTrace(ctx, tr)
+		defer func() { tr.finalize(result, err) }()
+	}
 	if !validDecision(decision) {
 		return model.SearchResult{}, ErrInvalidDecision
 	}
@@ -62,6 +70,9 @@ func (s *Service) Search(ctx context.Context, decision *model.Decision, answers 
 		cached.DecisionID = decision.ID
 		cached.LLMCalls = 0
 		cached.ZhihuCalls = 0
+		if tr := searchTraceFrom(ctx); tr != nil {
+			tr.noteCacheHit("search")
+		}
 		emitCachedSearchEvents(emit, cached)
 		return cached, nil
 	}
@@ -75,6 +86,9 @@ func (s *Service) Search(ctx context.Context, decision *model.Decision, answers 
 		leader = true
 		flightExecutions.Add(1)
 		if cached, ok := s.loadCachedSearch(ctx, key); ok {
+			if tr := searchTraceFrom(ctx); tr != nil {
+				tr.noteCacheHit("search")
+			}
 			return &funnelResultV04{result: cached, first: cached}, nil
 		}
 		return s.runFunnelV04(ctx, decision, answers, plan, now, byokKey, emit)
@@ -92,10 +106,16 @@ func (s *Service) Search(ctx context.Context, decision *model.Decision, answers 
 	out.LLMCalls += plannerCalls
 	switch {
 	case flight.first.GeneratedAt == out.GeneratedAt && !leader:
+		if tr := searchTraceFrom(ctx); tr != nil {
+			tr.noteCacheHit("flight")
+		}
 		out.CacheHit = true
 		out.LLMCalls = 0
 		out.ZhihuCalls = 0
 	case !leader:
+		if tr := searchTraceFrom(ctx); tr != nil {
+			tr.noteCacheHit("flight")
+		}
 		out.CacheHit = true
 		out.LLMCalls = 0
 		out.ZhihuCalls = 0
@@ -397,24 +417,31 @@ func globalComplaintQuery(topic string) string {
 }
 
 func usableItem(item zhihu.Item) bool {
+	ok, _ := usableItemDetail(item)
+	return ok
+}
+
+// usableItemDetail is usableItem plus the exact reason an item was rejected.
+// The boolean is identical to usableItem; the reason is observation-only.
+func usableItemDetail(item zhihu.Item) (bool, string) {
 	if itemURL(item) == "" {
-		return false
+		return false, "missing url"
 	}
 	if strings.Contains(strings.ToLower(item.ContentType), "video") {
-		return false
+		return false, "video content_type: " + item.ContentType
 	}
 	title := strings.TrimSpace(item.Title)
 	text := itemText(item)
 	if title == "" && text == "" {
-		return false
+		return false, "empty title and body"
 	}
 	joined := title + " " + text
 	for _, ad := range []string{"本文为广告", "广告推广", "商务合作请联系", "点击购买"} {
 		if strings.Contains(joined, ad) {
-			return false
+			return false, "ad phrase: " + ad
 		}
 	}
-	return true
+	return true, ""
 }
 
 func itemURL(item zhihu.Item) string {

@@ -9,6 +9,7 @@
 package search
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -35,6 +36,7 @@ type Candidate struct {
 	Title        string
 	URL          string
 	SourceKind   string // zhihu_argument | zhihu_comment | global
+	ContentType  string // raw source content type: answer | article | question ... (observation only)
 	Body         string // answer body; empty for rescued-comment candidates
 	Comments     []string
 	Votes        int
@@ -55,17 +57,18 @@ type Candidate struct {
 // engine can feed Zhihu search items (and any other retrieval source) without
 // this package importing a network client.
 type SourceItem struct {
-	ContentID string
-	Option    string
-	Title     string
-	URL       string
-	Body      string
-	Comments  []string
-	Votes     int
-	Year      int
-	Author    string
-	Published time.Time
-	IsGlobal  bool
+	ContentID   string
+	Option      string
+	Title       string
+	URL         string
+	Body        string
+	Comments    []string
+	Votes       int
+	Year        int
+	Author      string
+	Published   time.Time
+	IsGlobal    bool
+	ContentType string // raw source content type copied onto Candidate (observation only)
 }
 
 const (
@@ -142,51 +145,86 @@ var adPhrases = []string{
 // contribute their answer body as regret evidence; Search may still rescue their
 // comment samples via RescueComments.
 func IsReviewOrAd(title, body string) bool {
+	return reviewOrAdReason(title, body) != ""
+}
+
+// ReviewOrAdReason is the observation-only variant of IsReviewOrAd: it returns the
+// exact marker that classified the item, or "" when the item is not a review/ad.
+// The keep/drop decision is identical to IsReviewOrAd; callers use the reason only
+// for diagnostics and never gate on its wording.
+func ReviewOrAdReason(title, body string) string {
+	return reviewOrAdReason(title, body)
+}
+
+// reviewOrAdReason implements the classifier and names the deciding marker so a
+// trace can explain why a source was excluded instead of just counting it.
+func reviewOrAdReason(title, body string) string {
 	title = strings.ToLower(strings.TrimSpace(title))
 	body = strings.ToLower(strings.TrimSpace(body))
 	if title == "" && body == "" {
-		return false
+		return ""
 	}
 	haystack := title + "\n" + body
 	for _, phrase := range adPhrases {
 		if strings.Contains(haystack, phrase) {
-			return true
+			return "ad phrase: " + phrase
 		}
 	}
 	titleHits, bodyHits := 0, 0
+	titleReason := ""
+	bodyWords := make([]string, 0, 2)
 	for _, word := range reviewWords {
 		if strings.Contains(title, word) {
 			titleHits++
+			if titleReason == "" {
+				titleReason = "title hit: " + word
+			}
 			continue // one title hit is already decisive; keep the body count honest
 		}
 		if strings.Contains(body, word) {
 			bodyHits++
+			bodyWords = append(bodyWords, word)
 		}
 	}
 	for _, word := range reviewBodyWords {
 		if strings.Contains(body, word) {
 			bodyHits++
+			bodyWords = append(bodyWords, word)
 		}
 	}
-	if reviewTitleHit(title) {
+	if phrase := reviewTitlePhraseHit(title); phrase != "" {
 		titleHits++
+		if titleReason == "" {
+			titleReason = "title phrase hit: " + phrase
+		}
 	}
-	return titleHits >= 1 || bodyHits >= 2
+	if titleHits >= 1 {
+		return titleReason
+	}
+	if bodyHits >= 2 {
+		return fmt.Sprintf("body hits: %d (%s)", bodyHits, strings.Join(bodyWords, ", "))
+	}
+	return ""
 }
 
 // reviewTitleHit applies the conservative title-only guide markers.
 func reviewTitleHit(title string) bool {
+	return reviewTitlePhraseHit(title) != ""
+}
+
+// reviewTitlePhraseHit returns the first decisive title-only guide marker, or "".
+func reviewTitlePhraseHit(title string) string {
 	for _, phrase := range reviewTitlePhrases {
 		if strings.Contains(title, phrase) {
-			return true
+			return phrase
 		}
 	}
 	for _, pair := range reviewTitlePairs {
 		if strings.Contains(title, pair[0]) && strings.Contains(title, pair[1]) {
-			return true
+			return pair[0] + "…" + pair[1]
 		}
 	}
-	return false
+	return ""
 }
 
 var (
@@ -201,6 +239,15 @@ var (
 	naturalPausePunct = "；;，,、"
 )
 
+// SplitStats counts the source fragments a splitter discarded before numbering.
+// It is observation-only: no split/keep decision depends on it, and a nil stats
+// pointer disables the accounting entirely.
+type SplitStats struct {
+	// LowValue counts fragments dropped by IsLowValueSentence (slogans, greetings,
+	// parameter dumps and short lines without a concrete loss).
+	LowValue int
+}
+
 // SplitNumbered breaks a source text into numbered sentences [prefix]1..n.
 // Sentences are cut only on sentence-final punctuation (。！？!?) or newlines, so
 // a complete source sentence is kept whole even when it contains many commas or
@@ -209,10 +256,16 @@ var (
 // spec dumps) are dropped before numbering, so an AI sees a contiguous, exact
 // array.
 func SplitNumbered(text, prefix string) []SplitSentence {
-	return splitNumberedFrom(text, prefix, 1)
+	return splitNumberedFrom(text, prefix, 1, nil)
 }
 
-func splitNumberedFrom(text, prefix string, start int) []SplitSentence {
+// SplitNumberedWithStats is SplitNumbered plus the discarded-fragment counters.
+// The returned sentences are identical to SplitNumbered's.
+func SplitNumberedWithStats(text, prefix string, stats *SplitStats) []SplitSentence {
+	return splitNumberedFrom(text, prefix, 1, stats)
+}
+
+func splitNumberedFrom(text, prefix string, start int, stats *SplitStats) []SplitSentence {
 	text = cleanSourceText(text)
 	if text == "" {
 		return nil
@@ -227,7 +280,16 @@ func splitNumberedFrom(text, prefix string, start int) []SplitSentence {
 		}
 		for _, sentence := range windowsFor(part) {
 			sentence = trimSentence(sentence)
-			if sentence == "" || IsLowValueSentence(sentence) || seen[sentence] {
+			if sentence == "" {
+				continue
+			}
+			if IsLowValueSentence(sentence) {
+				if stats != nil {
+					stats.LowValue++
+				}
+				continue
+			}
+			if seen[sentence] {
 				continue
 			}
 			seen[sentence] = true
@@ -285,6 +347,16 @@ func trimSentence(s string) string {
 // thread cannot dominate the prompt. A review/ad article whose comments produce
 // no usable sentence yields nil (no card).
 func RescueComments(comments []string) []SplitSentence {
+	return rescueCommentsObserved(comments, nil)
+}
+
+// RescueCommentsWithStats is RescueComments plus the discarded-fragment counters.
+// The rescued sentences are identical to RescueComments'.
+func RescueCommentsWithStats(comments []string, stats *SplitStats) []SplitSentence {
+	return rescueCommentsObserved(comments, stats)
+}
+
+func rescueCommentsObserved(comments []string, stats *SplitStats) []SplitSentence {
 	if len(comments) == 0 {
 		return nil
 	}
@@ -307,7 +379,16 @@ func RescueComments(comments []string) []SplitSentence {
 			}
 			for _, sentence := range windowsFor(part) {
 				sentence = trimSentence(sentence)
-				if sentence == "" || IsLowValueSentence(sentence) || seen[sentence] {
+				if sentence == "" {
+					continue
+				}
+				if IsLowValueSentence(sentence) {
+					if stats != nil {
+						stats.LowValue++
+					}
+					continue
+				}
+				if seen[sentence] {
 					continue
 				}
 				seen[sentence] = true

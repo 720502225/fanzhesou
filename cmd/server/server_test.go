@@ -21,10 +21,12 @@ import (
 
 	"fanzhesou/internal/auth"
 	"fanzhesou/internal/config"
+	"fanzhesou/internal/engine"
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/quota"
 	"fanzhesou/internal/repo"
 	"fanzhesou/internal/store"
+	"fanzhesou/internal/trace"
 	"fanzhesou/internal/zhihu"
 )
 
@@ -32,11 +34,13 @@ type fakeEngine struct {
 	mu          sync.Mutex
 	clarify     []model.ClarifyQuestion
 	clarifyErr  error
+	clarifyMeta engine.ClarifyMeta
 	result      model.SearchResult
 	searchErr   error
 	reply       string
 	citations   []int
 	simErr      error
+	simMeta     engine.SimulateMeta
 	lastByok    string
 	lastAnswers []model.ClarifyAnswer
 	lastBranch  string
@@ -54,13 +58,22 @@ func (f *fakeEngine) Clarify(context.Context, *model.Decision, string) ([]model.
 	return f.clarify, nil
 }
 
-func (f *fakeEngine) Search(_ context.Context, d *model.Decision, answers []model.ClarifyAnswer, byok string, emit func(string, any)) (model.SearchResult, error) {
+func (f *fakeEngine) Search(ctx context.Context, d *model.Decision, answers []model.ClarifyAnswer, byok string, emit func(string, any)) (model.SearchResult, error) {
 	f.mu.Lock()
 	f.lastByok = byok
 	f.lastAnswers = append([]model.ClarifyAnswer(nil), answers...)
 	f.mu.Unlock()
 	if f.searchErr != nil {
 		return model.SearchResult{}, f.searchErr
+	}
+	// Mimic the real search engine's trace writes: one non-request section plus
+	// a request.cache_hits merge. The handler must preserve these in its final
+	// degraded/search merge.
+	if tr := trace.FromContext(ctx); tr != nil && tr.Enabled() {
+		tr.Set("planner", map[string]any{"mode": "fixture", "cache_hit": true})
+		tr.Merge("request", map[string]any{
+			"cache_hits": map[string]any{"planner": true, "preprobe": true},
+		})
 	}
 	emit("stage", gin.H{"stage": "zhihu", "status": "done"})
 	emit("evidence", gin.H{"cards": f.result.Evidence})
@@ -78,6 +91,28 @@ func (f *fakeEngine) Simulate(_ context.Context, _ *model.Decision, _ model.Sear
 		return "", nil, nil, f.simErr
 	}
 	return f.reply, f.citations, []string{"这个坑我能避开吗？", "展开说说"}, nil
+}
+
+// ClarifyWithMeta mirrors engine.Service's observation hook so the clarify
+// handler can record pre-probe details in tests without real calls.
+func (f *fakeEngine) ClarifyWithMeta(ctx context.Context, decision *model.Decision, background string) ([]model.ClarifyQuestion, engine.ClarifyMeta, error) {
+	questions, err := f.Clarify(ctx, decision, background)
+	f.mu.Lock()
+	meta := f.clarifyMeta
+	f.mu.Unlock()
+	return questions, meta, err
+}
+
+// SimulateWithMeta mirrors engine.Service's raw/retry/final observation hook.
+func (f *fakeEngine) SimulateWithMeta(ctx context.Context, decision *model.Decision, result model.SearchResult, branch string, message string, round int, byok string) (engine.SimulateMeta, []int, []string, error) {
+	reply, citations, suggestions, err := f.Simulate(ctx, decision, result, branch, message, round, byok)
+	f.mu.Lock()
+	meta := f.simMeta
+	f.mu.Unlock()
+	if meta.FinalReply == "" {
+		meta.FinalReply = reply
+	}
+	return meta, citations, suggestions, err
 }
 
 type testEnv struct {
