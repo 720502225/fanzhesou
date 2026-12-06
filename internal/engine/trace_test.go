@@ -186,7 +186,15 @@ func TestSearchTraceFillsAllSectionsAndKeepsBehavior(t *testing.T) {
 	}
 	for _, entry := range dispatched {
 		query := entry.(map[string]any)
-		traceRequireKeys(t, query, "dispatched_queries[]", "query", "option", "source", "skipped_by_preprobe")
+		// v0.6 removed the Clarify pre-probe, so no planned query can be marked
+		// as skipped: every planner query is dispatched for real.
+		traceRequireKeys(t, query, "dispatched_queries[]", "query", "option", "source", "dispatched")
+		if _, ok := query["skipped_by_preprobe"]; ok {
+			t.Fatalf("dispatched_queries[] still carries skipped_by_preprobe: %v", query)
+		}
+		if query["dispatched"] != true {
+			t.Fatalf("planned query was not dispatched: %v", query)
+		}
 	}
 
 	// 3. raw_retrieval: one entry per actual query, including the global one.
@@ -243,6 +251,15 @@ func TestSearchTraceFillsAllSectionsAndKeepsBehavior(t *testing.T) {
 			t.Fatalf("surviving source_key[%d] = %q", index, key)
 		}
 	}
+	// v0.6 candidate order: native Answers rank before the rescued comment
+	// sample even though the excluded advertorial carries far more votes, so the
+	// P-keys (and therefore the pool/card order) are not vote-dominated.
+	if kind := traceString(t, surviving[0].(map[string]any)["source_kind"]); kind != "zhihu_argument" {
+		t.Fatalf("surviving[0].source_kind = %q, want a native zhihu_argument answer", kind)
+	}
+	if kind := traceString(t, surviving[3].(map[string]any)["source_kind"]); kind != "zhihu_comment" {
+		t.Fatalf("surviving[3].source_kind = %q, want the rescued comment after every answer", kind)
+	}
 
 	// 5. atomic_pool.
 	pool := traceSectionObject(t, recorder, "atomic_pool")
@@ -261,13 +278,22 @@ func TestSearchTraceFillsAllSectionsAndKeepsBehavior(t *testing.T) {
 		traceRequireKeys(t, sentence, "atomic_pool.sentences[]", "id", "source_key", "option", "title", "text")
 	}
 
-	// 6. stance_gate: one judgment per pool sentence, all kept by the fake model.
+	// 6. stance_gate: one judgment per pool sentence plus one record per batch.
 	gate := traceSectionObject(t, recorder, "stance_gate")
-	traceRequireKeys(t, gate, "stance_gate", "elapsed_ms", "error", "stats", "kept_by_source", "judgments")
+	traceRequireKeys(t, gate, "stance_gate", "elapsed_ms", "error", "stats", "missing_count", "kept_by_source", "batches", "judgments")
 	gateStats := gate["stats"].(map[string]any)
-	traceRequireKeys(t, gateStats, "stance_gate.stats", "judged", "regret", "negative", "rejected")
+	traceRequireKeys(t, gateStats, "stance_gate.stats", "batches", "judged", "picked", "regret", "negative", "rejected", "missing_count")
 	if judged := traceNumber(t, gateStats["judged"]); judged != float64(len(sentences)) {
 		t.Fatalf("stance_gate.stats.judged = %v, want %d", judged, len(sentences))
+	}
+	if picked := traceNumber(t, gateStats["picked"]); picked != float64(len(sentences)) {
+		t.Fatalf("stance_gate.stats.picked = %v, want %d (the fake picks every judged sentence)", picked, len(sentences))
+	}
+	if missing := traceNumber(t, gate["missing_count"]); missing != 0 {
+		t.Fatalf("stance_gate.missing_count = %v, want 0 for a complete pass", missing)
+	}
+	if missing := traceNumber(t, gateStats["missing_count"]); missing != 0 {
+		t.Fatalf("stance_gate.stats.missing_count = %v, want 0", missing)
 	}
 	judgments := gate["judgments"].([]any)
 	if len(judgments) != len(sentences) {
@@ -277,9 +303,59 @@ func TestSearchTraceFillsAllSectionsAndKeepsBehavior(t *testing.T) {
 	if len(keptBySource) == 0 {
 		t.Fatalf("stance_gate.kept_by_source is empty")
 	}
+	keptSentences := 0
 	for _, entry := range judgments {
 		judgment := entry.(map[string]any)
 		traceRequireKeys(t, judgment, "stance_gate.judgments[]", "id", "source_key", "option", "stance", "reason", "kept", "drop_reason", "text_preview_80")
+		if kept, _ := judgment["kept"].(bool); kept {
+			keptSentences++
+		}
+	}
+	keptBySourceTotal := 0
+	for _, count := range keptBySource {
+		keptBySourceTotal += int(traceNumber(t, count))
+	}
+	if keptBySourceTotal != keptSentences || keptSentences == 0 {
+		t.Fatalf("stance_gate.kept_by_source sums to %d, kept judgments = %d", keptBySourceTotal, keptSentences)
+	}
+	// Every batch record names its articles, its covered sentence count, its
+	// picked ids and its truncation state; together the batches covered every
+	// judged sentence.
+	batches := gate["batches"].([]any)
+	if len(batches) == 0 {
+		t.Fatalf("stance_gate.batches is empty")
+	}
+	if want := traceNumber(t, gateStats["batches"]); want != float64(len(batches)) {
+		t.Fatalf("stance_gate.stats.batches = %v, batch records = %d", want, len(batches))
+	}
+	covered := 0
+	for _, entry := range batches {
+		batch := entry.(map[string]any)
+		traceRequireKeys(t, batch, "stance_gate.batches[]", "index", "article_ids", "sentence_count", "elapsed_ms", "error", "attempts", "truncated", "picked")
+		articles := batch["article_ids"].([]any)
+		if len(articles) < 1 || len(articles) > stanceBatchMaxArticles {
+			t.Fatalf("batch articles = %d, want 1..%d: %+v", len(articles), stanceBatchMaxArticles, batch)
+		}
+		count := traceNumber(t, batch["sentence_count"])
+		if count < 1 || count > stanceBatchMaxSentences {
+			t.Fatalf("batch sentences = %v, want 1..%d", count, stanceBatchMaxSentences)
+		}
+		if elapsed := traceNumber(t, batch["elapsed_ms"]); elapsed < 0 {
+			t.Fatalf("batch elapsed_ms = %v", elapsed)
+		}
+		if errText := traceString(t, batch["error"]); errText != "" {
+			t.Fatalf("batch error = %q, want none", errText)
+		}
+		if truncated, _ := batch["truncated"].(bool); truncated {
+			t.Fatalf("batch truncated = true on the happy path")
+		}
+		if picked := len(batch["picked"].([]any)); picked != int(count) {
+			t.Fatalf("batch picked = %d, covered sentences = %v", picked, count)
+		}
+		covered += int(count)
+	}
+	if covered != int(traceNumber(t, gateStats["judged"])) {
+		t.Fatalf("batch sentence counts sum to %d, judged = %v", covered, gateStats["judged"])
 	}
 
 	// 7. generator: raw model output was captured before level1/fallback.
@@ -450,13 +526,16 @@ func TestSearchTraceRecordsGapRound(t *testing.T) {
 	if judgments := gate["judgments"].([]any); len(judgments) != len(pool["sentences"].([]any)) {
 		t.Fatalf("stance_gate.judgments = %d, atomic pool = %d (gap batch leaked into the first-pass section)", len(judgments), len(pool["sentences"].([]any)))
 	}
+	// The gap round must not contribute to the first-pass missing count either.
+	if missing := traceNumber(t, gate["missing_count"]); missing != 0 {
+		t.Fatalf("first-pass stance_gate.missing_count = %v, want 0", missing)
+	}
 }
 
-// TestSearchTraceRecordsPreprobeReuse runs Clarify first so Search reuses the
-// cached pre-probe: the reuse must appear as its own raw_retrieval query with
-// skipped_by_preprobe, and the matching planned query must not be dispatched
-// twice.
-func TestSearchTraceRecordsPreprobeReuse(t *testing.T) {
+// TestSearchPlannerFirstQueryIsDispatched pins the v0.6 no-preprobe contract:
+// Clarify does not spend a Zhihu call, so Search executes every planned query
+// (including the first angle) instead of treating it as already probed.
+func TestSearchPlannerFirstQueryIsDispatched(t *testing.T) {
 	const decisionText = "预算4000，租房养猫，想买一台带基站的扫地机器人"
 	cache := newFakeCache()
 	llm := newFakeLLM(t, nil)
@@ -468,9 +547,8 @@ func TestSearchTraceRecordsPreprobeReuse(t *testing.T) {
 	if _, err := svc.Clarify(context.Background(), testDecision(decisionText), ""); err != nil {
 		t.Fatalf("Clarify: %v", err)
 	}
-	callsAfterClarify := zhihuFake.callCount()
-	if callsAfterClarify == 0 {
-		t.Fatalf("Clarify did not run the pre-probe")
+	if callsAfterClarify := zhihuFake.callCount(); callsAfterClarify != 0 {
+		t.Fatalf("Clarify zhihu calls = %d, want 0 (no pre-probe)", callsAfterClarify)
 	}
 
 	recorder := trace.New(trace.EndpointSearch, "dec-1", true, t.TempDir())
@@ -479,13 +557,12 @@ func TestSearchTraceRecordsPreprobeReuse(t *testing.T) {
 		t.Fatalf("Search: %v", err)
 	}
 	if len(result.Evidence) == 0 {
-		t.Fatalf("pre-probe reuse produced no evidence")
+		t.Fatalf("search produced no evidence")
 	}
-	// Only the remaining planned queries dispatch: 3 planned minus the reused
-	// angle, plus one global query.
-	wantCalls := callsAfterClarify + 2 + 1
+	// All 3 planned queries plus the one global query dispatch for real.
+	wantCalls := 3 + 1
 	if got := zhihuFake.callCount(); got != wantCalls {
-		t.Fatalf("zhihu calls = %d, want %d (pre-probe angle must not be repeated)", got, wantCalls)
+		t.Fatalf("zhihu calls = %d, want %d (all planned queries dispatched)", got, wantCalls)
 	}
 
 	planner := traceSectionObject(t, recorder, "planner")
@@ -494,8 +571,11 @@ func TestSearchTraceRecordsPreprobeReuse(t *testing.T) {
 		t.Fatalf("dispatched_queries = %d, want 3 planned + 1 global", len(dispatched))
 	}
 	first := dispatched[0].(map[string]any)
-	if !first["skipped_by_preprobe"].(bool) || first["dispatched"].(bool) {
-		t.Fatalf("first planned query = %v, want skipped_by_preprobe", first)
+	if first["dispatched"] != true {
+		t.Fatalf("first planned query = %v, want dispatched", first)
+	}
+	if skipped, ok := first["skipped_by_preprobe"].(bool); ok && skipped {
+		t.Fatalf("first planned query = %v, must not be skipped by a pre-probe", first)
 	}
 	if source := traceString(t, first["source"]); source != "zhihu" {
 		t.Fatalf("first planned query source = %q", source)
@@ -503,21 +583,16 @@ func TestSearchTraceRecordsPreprobeReuse(t *testing.T) {
 
 	raw := traceSectionArray(t, recorder, "raw_retrieval")
 	if len(raw) != 4 {
-		t.Fatalf("raw_retrieval = %d, want preprobe + 2 zhihu + 1 global", len(raw))
+		t.Fatalf("raw_retrieval = %d, want 3 zhihu + 1 global", len(raw))
 	}
-	preprobe := raw[0].(map[string]any)
-	if source := traceString(t, preprobe["source"]); source != "preprobe" {
-		t.Fatalf("raw_retrieval[0].source = %q, want preprobe", source)
-	}
-	if !preprobe["skipped_by_preprobe"].(bool) {
-		t.Fatalf("preprobe entry missing skipped_by_preprobe")
-	}
-	if count := traceNumber(t, preprobe["count"]); count == 0 || count != float64(len(preprobe["items"].([]any))) {
-		t.Fatalf("preprobe count = %v, items = %d", count, len(preprobe["items"].([]any)))
+	for _, entry := range raw {
+		if source := traceString(t, entry.(map[string]any)["source"]); source == "preprobe" {
+			t.Fatalf("raw_retrieval still contains a pre-probe entry: %v", entry)
+		}
 	}
 	cacheHits := traceSectionObject(t, recorder, "request")["cache_hits"].(map[string]any)
-	if !cacheHits["preprobe"].(bool) {
-		t.Fatalf("cache_hits = %v, want preprobe true", cacheHits)
+	if hit, ok := cacheHits["preprobe"].(bool); ok && hit {
+		t.Fatalf("cache_hits = %v, want preprobe false", cacheHits)
 	}
 }
 
@@ -663,10 +738,10 @@ func TestSearchTraceSectionsPresentWhenNothingRan(t *testing.T) {
 		t.Fatalf("atomic_pool = %+v, want empty", pool)
 	}
 	gate := traceSectionObject(t, recorder, "stance_gate")
-	traceRequireKeys(t, gate, "stance_gate", "elapsed_ms", "error", "stats", "kept_by_source", "judgments")
-	traceRequireKeys(t, gate["stats"].(map[string]any), "stance_gate.stats", "judged", "regret", "negative", "rejected")
-	if len(gate["judgments"].([]any)) != 0 {
-		t.Fatalf("stance_gate.judgments = %v, want []", gate["judgments"])
+	traceRequireKeys(t, gate, "stance_gate", "elapsed_ms", "error", "stats", "missing_count", "kept_by_source", "batches", "judgments")
+	traceRequireKeys(t, gate["stats"].(map[string]any), "stance_gate.stats", "batches", "judged", "picked", "regret", "negative", "rejected", "missing_count")
+	if len(gate["judgments"].([]any)) != 0 || len(gate["batches"].([]any)) != 0 {
+		t.Fatalf("stance_gate = %+v, want empty judgments and batches", gate)
 	}
 	generator := traceSectionObject(t, recorder, "generator")
 	traceRequireKeys(t, generator, "generator", "elapsed_ms", "used_fallback", "error", "raw_points", "raw_summary")

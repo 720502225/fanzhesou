@@ -205,16 +205,24 @@ func zeroSection(endpoint, section string) any {
 				"sentences":               []any{},
 			}
 		case "stance_gate":
+			// v0.6: the gate judges in bounded batches, so the section carries the
+			// per-call breakdown and the number of sentences that never got a
+			// judgment. missing_count must be 0 on a healthy run.
 			return map[string]any{
 				"elapsed_ms": 0,
 				"error":      "",
 				"stats": map[string]any{
-					"judged":   0,
-					"regret":   0,
-					"negative": 0,
-					"rejected": 0,
+					"batches":       0,
+					"judged":        0,
+					"picked":        0,
+					"regret":        0,
+					"negative":      0,
+					"rejected":      0,
+					"missing_count": 0,
 				},
+				"missing_count":  0,
 				"kept_by_source": map[string]any{},
+				"batches":        []any{},
 				"judgments":      []any{},
 			}
 		case "generator":

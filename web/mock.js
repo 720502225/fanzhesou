@@ -53,7 +53,8 @@ const SEED_CARDS = [
       '这条原话只保留评论区内容。原回答带品牌合作标注，正文按规则不作为引用。\n\n评论区高赞：「基站清洗盘两个月没刷，打开的时候已经发霉了，味道比拖布还重。」\n\n下面还有人跟帖：把清洗盘拆下来才发现卡扣里全是灰泥，所谓自清洁只是把脏东西集中到一个地方，还是要人去倒、去刷。',
     summary: '原回答是品牌合作内容，正文被排除；评论区里的真实使用反馈被保留下来。',
     author: '评论区',
-    votes: 1203,
+    // v0.6 search-layer rule: comment candidates carry no inherited upvote count.
+    votes: 0,
     year: 2024,
     created_at: '2024-11-02T20:30:00+08:00',
     old_warning: false,
@@ -99,7 +100,7 @@ const SEED_COMPARE_CARDS = [
     source_type: 'zhihu', source_kind: 'zhihu_argument',
     quote: '更新完驱动直接黑屏，重装两次才好，光追一开帧数掉得厉害。',
     content_text: '更新完驱动直接黑屏，重装两次才好，光追一开帧数掉得厉害。后来干脆把光追关了。',
-    summary: 'A 卡驱动和光追是真实使用代价。', author: '真实用户', votes: 520, year: 2026,
+    summary: 'A 卡驱动和光追的折腾是真实存在的。', author: '真实用户', votes: 520, year: 2026,
     created_at: '2026-03-01T10:00:00+08:00', old_warning: false, comments: ['同款，驱动回退才稳定。'],
   },
   {
@@ -746,6 +747,12 @@ function clonePoints(points) {
   return points.map((point) => ({ ...point, citations: [...point.citations], evidence_ids: [...point.evidence_ids] }));
 }
 
+/* v0.6: `?summary=0` omits every summary field to exercise the old-payload
+   fallback path (top card built from the first accepted regret point). */
+function mockSummary(text) {
+  return MOCK_PARAMS.get('summary') === '0' ? '' : text;
+}
+
 function buildSearchPayload(options = {}) {
   if (options.empty) {
     return {
@@ -762,11 +769,21 @@ function buildSearchPayload(options = {}) {
       cards: SEED_NAS_CARDS.map((card) => ({ ...card, highlight_quote: card.quote, comments: [...card.comments] })),
       regret: clonePoints(SEED_NAS_REGRET),
       optionRegrets: [
-        { option: { label: '自建 NAS', expanded: '自己买硬盘和主机（硬件）' }, regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '自建 NAS')), card_ns: [1, 2] },
-        { option: { label: '网盘会员', expanded: '每年订阅云盘（软件）' }, regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '网盘会员')), card_ns: [3, 4] },
+        {
+          option: { label: '自建 NAS', expanded: '自己买硬盘和主机（硬件）' },
+          summary: mockSummary('选自建 NAS 最可能后悔硬盘电费、坏盘恢复和长期维护；省下的订阅费可能抵不过折腾。'),
+          regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '自建 NAS')),
+          card_ns: [1, 2],
+        },
+        {
+          option: { label: '网盘会员', expanded: '每年订阅云盘（软件）' },
+          summary: mockSummary('选网盘会员最可能后悔限速、涨价和审核风险；资料越存越多，越难搬走。'),
+          regret_points: clonePoints(SEED_NAS_REGRET.filter((point) => point.option === '网盘会员')),
+          card_ns: [3, 4],
+        },
       ],
       plan: { ...SEED_NAS_PLAN, options: [...SEED_NAS_PLAN.options], queries: [...SEED_NAS_PLAN.queries], exclude_noise: [...SEED_NAS_PLAN.exclude_noise] },
-      summary: '选自建 NAS 最可能后悔硬盘电费和坏盘恢复；选网盘会员最可能后悔限速涨价和审核。',
+      summary: mockSummary('选自建 NAS 最可能后悔硬盘电费和坏盘恢复；选网盘会员最可能后悔限速涨价和审核。'),
     };
   }
   if (isGpuCompareText(text)) {
@@ -774,11 +791,21 @@ function buildSearchPayload(options = {}) {
       cards: SEED_COMPARE_CARDS.map((card) => ({ ...card, highlight_quote: card.quote, comments: [...card.comments] })),
       regret: clonePoints(SEED_COMPARE_REGRET),
       optionRegrets: [
-        { option: { label: 'A卡', expanded: 'AMD Radeon 显卡' }, regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'A卡')), card_ns: [1, 2] },
-        { option: { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' }, regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'N卡')), card_ns: [3, 4] },
+        {
+          option: { label: 'A卡', expanded: 'AMD Radeon 显卡' },
+          summary: mockSummary('选 A 卡最可能后悔驱动与光追设置折腾；同价位做工和二手保值也要自己扛。'),
+          regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'A卡')),
+          card_ns: [1, 2],
+        },
+        {
+          option: { label: 'N卡', expanded: '英伟达 NVIDIA RTX 显卡' },
+          summary: mockSummary('选 N 卡最可能后悔同价位显存偏小；12VHPWR 供电接口要反复确认。'),
+          regret_points: clonePoints(SEED_COMPARE_REGRET.filter((point) => point.option === 'N卡')),
+          card_ns: [3, 4],
+        },
       ],
       plan: { ...SEED_COMPARE_PLAN, options: [...SEED_COMPARE_PLAN.options], queries: [...SEED_COMPARE_PLAN.queries], exclude_noise: [...SEED_COMPARE_PLAN.exclude_noise] },
-      summary: '选 A 卡最可能后悔驱动和光追折腾；选 N 卡最可能后悔同价位显存小和供电接口。',
+      summary: mockSummary('选 A 卡最可能后悔驱动和光追折腾；选 N 卡最可能后悔同价位显存小和供电接口。'),
     };
   }
   const mostlyAvoided = Boolean(options.mostlyAvoided);
@@ -804,9 +831,11 @@ function buildSearchPayload(options = {}) {
     regret,
     optionRegrets: [],
     plan: { decision_mode: 'buy_or_not', core_entity: '扫地机器人', options: [] },
-    summary: mostlyAvoided
-      ? '建议谨慎购买，这些风险不小，别急着下单。'
-      : '按你给的条件，清理和耗材是主要代价；已把按你条件可避开的项折叠。',
+    summary: mockSummary(
+      mostlyAvoided
+        ? '猫毛缠主刷和耗材开销仍是主要后悔点；其余常见坑按你的条件已折叠。'
+        : '按你给的条件，猫毛缠主刷、边角补扫和耗材开销是主要后悔点；能避开的坑已折叠。',
+    ),
   };
 }
 
@@ -1197,6 +1226,40 @@ function headerValue(headers, name) {
 
 async function handleMockFetch(input, init = {}) {
   const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+  const method = String((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
+
+  /* v0.6: /healthz drives the optional OAuth slot in the welcome dialog. */
+  if (url.pathname === '/healthz') {
+    if (url.origin !== window.location.origin) {
+      throw new TypeError('Mock mode blocks external network requests.');
+    }
+    window.__FZS_MOCK__.requestLog.push({
+      method,
+      path: '/healthz',
+      at: Date.now(),
+      hasKeyHeader: false,
+      keyInBody: false,
+      keyInUrl: false,
+      bodyKeys: [],
+    });
+    return jsonResponse(
+      200,
+      {
+        ok: true,
+        service: 'fanzhesou-mock',
+        version: '0.6.0-mock',
+        storage: 'mock',
+        cache: 'mock',
+        engine: 'mock',
+        oauth_enabled: Boolean(store.auth.oauthEnabled),
+        zhihu_configured: true,
+        deepseek_server_key: false,
+      },
+      40,
+      init.signal,
+    );
+  }
+
   if (!url.pathname.startsWith('/api/v1/')) {
     if (url.origin === window.location.origin) {
       return realFetch(input, init);
@@ -1204,7 +1267,6 @@ async function handleMockFetch(input, init = {}) {
     throw new TypeError('Mock mode blocks external network requests.');
   }
 
-  const method = String((init && init.method) || (input instanceof Request ? input.method : 'GET')).toUpperCase();
   const headers = new Headers(
     (init && init.headers) || (input instanceof Request ? input.headers : undefined),
   );
@@ -1286,7 +1348,12 @@ async function handleMockFetch(input, init = {}) {
 
   if (path === '/api/v1/auth/zhihu/login' && method === 'GET') {
     if (!store.auth.oauthEnabled) {
-      return jsonResponse(404, { code: 'oauth_disabled', message: '演示模式未启用 OAuth。' }, 80, init.signal);
+      return jsonResponse(
+        200,
+        { oauth_enabled: false, message: '知乎登录未配置，匿名也可以完整使用。' },
+        80,
+        init.signal,
+      );
     }
     store.auth.loggedIn = true;
     saveStore();
@@ -1516,10 +1583,13 @@ async function handleMockFetch(input, init = {}) {
 
 window.__FZS_MOCK__ = {
   enabled: true,
-  version: 'fzs-mock-0.5',
+  version: 'fzs-mock-0.6',
   requestLog: [],
   getQuota() {
     return { ...store.quota };
+  },
+  getOauthEnabled() {
+    return Boolean(store.auth.oauthEnabled);
   },
   getMode() {
     return store.quota.remaining;
@@ -1529,7 +1599,7 @@ window.__FZS_MOCK__ = {
 window.fetch = async function mockFetch(input, init = {}) {
   const target = input instanceof Request ? input.url : String(input);
   const parsed = new URL(target, window.location.href);
-  if (!parsed.pathname.startsWith('/api/v1/')) {
+  if (!parsed.pathname.startsWith('/api/v1/') && parsed.pathname !== '/healthz') {
     return realFetch(input, init);
   }
   return handleMockFetch(input, init);

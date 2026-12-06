@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +13,16 @@ import (
 	"fanzhesou/internal/model"
 	"fanzhesou/internal/search"
 	"fanzhesou/internal/verify"
+)
+
+const (
+	// Summary copy is never narrowed to a source quote: the model writes it and
+	// the deterministic gate either accepts it or replaces it with the fallback.
+	maxSearchSummaryRunes = 600
+	maxOptionSummaryRunes = 220
+	// v0.6 keeps the visible result to 3-6 cards. The plan's compare budget is 8
+	// for legacy builds, so finalizeBuild applies the tighter product contract.
+	maxFinalCards = 6
 )
 
 const verifierSystemPrompt = `你是“反着搜”的语义核验器。你只判断“结论”是否真的被“原文句”支撑，不重写结论、不补充新事实。
@@ -49,6 +60,12 @@ type verifierCheck struct {
 type level1Result struct {
 	Points []generatedPoint
 	Stats  model.VerificationStats
+	// Summary is the model's top summary. It is carried through level 1 and the
+	// semantic verifier without narrowing/rewriting; finalizeBuild runs the one
+	// deterministic summary gate against the final card numbers.
+	Summary string
+	// OptionSummaries holds the compare-mode 1-2 sentence summary per plan label.
+	OptionSummaries map[string]string
 }
 
 // level1Rejection is one claim the deterministic level-1 gate removed. It is
@@ -80,7 +97,9 @@ func level1FilterObserved(
 		validOptions[label] = true
 	}
 	out := level1Result{
-		Points: make([]generatedPoint, 0, len(payload.Points)),
+		Points:          make([]generatedPoint, 0, len(payload.Points)),
+		Summary:         clampText(payload.Summary, maxSearchSummaryRunes),
+		OptionSummaries: normalizeOptionSummaries(payload.OptionSummaries, plan),
 	}
 	report := func(point generatedPoint, position int, reason string) {
 		if observe == nil {
@@ -147,6 +166,47 @@ func level1FilterObserved(
 	out, droppedPoints := applyDeterministicGroundingObserved(out, index, report)
 	out.Stats.Level1Rejected += droppedPoints
 	return dedupeGeneratedObserved(out, report)
+}
+
+// normalizeOptionSummaries keys the model's per-option summary map by the plan's
+// short label (so an expanded label still lands on the right option) and bounds
+// each value. Unknown keys are dropped: they can never invent a compare side.
+func normalizeOptionSummaries(in map[string]string, plan QueryPlan) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for rawKey, rawValue := range in {
+		key := strings.TrimSpace(rawKey)
+		if plan.isCompare() {
+			key = normalizeOptionLabel(plan, key)
+		}
+		if key == "" {
+			continue
+		}
+		value := clampText(rawValue, maxOptionSummaryRunes)
+		if value == "" {
+			continue
+		}
+		out[key] = value
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// cloneOptionSummaries keeps the level-1/verified summary map independent from
+// later point filtering. The verifier never edits these values.
+func cloneOptionSummaries(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for key, value := range in {
+		out[key] = value
+	}
+	return out
 }
 
 // level1TextRejection names the copy/shape failure that rejects a claim, or "".
@@ -623,7 +683,15 @@ func (s *Service) verifyClaims(
 		level1.Stats.Unsupported += droppedPoints
 		return level1, gapQueries, calls, nil
 	}
-	out := level1Result{Stats: level1.Stats}
+	out := level1Result{
+		Stats: level1.Stats,
+		// The semantic verifier only judges point claims. The top/per-option
+		// summaries pass through unchanged: it must never narrow them back to a
+		// source quote. The deterministic gate in finalizeBuild is the only
+		// place that may reject them (empty/slop/quote/template/citations).
+		Summary:         level1.Summary,
+		OptionSummaries: cloneOptionSummaries(level1.OptionSummaries),
+	}
 	for _, point := range level1.Points {
 		if strings.Contains(strings.ToLower(point.ID), "fill") {
 			// These are conservative, exact-sentence fillers added by Go from the
@@ -991,6 +1059,9 @@ func finalizeBuild(
 	accepted, groundDroppedPoints := applyDeterministicGrounding(accepted, index)
 	stats.DroppedPoints += groundDroppedPoints
 	maxCards := plan.maxCards()
+	if maxCards > maxFinalCards {
+		maxCards = maxFinalCards
+	}
 	cardOrder := make([]string, 0, maxCards)
 	cardSet := map[string]bool{}
 	// include returns the IDs that actually became cards. Callers must store the
@@ -1121,7 +1192,10 @@ func finalizeBuild(
 			CardNs:       optionCardNs(cards, option.Label),
 		})
 	}
-	summary := buildSearchSummary(plan, finalPoints, optionRegrets)
+	summary, optionSummaries := resolveFinalSummaries(plan, accepted, cards, finalPoints, optionRegrets)
+	for index := range optionRegrets {
+		optionRegrets[index].Summary = optionSummaries[optionRegrets[index].Option.Label]
+	}
 	return cards, finalPoints, optionRegrets, summary, stats
 }
 
@@ -1172,36 +1246,259 @@ func optionCardNs(cards []model.EvidenceCard, option string) []int {
 	return out
 }
 
-func buildSearchSummary(plan QueryPlan, points []model.RegretPoint, options []model.OptionRegret) string {
-	hit, avoided, uncertain := 0, 0, 0
-	for _, point := range points {
-		switch point.UserMatch {
-		case "hit":
-			hit++
-		case "avoided":
-			avoided++
+// resolveFinalSummaries is the deterministic v0.6 summary gate. It accepts the
+// model's top and per-option summaries only when they pass the checks in
+// validateFinalSummary; otherwise it builds fallback copy from distinct point
+// titles. No LLM runs here and a valid summary is never narrowed to a quote.
+func resolveFinalSummaries(
+	plan QueryPlan,
+	accepted level1Result,
+	cards []model.EvidenceCard,
+	points []model.RegretPoint,
+	optionRegrets []model.OptionRegret,
+) (string, map[string]string) {
+	firstQuote := ""
+	if len(cards) > 0 {
+		firstQuote = cards[0].Quote
+	}
+	top := ""
+	if text, ok := validateFinalSummary(accepted.Summary, cards, firstQuote, maxSearchSummaryRunes); ok {
+		top = text
+	}
+	byOption := make(map[string]string, len(optionRegrets))
+	if !plan.isCompare() {
+		if top == "" {
+			top = buildBuySummaryFallback(points, firstQuote)
+		}
+		return top, byOption
+	}
+	seen := make(map[string]string, len(optionRegrets))
+	for _, option := range optionRegrets {
+		planOption := planOptionByLabel(plan, option.Option.Label)
+		text, ok := validateFinalSummary(accepted.OptionSummaries[option.Option.Label], cards, firstQuote, maxOptionSummaryRunes)
+		if !ok {
+			text = buildOptionSummaryFallback(planOption, option.RegretPoints, firstQuote)
+		}
+		// Two options must never render the same paragraph. The fallback names
+		// the option and its own point titles, so it is distinct by construction.
+		normalized := normalizeSummaryText(text)
+		if other, exists := seen[normalized]; exists && other != option.Option.Label {
+			text = buildOptionSummaryFallback(planOption, option.RegretPoints, firstQuote)
+			normalized = normalizeSummaryText(text)
+		}
+		seen[normalized] = option.Option.Label
+		byOption[option.Option.Label] = text
+	}
+	if top == "" {
+		top = buildCompareSummaryFallback(plan, points, firstQuote)
+	}
+	return top, byOption
+}
+
+var (
+	// The exact v0.5 compare template that must never be shipped again.
+	oldCompareSummaryTemplateRE = regexp.MustCompile(`选\s*[^。；\n]{0,24}最可能后悔\s*[：:]`)
+	// The exact v0.5 buy template.
+	oldBuySummaryTemplateRE = regexp.MustCompile(`和你的条件最贴合的后悔点\s*[：:]`)
+)
+
+// validateFinalSummary gates one model-written summary. It rejects (and the
+// caller replaces) only the deterministic failures v0.6 names: empty copy, AI
+// slop, the old templates, the generic "使用代价" phrase, citations outside the
+// card set, and a verbatim repeat of card 1's quote. A clean summary is returned
+// unchanged (only whitespace-clamped), never narrowed to a source quote.
+func validateFinalSummary(raw string, cards []model.EvidenceCard, firstQuote string, maxRunes int) (string, bool) {
+	text := clampText(raw, maxRunes)
+	if text == "" || countHan(text) < 4 {
+		return "", false
+	}
+	if verify.ContainsAISlop(text) {
+		return "", false
+	}
+	if oldCompareSummaryTemplateRE.MatchString(text) || oldBuySummaryTemplateRE.MatchString(text) {
+		return "", false
+	}
+	if strings.Contains(text, "使用代价") {
+		return "", false
+	}
+	if strings.HasPrefix(text, "以下结论直接来自原子句池") {
+		// deterministicGeneration's placeholder is not a synthesized summary.
+		return "", false
+	}
+	if len(verify.InvalidCitations(text, len(cards))) > 0 {
+		return "", false
+	}
+	normalized := normalizeSummaryText(text)
+	quote := normalizeSummaryText(firstQuote)
+	if quote != "" && (normalized == quote || strings.Contains(normalized, quote)) {
+		return "", false
+	}
+	return text, true
+}
+
+// normalizeSummaryText strips citations, whitespace and punctuation so a quote
+// comparison is not defeated by a copied sentence with different spacing or
+// trailing [n] markers.
+func normalizeSummaryText(value string) string {
+	value = citationLikeRE.ReplaceAllString(value, "")
+	var b strings.Builder
+	for _, r := range value {
+		switch {
+		case unicode.IsSpace(r), unicode.IsPunct(r), unicode.IsSymbol(r):
+			continue
 		default:
-			uncertain++
+			b.WriteRune(unicode.ToLower(r))
 		}
 	}
-	if len(points) > 0 && avoided >= 2 && avoided > hit+uncertain {
+	return b.String()
+}
+
+// buildSearchSummary is the deterministic fallback only. finalizeBuild resolves
+// the model summary first and calls the fallback builders directly only when it
+// is missing/rejected, so this function can never overwrite a good model
+// summary. It keeps the pre-v0.6 signature for package-level compatibility and
+// always lists distinct point titles per option; it never emits the old
+// "选A卡最可能后悔：使用代价" template.
+func buildSearchSummary(plan QueryPlan, points []model.RegretPoint, options []model.OptionRegret) string {
+	if !plan.isCompare() {
+		return buildBuySummaryFallback(points, "")
+	}
+	parts := make([]string, 0, len(options))
+	for _, option := range options {
+		titles := summaryTitlesForPoints(option.RegretPoints, "", nil)
+		if len(titles) == 0 {
+			continue
+		}
+		parts = append(parts, option.Option.Label+"："+strings.Join(titles, "、"))
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, "；") + "。"
+	}
+	if len(points) == 0 {
+		return emptySummaryFallback
+	}
+	labels := plan.optionLabels()
+	if len(labels) == 0 {
+		return emptySummaryFallback
+	}
+	return strings.Join(labels, "、") + "两侧的后悔点见下方原句，不拿空话凑数。"
+}
+
+const emptySummaryFallback = "暂未找到能被逐句核验的真实后悔点，不编造结论。"
+
+func buildBuySummaryFallback(points []model.RegretPoint, firstQuote string) string {
+	active := summaryTitlesForPoints(points, firstQuote, func(point model.RegretPoint) bool {
+		return normalizeUserMatch(point.UserMatch) != "avoided"
+	})
+	avoided, total := 0, 0
+	for _, point := range points {
+		total++
+		if normalizeUserMatch(point.UserMatch) == "avoided" {
+			avoided++
+		}
+	}
+	if total == 0 {
+		return emptySummaryFallback
+	}
+	if avoided >= 2 && avoided > total-avoided {
+		if len(active) > 0 {
+			return "按你给的条件，几个高频翻车条件已经避开；还需要核对的是：" + strings.Join(active, "、") + "。先核对这几条再决定。"
+		}
+		if titles := summaryTitlesForPoints(points, firstQuote, nil); len(titles) > 0 {
+			return "按你给的条件，几个高频翻车条件已经避开：" + strings.Join(titles, "、") + "。先核对这几条再决定。"
+		}
 		return "按你给的条件，几个高频翻车条件基本已经避开；下面只保留还需要你核对的少数风险，不硬劝退。"
 	}
-	if plan.isCompare() {
-		parts := make([]string, 0, len(options))
-		for _, option := range options {
-			if len(option.RegretPoints) > 0 {
-				parts = append(parts, fmt.Sprintf("选%s最可能后悔：%s", option.Option.Label, option.RegretPoints[0].Title))
-			}
+	if len(active) == 0 {
+		return emptySummaryFallback
+	}
+	return "最可能后悔的是：" + strings.Join(active, "、") + "。先核对这几条再决定。"
+}
+
+func buildOptionSummaryFallback(option PlanOption, points []model.RegretPoint, firstQuote string) string {
+	titles := summaryTitlesForPoints(points, firstQuote, func(point model.RegretPoint) bool {
+		return option.Label == "" || point.Option == option.Label
+	})
+	if len(titles) == 0 {
+		if option.Label != "" {
+			return option.Label + "这一侧暂未找到足够具体的后悔点。"
 		}
-		if len(parts) > 0 {
-			return strings.Join(parts, "；") + "。"
+		return emptySummaryFallback
+	}
+	if option.Label != "" {
+		return option.Label + "这一侧最可能后悔的是：" + strings.Join(titles, "、") + "。"
+	}
+	return "最可能后悔的是：" + strings.Join(titles, "、") + "。"
+}
+
+func buildCompareSummaryFallback(plan QueryPlan, points []model.RegretPoint, firstQuote string) string {
+	parts := make([]string, 0, len(plan.Options))
+	for _, option := range plan.Options {
+		titles := summaryTitlesForPoints(points, firstQuote, func(point model.RegretPoint) bool {
+			return point.Option == option.Label
+		})
+		if len(titles) == 0 {
+			continue
+		}
+		parts = append(parts, option.Label+"："+strings.Join(titles, "、"))
+	}
+	if len(parts) == 0 {
+		if len(points) == 0 {
+			return emptySummaryFallback
+		}
+		labels := plan.optionLabels()
+		if len(labels) == 0 {
+			return emptySummaryFallback
+		}
+		return strings.Join(labels, "、") + "两侧的后悔点见下方原句，不拿空话凑数。"
+	}
+	return strings.Join(parts, "；") + "。"
+}
+
+// summaryTitlesForPoints returns distinct, non-generic point titles. Generic
+// placeholders ("使用代价" etc.) and any title that repeats card 1's quote are
+// skipped so the fallback never re-emits the copy the gate just rejected.
+func summaryTitlesForPoints(points []model.RegretPoint, firstQuote string, include func(model.RegretPoint) bool) []string {
+	quote := normalizeSummaryText(firstQuote)
+	seen := make(map[string]bool, len(points))
+	out := make([]string, 0, len(points))
+	for _, point := range points {
+		if include != nil && !include(point) {
+			continue
+		}
+		title := clampText(citationLikeRE.ReplaceAllString(point.Title, ""), 16)
+		if title == "" || isGenericPointTitle(title) || isGenericSummaryTitle(title) {
+			continue
+		}
+		normalized := normalizeSummaryText(title)
+		if normalized == "" || seen[normalized] {
+			continue
+		}
+		if quote != "" && (normalized == quote || strings.Contains(normalized, quote)) {
+			continue
+		}
+		seen[normalized] = true
+		out = append(out, title)
+	}
+	return out
+}
+
+func isGenericSummaryTitle(title string) bool {
+	switch strings.TrimSpace(title) {
+	case "使用代价", "另一个使用代价", "被反复提到的代价", "代价", "后悔点", "风险", "风险提示", "缺点", "总结", "结论", "分析", "注意事项":
+		return true
+	default:
+		return false
+	}
+}
+
+func planOptionByLabel(plan QueryPlan, label string) PlanOption {
+	for _, option := range plan.Options {
+		if option.Label == label {
+			return option
 		}
 	}
-	if len(points) > 0 {
-		return "和你的条件最贴合的后悔点：" + points[0].Title + "。"
-	}
-	return "暂未找到能被逐句核验的真实后悔点，不编造结论。"
+	return PlanOption{Label: label}
 }
 
 func cardFromAtomic(sentence search.AtomicSentence, now time.Time) model.EvidenceCard {

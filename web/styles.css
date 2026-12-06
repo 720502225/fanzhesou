@@ -2004,6 +2004,96 @@ mark.fzs-quote-flash {
 .account-summary strong { color: var(--text); font-family: var(--font-serif); font-size: 16px; }
 .account-summary .mono { font-size: 11px; }
 
+/* --------------------------------------------------------------------------
+   v0.6 first-visit welcome / account dialog (warm paper, centered)
+   -------------------------------------------------------------------------- */
+
+.welcome-chip-wide { display: inline; }
+.welcome-chip-narrow { display: none; }
+
+.welcome-dialog { width: min(516px, calc(100vw - 32px)); }
+.welcome-dialog:focus,
+.welcome-dialog:focus-visible { outline: none; }
+.welcome-form { padding: 22px 22px 20px; }
+.welcome-kicker {
+  color: var(--text-faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  line-height: 1.5;
+}
+.welcome-head .dialog-title { margin-top: 5px; }
+.welcome-copy { margin-top: 8px; color: var(--text-muted); font-size: 12.5px; line-height: 1.75; }
+
+.welcome-section {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--canvas);
+}
+.welcome-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.welcome-section-title {
+  font-family: var(--font-serif);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.welcome-section-note { color: var(--text-faint); font-size: 10.5px; line-height: 1.5; white-space: nowrap; }
+.welcome-oauth-slot { display: flex; flex-direction: column; gap: 7px; margin-top: 9px; }
+.welcome-oauth-btn {
+  width: 100%;
+  min-height: 42px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.45;
+}
+.welcome-oauth-note { color: var(--text-muted); font-size: 11.5px; line-height: 1.7; }
+.welcome-key-label { margin-top: 11px; }
+.welcome-section .field-hint { margin-top: 7px; }
+.welcome-section .field-hint code {
+  font-size: 10.5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
+}
+.welcome-key-save { width: 100%; margin-top: 10px; border-color: var(--border-strong); }
+.welcome-key-save:hover:not(:disabled) { border-color: var(--accent); }
+.welcome-key-save + .key-status { margin-top: 6px; }
+
+.welcome-free-wrap { margin-top: 18px; }
+.welcome-free {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 47px;
+  padding: 10px 14px;
+  border: 1px solid var(--accent-line);
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+}
+.welcome-free:hover { border-color: var(--accent); box-shadow: var(--shadow-soft); }
+.welcome-fine {
+  margin-top: 7px;
+  color: var(--text-faint);
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: center;
+}
+
 .toast-region {
   position: fixed;
   left: 50%;
@@ -2152,6 +2242,8 @@ mark.fzs-quote-flash {
 
 @media (max-width: 560px) {
   .brand-slash, .brand-en { display: none; }
+  .welcome-chip-wide { display: none; }
+  .welcome-chip-narrow { display: inline; }
   .quota-chip, .ghost-chip, .auth-chip { padding: 3px 8px; min-height: 27px; font-size: 10.5px; }
   .header-actions { gap: 4px; }
   .home-title { font-size: 28px; }

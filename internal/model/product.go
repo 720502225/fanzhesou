@@ -117,10 +117,14 @@ type DecisionOption struct {
 }
 
 // OptionRegret is the compare-mode display unit: one option's validated regret
-// points, cost panel and the 1-based card numbers it references.
+// points, the model-written 1-2 sentence summary for this option, and the
+// 1-based card numbers it references.
 type OptionRegret struct {
 	Option       DecisionOption `json:"option"`
 	RegretPoints []RegretPoint  `json:"regret_points"`
+	// Summary is the per-option top summary (v0.6). It is omitted from archives
+	// written before v0.6, so every old row still decodes unchanged.
+	Summary string `json:"summary,omitempty"`
 	// RegretCost is kept only for decoding legacy archives. v0.5 no longer
 	// serializes or renders the 反悔代价 board.
 	RegretCost ExitCost `json:"-"`

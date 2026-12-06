@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 /**
- * FanZheSou v0.5 mock-mode browser smoke test.
+ * FanZheSou v0.6 mock-mode browser smoke test.
  *
  * - Starts a local static server for web/
  * - Uses the locally installed Playwright Chromium / Chrome
  * - Never calls the real backend or zhihu.com
  * - Writes screenshots to web/_evidence/
  *
- * v0.5 focus: no 反悔代价/证据 result sections, one clean top summary card per
- * option, quote-first original-quote cards with no line clamp, no suggestion
- * chips, and isolated future-self branches (default / exact compare labels).
+ * v0.6 focus: first-visit welcome/account modal (sessionStorage, optional OAuth
+ * slot driven by /healthz oauth_enabled, local-only DeepSeek key, free CTA), and
+ * top summary cards built from backend summaries instead of the first quote.
  *
  * Run: node web/tests/smoke.mjs
  * Optional env: PLAYWRIGHT_MODULE, CHROME_PATH, FZS_SMOKE_ONLY
@@ -32,6 +32,7 @@ const REVIEW_WORD_RE = /(深度体验|体验报告|首选|选购建议|选购推
 const MIN_CARDS = 3;
 const MAX_BUY_CARDS = 6;
 const MAX_COMPARE_CARDS = 8;
+const WELCOME_SEEN_KEY = 'fzs.welcome.seen.v1';
 
 function pass(label) {
   passed.push(label);
@@ -191,7 +192,14 @@ function attachDiagnostics(page, externalRequests) {
 }
 
 async function installBrowserStubs(context) {
-  await context.addInitScript(() => {
+  await context.addInitScript((welcomeSeenKey) => {
+    // Regular flows start past the first-visit welcome modal; its own test uses
+    // fresh contexts without this marker.
+    try {
+      sessionStorage.setItem(welcomeSeenKey, '1');
+    } catch {
+      /* sessionStorage unavailable */
+    }
     window.__sidecarCalls = [];
     window.__sidecarFocusCount = 0;
     window.__scrollCalls = [];
@@ -221,7 +229,7 @@ async function installBrowserStubs(context) {
       if (originalScroll) return originalScroll.call(this, options);
       return undefined;
     };
-  });
+  }, WELCOME_SEEN_KEY);
 }
 
 async function gotoHome(page) {
@@ -292,25 +300,29 @@ async function assertNoBannedResultWords(page, label) {
   const banned = await page.evaluate(() => {
     const root = document.querySelector('#view-root');
     return {
-      words: (root ? root.textContent : '').match(/反悔代价|退出成本|证据/g) || [],
+      words: (root ? root.textContent : '').match(/反悔代价|使用代价|退出成本|证据/g) || [],
       dataset: document.querySelectorAll('.dataset-strip, #dataset-slot, .dataset-cell, .dataset-value').length,
       cost: document.querySelectorAll('#exit-slot, .exit-grid, .exit-cell, .cost-group, .cost-group-title').length,
       summary: document.querySelectorAll('.risk-summary, .risk-summary-source').length,
     };
   });
-  check(banned.words.length === 0, `${label}: result page renders no 反悔代价/退出成本/证据 (${banned.words.join(',')})`);
+  check(banned.words.length === 0, `${label}: result page renders no 反悔代价/使用代价/退出成本/证据 (${banned.words.join(',')})`);
   check(banned.dataset === 0, `${label}: no 本站真实反馈 statistics strip remains`);
   check(banned.cost === 0, `${label}: no 反悔代价 cost section remains`);
   check(banned.summary === 0, `${label}: no model risk-summary block remains`);
 }
 
+/* v0.6 top cards: backend synthesis (search.summary / option_regrets[].summary)
+   when present, first accepted regret point only as the old-payload fallback.
+   A summary card must not be the first quote and must never say 使用代价. */
 async function assertTopSummary(page, label, expected) {
   const title = ((await page.locator('#top-regret-title').textContent()) || '').trim();
   check(title === '你最可能后悔的点', `${label}: top section is 你最可能后悔的点`);
   const count = await page.locator('.top-regret-card').count();
   check(count === expected.length, `${label}: exactly ${expected.length} clean top summary card(s) (${count})`);
-  const info = await page.evaluate(() =>
-    Array.from(document.querySelectorAll('.top-regret-card')).map((card) => {
+  const info = await page.evaluate(() => ({
+    quotes: Array.from(document.querySelectorAll('.card-quote')).map((quote) => (quote.textContent || '').trim()),
+    cards: Array.from(document.querySelectorAll('.top-regret-card')).map((card) => {
       const style = getComputedStyle(card);
       const rect = card.getBoundingClientRect();
       const textEl = card.querySelector('.top-regret-text');
@@ -327,35 +339,49 @@ async function assertTopSummary(page, label, expected) {
         left: Math.round(rect.left),
       };
     }),
-  );
-  check(info.every((card) => card.background === 'rgb(255, 255, 255)'), `${label}: summary cards are warm white`);
-  check(info.every((card) => card.divs === 0), `${label}: summary cards have no nested div stacks`);
+  }));
+  const { cards, quotes } = info;
+  check(cards.every((card) => card.background === 'rgb(255, 255, 255)'), `${label}: summary cards are warm white`);
+  check(cards.every((card) => card.divs === 0), `${label}: summary cards have no nested div stacks`);
   check(
-    info.every((card) => card.chips === 1),
-    `${label}: each summary keeps exactly one small [n] reference`,
+    cards.every((card) => Array.from(card.text).length <= 130),
+    `${label}: each summary is one concise synthesis (${cards.map((card) => card.text.length).join(',')})`,
   );
   check(
-    info.every((card) => Array.from(card.text).length <= 110),
-    `${label}: each summary is one concise sentence (${info.map((card) => card.text.length).join(',')})`,
+    cards.every((card) => !/反悔代价|使用代价|退出成本|证据/.test(card.text)),
+    `${label}: top summary text never uses banned cost words`,
+  );
+  check(
+    cards.every((card) => card.text !== quotes[0]),
+    `${label}: top summary text is not the first quote`,
+  );
+  check(
+    cards.every((card) => !quotes.includes(card.text)),
+    `${label}: top summary text is a synthesis, not any quote card`,
   );
   expected.forEach((exp, index) => {
-    const card = info[index];
+    const card = cards[index];
     if (!card) return;
     if (exp.label !== undefined) {
       check(card.label === exp.label, `${label}: summary card ${index + 1} label is ${exp.label} (${card.label})`);
     }
     check(
       card.text.includes(exp.includes),
-      `${label}: summary card ${index + 1} comes from the first accepted point (${card.text})`,
+      `${label}: summary card ${index + 1} carries the backend synthesis (${card.text})`,
     );
-    check(
-      card.citeN === String(exp.cite),
-      `${label}: summary card ${index + 1} references global quote [${exp.cite}] (${card.citeN})`,
-    );
+    if (exp.cite) {
+      check(card.chips === 1, `${label}: legacy fallback keeps one small [n] reference (${card.chips})`);
+      check(
+        card.citeN === String(exp.cite),
+        `${label}: legacy fallback references global quote [${exp.cite}] (${card.citeN})`,
+      );
+    } else {
+      check(card.chips === 0, `${label}: summary card does not fake a quote citation (${card.chips})`);
+    }
   });
   if (expected.length >= 2) {
     check(
-      info[0].top === info[1].top && info[0].left < info[1].left,
+      cards[0].top === cards[1].top && cards[0].left < cards[1].left,
       `${label}: compare summary cards sit side by side`,
     );
   }
@@ -555,7 +581,7 @@ async function runDesktop(browser, base) {
   check((await page.locator('.stage-item').count()) >= 4, 'search shows all four remaining stage entries');
   check((await page.locator('.stage-item[data-stage="dataset"]').count()) === 0, 'search progress has no dataset feedback stage');
   check((await page.locator('.stage-item.is-done').count()) >= 4, 'search stages show done states');
-  await assertTopSummary(page, '1440 search', [{ includes: '主刷', cite: 1 }]);
+  await assertTopSummary(page, '1440 search', [{ includes: '主刷' }]);
   check((await page.locator('.top-regret-label').count()) === 0, 'buy summary card has no option label stack');
   await assertQuoteCards(page, '1440 search');
   const desktopTitles = await page.locator('.card-title').allTextContents();
@@ -564,7 +590,7 @@ async function runDesktop(browser, base) {
     'external quote keeps its cleaned real title in the source row',
   );
   check(!desktopTitles.includes('外站用户的原话'), 'external title is never replaced by 外站用户的原话');
-  check((await page.locator('.cite-chip').count()) >= 1, 'top summary contains a clickable citation');
+  check((await page.locator('#top-regret-slot .cite-chip').count()) === 0, 'summary top card does not fake a quote citation');
   check((await page.locator('#stop-search').isHidden()), 'stop button hides after completion');
   await assertAvoidedFold(page, '1440 search');
   await assertNoHorizontalOverflow(page, '1440 search');
@@ -646,19 +672,51 @@ async function runDesktop(browser, base) {
   await delay(380);
   await screenshot(page, '04-split-reader-1440.png');
 
-  const citeChip = page.locator('#top-regret-slot .cite-chip').first();
-  const citeN = await citeChip.getAttribute('data-cite-n');
-  await citeChip.click();
+  // v0.6: the top card is a backend synthesis, so it carries no [n] chip. The
+  // quote cards themselves stay clickable (verified above).
+  check((await page.locator('#top-regret-slot .cite-chip').count()) === 0, 'summary top card has no [n] chip');
+  await page.locator('.evidence-card[data-card-n="1"] .card-title').click();
   await page.waitForFunction(
-    (n) => {
-      const count = document.querySelector('#reader-count');
-      return count && count.textContent.trim().startsWith(n + ' /');
-    },
-    citeN,
+    () => (document.querySelector('#reader-count') || {}).textContent?.trim().startsWith('1 /'),
+    null,
     { timeout: 5000 },
   );
-  check(citeN === '1', 'top summary cites the first original quote card');
+  check(
+    (await page.locator('#reader-count').textContent()).trim().startsWith('1 /'),
+    'quote cards still open the matching global quote',
+  );
   await page.locator('#reader-close').click();
+  await page.waitForFunction(
+    () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true',
+    null,
+    { timeout: 5000 },
+  );
+
+  // v0.6: zhihu_comment cards carry votes=0 (no inherited advertorial upvotes),
+  // so neither the card chip nor the reader metadata may claim "赞同 0".
+  const commentCard = page.locator('.evidence-card[data-card-n="2"]');
+  check((await commentCard.count()) === 1, 'comment-derived quote card is present');
+  const commentSource = ((await commentCard.locator('.card-source').textContent()) || '').replace(/\s+/g, ' ');
+  check(!commentSource.includes('赞同'), 'comment quote card shows no inherited vote count');
+  await commentCard.locator('.card-title').click();
+  await page.waitForFunction(
+    () => (document.querySelector('#reader-count') || {}).textContent?.trim().startsWith('2 /'),
+    null,
+    { timeout: 5000 },
+  );
+  const readerVotes = await page.evaluate(() => {
+    const rows = Array.from(document.querySelectorAll('#reader-body .reader-meta-grid > div'));
+    const row = rows.find((item) => ((item.querySelector('dt') || {}).textContent || '').trim() === '赞同');
+    return row ? ((row.querySelector('dd') || {}).textContent || '').trim() : null;
+  });
+  check(readerVotes === '未提供', `reader treats zero-vote comment cards as 未提供 (${readerVotes})`);
+  check(
+    !/赞同\s*0/.test((await page.locator('#reader-body').textContent()) || ''),
+    'reader never claims a zero-vote comment has 0 upvotes',
+  );
+  await delay(220);
+  await screenshot(page, '37-v06-reader-comment-votes-1440.png');
+  await page.click('#reader-close');
   await page.waitForFunction(
     () => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true',
     null,
@@ -792,8 +850,8 @@ async function runCompare(browser, base) {
   );
   await page.waitForSelector('#to-future', { timeout: 30000 });
   await assertTopSummary(page, 'compare search', [
-    { label: '选A卡', includes: '驱动', cite: 1 },
-    { label: '选N卡', includes: '显存', cite: 3 },
+    { label: '选A卡', includes: '驱动' },
+    { label: '选N卡', includes: '显存' },
   ]);
   const compareCardCount = await page.locator('.evidence-card:not(.is-skeleton)').count();
   check(
@@ -923,8 +981,8 @@ async function runBranches(browser, base) {
   );
   await page.waitForSelector('#to-future', { timeout: 30000 });
   await assertTopSummary(page, 'branch compare search', [
-    { label: '选自建 NAS', includes: '硬盘', cite: 1 },
-    { label: '选网盘会员', includes: '限速', cite: 3 },
+    { label: '选自建 NAS', includes: '硬盘' },
+    { label: '选网盘会员', includes: '限速' },
   ]);
   await assertQuoteCards(page, 'branch compare search', {
     max: MAX_COMPARE_CARDS,
@@ -1077,7 +1135,7 @@ async function runMobile(browser, base) {
 
   await fillClarify(page, '租房四十平，想买由利 X5，值得吗？');
   await submitClarifyAndWaitForSearch(page);
-  await assertTopSummary(page, '400 search', [{ includes: '主刷', cite: 1 }]);
+  await assertTopSummary(page, '400 search', [{ includes: '主刷' }]);
   await assertQuoteCards(page, '400 search');
   await assertNoSuggestionChips(page, '400 search');
   await assertNoHorizontalOverflow(page, '400 search');
@@ -1248,7 +1306,7 @@ async function runQuota402(browser, base) {
     { min: MIN_CARDS, max: MAX_BUY_CARDS },
     { timeout: 30000 },
   );
-  await assertTopSummary(page, '1440 BYOK search', [{ includes: '主刷', cite: 1 }]);
+  await assertTopSummary(page, '1440 BYOK search', [{ includes: '主刷' }]);
   await assertQuoteCards(page, '1440 BYOK search');
   check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'quota chip switches to BYOK');
   await screenshot(page, '13-byok-search-1440.png');
@@ -1371,7 +1429,7 @@ async function runMostlyAvoided(browser, base) {
   await page.waitForSelector('.pool-card', { timeout: 15000 });
   await fillClarify(page, '预算 4000，租房养猫，想买一台带基站的扫地机器人，值不值得？');
   await submitClarifyAndWaitForSearch(page);
-  await assertTopSummary(page, 'mostly-avoided search', [{ includes: '主刷', cite: 1 }]);
+  await assertTopSummary(page, 'mostly-avoided search', [{ includes: '主刷' }]);
   await assertQuoteCards(page, 'mostly-avoided search');
   const fold = page.locator('.avoided-fold').first();
   check((await fold.count()) === 1, 'mostly-avoided search renders the avoided fold');
@@ -1462,6 +1520,243 @@ async function runChatLimit(browser, base) {
   await context.close();
 }
 
+/* ---------------------------------------------------------------------------
+   v0.6 first-visit welcome modal / optional OAuth / local key / free CTA
+   ------------------------------------------------------------------------- */
+
+async function runWelcome(browser, base) {
+  // A. fresh session, OAuth disabled (mock default), free CTA, reopen, save key.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await page.goto(`${base}/?mock=1#/home`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#welcome-dialog[open]', { timeout: 15000 });
+  await page.waitForSelector('#welcome-oauth-slot button', { timeout: 10000 });
+  check(
+    await page.evaluate((key) => sessionStorage.getItem(key) === '1', WELCOME_SEEN_KEY),
+    'welcome marks itself seen once per browser session',
+  );
+
+  const modal = await page.evaluate(() => {
+    const dialog = document.querySelector('#welcome-dialog');
+    const rect = dialog.getBoundingClientRect();
+    const style = getComputedStyle(dialog);
+    return {
+      background: style.backgroundColor,
+      borderWidth: style.borderWidth,
+      borderColor: style.borderColor,
+      centerX: rect.left + rect.width / 2,
+      centerY: rect.top + rect.height / 2,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      sections: dialog.querySelectorAll('.welcome-section').length,
+    };
+  });
+  check(modal.background === 'rgb(255, 255, 255)', 'welcome dialog uses warm paper white');
+  check(
+    modal.borderWidth === '1px' && modal.borderColor === 'rgb(222, 220, 209)',
+    'welcome dialog keeps the 1px #DEDCD1 border',
+  );
+  check(
+    Math.abs(modal.centerX - modal.viewportWidth / 2) <= 2 &&
+      Math.abs(modal.centerY - modal.viewportHeight / 2) <= 2,
+    'welcome modal is centered in the viewport',
+  );
+  check(modal.sections === 2, 'welcome modal has the OAuth (A) and DeepSeek Key (B) sections');
+
+  check((await page.locator('#welcome-key-input').getAttribute('type')) === 'password', 'welcome key input is a password field');
+  check((await page.locator('#welcome-key-input').getAttribute('placeholder')) === 'sk-...', 'welcome key placeholder is sk-...');
+  check(
+    ((await page.locator('#welcome-key-save').textContent()) || '').trim() === '保存 Key（不限次数使用）',
+    'welcome key save copy is exact',
+  );
+  check(
+    ((await page.locator('#welcome-free').textContent()) || '').trim() === '暂不配置，先免费体验 2 次 →',
+    'welcome free CTA copy is exact',
+  );
+
+  const oauthDisabled = page.locator('#welcome-oauth-disabled');
+  check((await oauthDisabled.count()) === 1, 'OAuth false mode renders the neutral disabled button');
+  check(await oauthDisabled.isDisabled(), 'OAuth false mode button is disabled');
+  check(
+    ((await oauthDisabled.textContent()) || '').trim() === '知乎登录（待绑定赛事 AppID/Key 后自动启用）',
+    'OAuth false mode keeps the exact waiting-for-appid label',
+  );
+  check((await page.locator('#welcome-oauth-slot a').count()) === 0, 'OAuth false mode offers no dead login link');
+  const healthDisabled = await page.evaluate(async () => {
+    const response = await fetch('/healthz');
+    return { status: response.status, body: await response.json() };
+  });
+  check(
+    healthDisabled.status === 200 && healthDisabled.body.oauth_enabled === false,
+    '/healthz answers 200 with oauth_enabled=false (never a 500)',
+  );
+  await screenshot(page, '32-v06-welcome-1440.png');
+
+  await page.click('#welcome-free');
+  await page.waitForFunction(() => !document.querySelector('#welcome-dialog[open]'), null, { timeout: 5000 });
+  check((await page.locator('#welcome-dialog[open]').count()) === 0, 'free CTA closes the welcome modal');
+  await fillClarify(page, '想买扫地机器人，家里有猫，值不值得？');
+  check((await page.locator('#clarify-form').count()) === 1, 'home/clarify still works without a key after closing welcome');
+
+  await page.goto(`${base}/?mock=1#/home`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('#composer-input', { timeout: 15000 });
+  await delay(700);
+  check(
+    (await page.locator('#welcome-dialog[open]').count()) === 0,
+    'welcome does not reappear on reload inside the same session',
+  );
+  check(await page.locator('#welcome-button').isVisible(), 'topbar welcome/account entry stays visible');
+  await page.click('#welcome-button');
+  await page.waitForSelector('#welcome-dialog[open]', { timeout: 5000 });
+  check((await page.locator('#welcome-dialog[open]').count()) === 1, 'topbar button reopens the welcome modal');
+  await screenshot(page, '33-v06-welcome-reopen-1440.png');
+
+  await page.fill('#welcome-key-input', 'sk-mock-welcome-1234567890');
+  await page.click('#welcome-key-save');
+  await page.waitForFunction(() => !document.querySelector('#welcome-dialog[open]'), null, { timeout: 5000 });
+  check(
+    (await page.evaluate(() => localStorage.getItem('fzs.deepseekKey'))) === 'sk-mock-welcome-1234567890',
+    'welcome saves the DeepSeek key to localStorage',
+  );
+  check(
+    ((await page.locator('#key-button').textContent()) || '').includes('Key 已配置'),
+    'saving via welcome updates the topbar key button',
+  );
+  await page.waitForFunction(
+    () => (document.querySelector('#quota-chip') || {}).textContent?.includes('BYOK'),
+    null,
+    { timeout: 10000 },
+  );
+  check((await page.locator('#quota-chip').textContent()).includes('BYOK'), 'saved key switches the quota chip to BYOK');
+
+  await page.click('#welcome-button');
+  await page.waitForSelector('#welcome-dialog[open]', { timeout: 5000 });
+  check(
+    ((await page.locator('#welcome-key-status').textContent()) || '').includes('当前已保存'),
+    'reopened welcome shows the saved key state and allows editing',
+  );
+  check((await page.locator('#welcome-key-input').inputValue()) === '', 'welcome never prefills the key input');
+  await page.click('#welcome-free');
+  await page.waitForFunction(() => !document.querySelector('#welcome-dialog[open]'), null, { timeout: 5000 });
+  await waitForToastsToClear(page);
+  check(externalRequests.length === 0, 'welcome flow makes no external network requests');
+  await context.close();
+
+  // B. OAuth enabled mode comes from /healthz oauth_enabled=true.
+  const oauthContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const oauthPage = await oauthContext.newPage();
+  oauthPage.__base = base;
+  const oauthExternal = [];
+  attachDiagnostics(oauthPage, oauthExternal);
+  await oauthPage.goto(`${base}/?mock=1&oauth=1#/home`, { waitUntil: 'domcontentloaded' });
+  await oauthPage.waitForSelector('#welcome-dialog[open]', { timeout: 15000 });
+  await oauthPage.waitForSelector('#welcome-oauth-login', { timeout: 10000 });
+  const oauthLink = oauthPage.locator('#welcome-oauth-login');
+  check(((await oauthLink.textContent()) || '').trim() === '使用知乎账号登录', 'OAuth true mode shows the primary login button');
+  check((await oauthLink.getAttribute('href')) === '/api/v1/auth/zhihu/login', 'OAuth true mode links to /api/v1/auth/zhihu/login');
+  check(!(await oauthLink.isDisabled()), 'OAuth true mode link is usable');
+  const healthEnabled = await oauthPage.evaluate(async () => {
+    const response = await fetch('/healthz');
+    return { status: response.status, body: await response.json() };
+  });
+  check(
+    healthEnabled.status === 200 && healthEnabled.body.oauth_enabled === true,
+    '/healthz oauth_enabled=true drives the enabled login slot',
+  );
+  await screenshot(oauthPage, '34-v06-welcome-oauth-1440.png');
+  await oauthPage.click('#welcome-free');
+  await oauthPage.waitForFunction(() => !document.querySelector('#welcome-dialog[open]'), null, { timeout: 5000 });
+  check(oauthExternal.length === 0, 'OAuth welcome mode makes no external requests before login is clicked');
+  await oauthContext.close();
+
+  // C. Mobile layout: the modal fits a 400px viewport.
+  const mobileContext = await browser.newContext({
+    viewport: { width: 400, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    deviceScaleFactor: 1,
+  });
+  const mobilePage = await mobileContext.newPage();
+  mobilePage.__base = base;
+  const mobileExternal = [];
+  attachDiagnostics(mobilePage, mobileExternal);
+  await mobilePage.goto(`${base}/?mock=1#/home`, { waitUntil: 'domcontentloaded' });
+  await mobilePage.waitForSelector('#welcome-dialog[open]', { timeout: 15000 });
+  await assertNoHorizontalOverflow(mobilePage, '400 welcome modal');
+  const mobileModal = await mobilePage.evaluate(() => {
+    const dialog = document.querySelector('#welcome-dialog');
+    const rect = dialog.getBoundingClientRect();
+    return { width: rect.width, viewport: window.innerWidth, maxHeight: rect.height, viewportHeight: window.innerHeight };
+  });
+  check(
+    mobileModal.width <= mobileModal.viewport && mobileModal.maxHeight <= mobileModal.viewportHeight + 1,
+    `400 welcome modal fits the viewport (${Math.round(mobileModal.width)}×${Math.round(mobileModal.maxHeight)})`,
+  );
+  await screenshot(mobilePage, '35-v06-welcome-mobile-400.png');
+  await mobilePage.click('#welcome-free');
+  await mobilePage.waitForFunction(() => !document.querySelector('#welcome-dialog[open]'), null, { timeout: 5000 });
+  check(mobileExternal.length === 0, '400 welcome flow makes no external requests');
+  await mobileContext.close();
+}
+
+/* Old payloads (no search summary / option summaries) still fall back to the
+   first accepted regret point with its one [n] chip. */
+async function runLegacySummary(browser, base) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  await installBrowserStubs(context);
+  const page = await context.newPage();
+  page.__base = base;
+  const externalRequests = [];
+  attachDiagnostics(page, externalRequests);
+
+  await page.goto(`${base}/?mock=1&summary=0#/home`, { waitUntil: 'domcontentloaded' });
+  await page.waitForSelector('.pool-card', { timeout: 15000 });
+  await fillClarify(page, '想买由利 Yola X5 扫地机器人，家里有猫，值不值得？');
+  await submitClarifyAndWaitForSearch(page);
+  await assertTopSummary(page, 'legacy payload search', [{ includes: '主刷', cite: 1 }]);
+  const legacyPayload = await page.evaluate(() => {
+    const raw = sessionStorage.getItem('fzs.mock.server.v1');
+    if (!raw) return null;
+    const store = JSON.parse(raw);
+    const decision = store.decisions[store.decisions.length - 1];
+    return {
+      summary: decision.payload ? decision.payload.summary : null,
+      optionSummaries: decision.payload && Array.isArray(decision.payload.optionRegrets)
+        ? decision.payload.optionRegrets.map((option) => option.summary)
+        : [],
+    };
+  });
+  check(legacyPayload && legacyPayload.summary === '', 'legacy mock payload really omits the top summary');
+  check(
+    legacyPayload && legacyPayload.optionSummaries.every((summary) => !summary),
+    'legacy mock payload really omits option summaries',
+  );
+  const legacyChip = page.locator('#top-regret-slot .cite-chip').first();
+  check((await legacyChip.count()) === 1, 'legacy fallback keeps exactly one [n] chip');
+  await legacyChip.click();
+  await page.waitForFunction(
+    () => (document.querySelector('#reader-count') || {}).textContent?.trim().startsWith('1 /'),
+    null,
+    { timeout: 5000 },
+  );
+  check(true, 'legacy fallback [n] chip still opens the first quote');
+  await page.click('#reader-close');
+  await page.waitForFunction(() => document.querySelector('#reader')?.getAttribute('aria-hidden') === 'true', null, {
+    timeout: 5000,
+  });
+  await assertNoBannedResultWords(page, 'legacy payload search');
+  await assertNoHorizontalOverflow(page, 'legacy payload search');
+  await waitForToastsToClear(page);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await screenshot(page, '36-v06-legacy-summary-fallback-1440.png');
+  check(externalRequests.length === 0, 'legacy payload flow makes no external requests');
+  await context.close();
+}
+
 let server = null;
 let browser = null;
 
@@ -1485,12 +1780,14 @@ try {
   const base = `http://127.0.0.1:${server.address().port}`;
 
   console.log('');
-  console.log('FanZheSou v0.5 mock browser smoke');
+  console.log('FanZheSou v0.6 mock browser smoke');
   console.log('────────────────────────────');
   console.log('Base: ' + base);
   console.log('Chromium: ' + (executablePath || 'bundled'));
 
   const only = process.env.FZS_SMOKE_ONLY || '';
+  if (!only || only === 'welcome') await runWelcome(browser, base);
+  if (!only || only === 'legacy') await runLegacySummary(browser, base);
   if (!only || only === 'desktop') await runDesktop(browser, base);
   if (!only || only === 'compare') await runCompare(browser, base);
   if (!only || only === 'branches') await runBranches(browser, base);

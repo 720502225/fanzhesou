@@ -30,7 +30,7 @@ import (
 	"fanzhesou/internal/model"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	root := strings.TrimSpace(os.Getenv("FZS_ROOT"))

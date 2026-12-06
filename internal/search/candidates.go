@@ -84,8 +84,12 @@ func (o *CandidateObservation) addDrops(drops []CandidateDrop) {
 //     selection and review filter;
 //   - the prompt stays bounded: at most 9 Zhihu candidates then 3 global ones.
 //
-// Candidates are ordered by source (Zhihu first) and VoteUpCount so the k1..kn
-// IDs are stable for tests and for the AI selection contract.
+// Candidates are ordered by source family (Zhihu first), then by source type
+// within the family (native Answers, then Articles/专栏, then rescued comment
+// samples), then by VoteUpCount and Year, so the k1..kn IDs are stable for
+// tests and for the AI selection contract. A rescued comment candidate has no
+// vote count of its own and therefore never inherits the excluded review/ad
+// item's VoteUpCount.
 func BuildCandidates(items []SourceItem) []Candidate {
 	return BuildCandidatesObserved(items, nil)
 }
@@ -288,7 +292,7 @@ func candidateFromSource(item SourceItem, reviewReason string, stats *SplitStats
 		Option:       strings.TrimSpace(item.Option),
 		Title:        title,
 		URL:          strings.TrimSpace(item.URL),
-		ContentType:  strings.TrimSpace(item.ContentType),
+		ContentType:  strings.ToLower(strings.TrimSpace(item.ContentType)),
 		Comments:     comments,
 		Votes:        item.Votes,
 		Year:         item.Year,
@@ -310,6 +314,11 @@ func candidateFromSource(item SourceItem, reviewReason string, stats *SplitStats
 		base.SourceKind = "zhihu_comment"
 		base.Body = "" // review body is never answer evidence
 		base.Sentences = sentences
+		// The comment samples have no vote count of their own: the review/ad
+		// answer's VoteUpCount belongs to the excluded body, not to the rescued
+		// comment. Keeping it would both misreport the comment and let the
+		// advertorial outrank native answers inside the pool.
+		base.Votes = 0
 		return base, true
 	}
 	sentences := SplitNumberedWithStats(body, "S", stats)
@@ -344,9 +353,16 @@ func clampComments(comments []string) []string {
 	return out
 }
 
+// sortCandidates orders one source family. The primary key is the source type
+// (native Answer, then Article/专栏, then rescued comment), so a comment card
+// can never jump ahead of an answer just because the excluded advertorial had
+// more votes; votes and year only order candidates inside the same type.
 func sortCandidates(candidates []Candidate) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		left, right := candidates[i], candidates[j]
+		if leftRank, rightRank := candidateSourceRank(left), candidateSourceRank(right); leftRank != rightRank {
+			return leftRank < rightRank
+		}
 		if left.Votes != right.Votes {
 			return left.Votes > right.Votes
 		}

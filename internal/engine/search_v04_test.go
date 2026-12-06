@@ -184,7 +184,7 @@ func TestSearchBuyEndToEnd(t *testing.T) {
 		case strings.Contains(system, "检索规划器"):
 			return `{"decision_mode":"buy_or_not","core_entity":"扫地机器人","queries":["扫地机器人 基站 清洗 后悔","扫地机器人 养猫 缠毛 劝退","扫地机器人 吃灰 真实体验"],"global_query":"扫地机器人 后悔 吐槽 避雷 真实体验","exclude_noise":["测评","广告"],"clarify_focus":["谁清理基站","能否接上下水"]}`
 		case strings.Contains(system, "证据生成器"):
-			return `{"points":[{"id":"p1","option":"","title":"基站清洗比想象中脏","detail":"基站底槽积垢要蹲着刷 [1]。","evidence_ids":["P1_C1"],"support_reason":"原句描述了基站清洗。","user_match":"hit","match_reason":"你租房只能用水箱"},{"id":"p2","option":"","title":"滚刷缠毛","detail":"长毛猫的毛会缠滚刷 [2]。","evidence_ids":["P2_S1"],"support_reason":"原句描述了缠毛。","user_match":"hit","match_reason":"你家有长毛猫"},{"id":"p3","option":"","title":"用几次就吃灰","detail":"新鲜劲过了就不想开机 [3]。","evidence_ids":["P3_S1"],"support_reason":"原句描述了闲置。","user_match":"uncertain","match_reason":"你还没确认使用频率"}],"costs":[{"id":"c1","option":"","kind":"money","value":"耗材一年约六百元","evidence_ids":["P1_C1"],"support_reason":"原句提到耗材支出。","user_match":"hit","match_reason":"你租房养猫"},{"id":"c2","option":"","kind":"time","value":"基站清洗要花时间","evidence_ids":["P2_S1"],"support_reason":"原句提到清洗耗时。","user_match":"hit","match_reason":"你家的猫毛多"},{"id":"c3","option":"","kind":"effort","value":"要自己剪滚刷","evidence_ids":["P3_S1"],"support_reason":"原句提到维护。","user_match":"uncertain","match_reason":"还没确认"}],"summary":"最可能后悔的是基站清洗和缠毛。"}`
+			return buyGenerationJSON(user)
 		case strings.Contains(system, "语义核验器"):
 			return v04VerifierJSON(user)
 		default:
@@ -211,6 +211,41 @@ func TestSearchBuyEndToEnd(t *testing.T) {
 	if result.RegretPoints[0].UserMatch != "hit" || result.RegretPoints[2].UserMatch != "uncertain" {
 		t.Errorf("user_match lost: %+v", result.RegretPoints)
 	}
+}
+
+// buyGenerationJSON is the buy-mode fake generator reply. It cites the first
+// sentence of the first three distinct sources the engine actually put in the
+// prompt instead of hardcoding P-numbers: candidate ordering (native Answer,
+// then Article/专栏, then rescued comment) is owned by internal/search, so a
+// rescued comment can move from P1 to P8 without changing the end-to-end
+// contract this test pins (three grounded cards and points).
+func buyGenerationJSON(user string) string {
+	ids := make([]string, 0, 3)
+	seen := map[string]bool{}
+	for _, id := range uniquePattern(user, `P[0-9]+_[SC][0-9]+`, 24) {
+		source := id
+		if index := strings.Index(id, "_"); index > 0 {
+			source = id[:index]
+		}
+		if seen[source] {
+			continue
+		}
+		seen[source] = true
+		ids = append(ids, id)
+		if len(ids) == 3 {
+			break
+		}
+	}
+	if len(ids) < 3 {
+		return `{}`
+	}
+	points := []map[string]any{
+		{"id": "p1", "option": "", "title": "基站清洗比想象中脏", "detail": "基站底槽积垢要蹲着刷，水箱也不能一直不洗。", "evidence_ids": []string{ids[0]}, "support_reason": "原句描述了基站清洗。", "user_match": "hit", "match_reason": "你租房只能用水箱"},
+		{"id": "p2", "option": "", "title": "滚刷缠毛", "detail": "长毛猫的毛会缠在滚刷上，剪一次要花不少时间。", "evidence_ids": []string{ids[1]}, "support_reason": "原句描述了缠毛。", "user_match": "hit", "match_reason": "你家有长毛猫"},
+		{"id": "p3", "option": "", "title": "用几次就吃灰", "detail": "新鲜劲过了就不想开机，最后放在角落吃灰。", "evidence_ids": []string{ids[2]}, "support_reason": "原句描述了闲置。", "user_match": "uncertain", "match_reason": "你还没确认使用频率"},
+	}
+	data, _ := json.Marshal(map[string]any{"points": points, "summary": "最可能后悔的是基站清洗和缠毛。"})
+	return string(data)
 }
 
 func TestAtomicPoolAndMinimumCoveringSetKeepsSameSourceSentenceCards(t *testing.T) {
@@ -562,7 +597,7 @@ func TestSearchCacheKeySeparatesPlanQueries(t *testing.T) {
 	if keyA == keyB {
 		t.Fatal("cache key must change when the planned queries change")
 	}
-	if !strings.Contains(keyA, "engine:search:v10:") {
+	if !strings.Contains(keyA, "engine:search:v11:") {
 		t.Fatalf("cache key version not bumped: %q", keyA)
 	}
 }

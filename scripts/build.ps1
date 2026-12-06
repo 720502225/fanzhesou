@@ -1,11 +1,12 @@
-﻿<#
+<#
 .SYNOPSIS
   Build FanZheSou inside WSL: Windows exe (default) or Linux binary (cloud).
 
 .DESCRIPTION
   PowerShell 5.1 compatible (UTF-8 with BOM).
   Uses the project root regardless of the current directory. Never prints .env values.
-  The Windows exe is written to bin\fanzhesou.exe by default.
+  The Windows exe is written to bin\fanzhesou.exe by default; -Target linux writes
+  bin\fanzhesou-linux (the name the deployment guide expects).
 
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
@@ -58,7 +59,7 @@ if (-not $goPath -or $LASTEXITCODE -ne 0) {
 }
 
 if ($Output -eq '') {
-    if ($Target -eq 'windows') { $Output = 'bin/fanzhesou.exe' } else { $Output = 'bin/fanzhesou-linux-amd64' }
+    if ($Target -eq 'windows') { $Output = 'bin/fanzhesou.exe' } else { $Output = 'bin/fanzhesou-linux' }
 }
 $Output = $Output.Replace('\', '/')
 

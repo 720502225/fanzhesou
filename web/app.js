@@ -23,6 +23,9 @@ const STORAGE = {
   split: 'fzs.split.ratio',
   direct: 'fzs.sidecar.direct',
 };
+/* v0.6 first-visit welcome is once per browser session, reopenable from the topbar. */
+const WELCOME_SEEN = 'fzs.welcome.seen.v1';
+const WELCOME_OAUTH_DISABLED_COPY = '知乎登录（待绑定赛事 AppID/Key 后自动启用）';
 const STAGE_ORDER = ['zhihu', 'global', 'compose', 'verify'];
 const STAGE_FALLBACK = {
   zhihu: '知乎体验',
@@ -78,10 +81,11 @@ const NON_CONSUMER_RE = /(读研|考研|考博|留学|辞职|裸辞|转行|跳�
    them in a stage detail or summary string. Identifiers in code may keep them. */
 const RESULT_WORD_FIXES = [
   [/反悔代价/g, '代价'],
+  [/使用代价/g, '实际代价'],
   [/退出成本/g, '退出花销'],
   [/证据/g, '原话'],
 ];
-const RESULT_BANNED_RE = /(反悔代价|退出成本|证据)/;
+const RESULT_BANNED_RE = /(反悔代价|使用代价|退出成本|证据)/;
 const HOME_CATEGORIES = [
   { key: 'purchase', label: '消费大件', note: '房、车、家电与数码' },
   { key: 'career', label: '职业升学', note: '工作、读研与转行' },
@@ -163,6 +167,14 @@ const dom = {
   sheetBackdrop: document.getElementById('sheet-backdrop'),
   quotaChip: document.getElementById('quota-chip'),
   keyButton: document.getElementById('key-button'),
+  welcomeButton: document.getElementById('welcome-button'),
+  welcomeDialog: document.getElementById('welcome-dialog'),
+  welcomeOauthSlot: document.getElementById('welcome-oauth-slot'),
+  welcomeKeyInput: document.getElementById('welcome-key-input'),
+  welcomeKeySave: document.getElementById('welcome-key-save'),
+  welcomeKeyReveal: document.getElementById('welcome-key-reveal'),
+  welcomeKeyStatus: document.getElementById('welcome-key-status'),
+  welcomeFree: document.getElementById('welcome-free'),
   authChip: document.getElementById('auth-chip'),
   keyDialog: document.getElementById('key-dialog'),
   keyForm: document.getElementById('key-form'),
@@ -460,6 +472,7 @@ const state = {
   pendingClarify: null,
   quota: { mode: 'free', remaining: 2, limit: 2 },
   auth: { status: 'idle', logged_in: false, oauth_enabled: false, name: '', uid: '' },
+  welcome: { oauthEnabled: false },
   hot: { status: 'idle', items: [], degraded: false, error: null, loadedAt: 0 },
   route: null,
   renderTicket: 0,
@@ -978,6 +991,7 @@ function normalizeOptionRegrets(incoming) {
     .filter((item) => item && typeof item === 'object')
     .map((item) => ({
       option: item.option && typeof item.option === 'object' ? item.option : { label: '', expanded: '' },
+      summary: textValue(item.summary, ''),
       regret_points: normalizeRegret(item.regret_points || item.regretPoints),
       card_ns: Array.isArray(item.card_ns) ? item.card_ns.map((n) => Number(n)).filter((n) => Number.isFinite(n)) : [],
     }))
@@ -1268,6 +1282,7 @@ async function refreshAuth() {
     state.auth = { ...state.auth, status: 'error' };
   }
   renderAuthChip();
+  if (dom.welcomeDialog && dom.welcomeDialog.open) renderWelcomeOauth();
 }
 
 function openAccountDialog() {
@@ -1297,6 +1312,177 @@ async function logout() {
   } finally {
     dom.logoutButton.disabled = false;
   }
+}
+
+/* ---------------------------------------------------------------------------
+   v0.6 first-visit welcome / account dialog
+   ------------------------------------------------------------------------- */
+
+function welcomeSeen() {
+  try {
+    return sessionStorage.getItem(WELCOME_SEEN) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function markWelcomeSeen() {
+  try {
+    sessionStorage.setItem(WELCOME_SEEN, '1');
+  } catch {
+    /* storage unavailable: the topbar entry can still reopen the dialog */
+  }
+}
+
+/* OAuth is optional: /healthz is the source of truth, /auth/me is the fallback.
+   Any failure keeps the slot neutral and disabled — never a 500 dead end. */
+async function loadOauthEnabled() {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 1600);
+    try {
+      const response = await fetch('/healthz', {
+        headers: { Accept: 'application/json' },
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (response.ok) {
+        const data = await response.json();
+        if (data && typeof data.oauth_enabled === 'boolean') return data.oauth_enabled;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    /* /healthz unavailable: fall through to the existing app config */
+  }
+  if (state.auth.status === 'ready') return Boolean(state.auth.oauth_enabled);
+  try {
+    const data = await requestJSON('/auth/me');
+    if (data && typeof data.oauth_enabled === 'boolean') return data.oauth_enabled;
+  } catch {
+    /* unknown state stays neutral and disabled */
+  }
+  return false;
+}
+
+function renderWelcomeOauth() {
+  if (!dom.welcomeOauthSlot) return;
+  dom.welcomeOauthSlot.replaceChildren();
+  if (state.auth && state.auth.logged_in) {
+    dom.welcomeOauthSlot.append(
+      h(
+        'p',
+        { class: 'welcome-oauth-note welcome-oauth-account' },
+        `已连接知乎账号：${textValue(state.auth.name, '知乎用户')}。档案与反馈会按当前账号保存。`,
+      ),
+      h('p', { class: 'welcome-oauth-note' }, '要换账号时，在右上角的账号入口退出登录即可。'),
+    );
+    return;
+  }
+  if (state.welcome.oauthEnabled) {
+    dom.welcomeOauthSlot.append(
+      h(
+        'a',
+        { class: 'btn btn-primary welcome-oauth-btn', id: 'welcome-oauth-login', href: `${API_BASE}/auth/zhihu/login` },
+        '使用知乎账号登录',
+      ),
+      h(
+        'p',
+        { class: 'welcome-oauth-note' },
+        '可选：登录后档案按知乎账号保存，也能匹配你收藏的知乎内容；不登录同样能用全部核心功能。',
+      ),
+    );
+    return;
+  }
+  dom.welcomeOauthSlot.append(
+    h(
+      'button',
+      {
+        class: 'btn btn-quiet welcome-oauth-btn',
+        id: 'welcome-oauth-disabled',
+        type: 'button',
+        disabled: true,
+        title: '知乎 OAuth 尚未配置，绑定赛事 AppID/Key 后自动启用。',
+      },
+      WELCOME_OAUTH_DISABLED_COPY,
+    ),
+    h(
+      'p',
+      { class: 'welcome-oauth-note' },
+      '当前还没绑定知乎 OAuth 的赛事 AppID/Key，入口先置灰留位；不登录也能完整使用全部核心功能。',
+    ),
+  );
+}
+
+function openWelcomeDialog() {
+  if (!dom.welcomeDialog) return;
+  renderWelcomeOauth();
+  dom.welcomeKeyInput.value = '';
+  dom.welcomeKeyInput.type = 'password';
+  dom.welcomeKeyReveal.textContent = '显示';
+  dom.welcomeKeyReveal.setAttribute('aria-pressed', 'false');
+  dom.welcomeKeyStatus.textContent = state.key
+    ? `当前已保存：${maskKey(state.key)}（只在本机，可在这里替换）`
+    : '';
+  showDialog(dom.welcomeDialog);
+  requestAnimationFrame(() => {
+    if (dom.welcomeDialog.open) dom.welcomeDialog.focus();
+  });
+}
+
+function closeWelcomeDialog() {
+  markWelcomeSeen();
+  closeDialog(dom.welcomeDialog);
+}
+
+/* Shared post-key-change work for both the welcome dialog and the classic key dialog. */
+function refreshAfterKeyChange() {
+  refreshQuota();
+  if (state.route && state.route.name === 'search') {
+    const dec = getDecision(state.route.id);
+    if (dec && (dec.search.status === 'quota' || dec.search.status === 'error')) {
+      renderRoute({ focus: false });
+    }
+  }
+}
+
+function saveWelcomeKey() {
+  const raw = dom.welcomeKeyInput.value.trim();
+  if (!raw) {
+    dom.welcomeKeyStatus.textContent = '请先输入 API Key；不想配置就点下面的免费体验。';
+    dom.welcomeKeyInput.focus();
+    return;
+  }
+  if (!/^[A-Za-z0-9_.-]{8,512}$/.test(raw)) {
+    dom.welcomeKeyStatus.textContent = 'Key 格式看起来不对，只允许字母、数字、点、下划线和短横线。';
+    dom.welcomeKeyInput.focus();
+    return;
+  }
+  try {
+    localStorage.setItem(STORAGE.key, raw);
+  } catch {
+    dom.welcomeKeyStatus.textContent = '无法写入本机存储，请检查浏览器隐私设置。';
+    return;
+  }
+  state.key = raw;
+  dom.welcomeKeyInput.value = '';
+  dom.welcomeKeyStatus.textContent = `已保存：${maskKey(raw)}（只在本机）。`;
+  renderKeyButton();
+  markWelcomeSeen();
+  closeDialog(dom.welcomeDialog);
+  showToast('Key 已保存在本机，不消耗免费次数。');
+  refreshAfterKeyChange();
+}
+
+async function maybeShowWelcome() {
+  if (welcomeSeen()) return;
+  state.welcome.oauthEnabled = await loadOauthEnabled();
+  if (welcomeSeen()) return;
+  markWelcomeSeen();
+  openWelcomeDialog();
+  announce('欢迎：可以登录知乎账号，或填入自己的 DeepSeek Key；也可以直接免费体验 2 次。');
 }
 
 function showDialog(dialog) {
@@ -1358,13 +1544,7 @@ function saveKeyFromDialog() {
   dom.keyClear.hidden = false;
   showToast('Key 已保存在本机，不消耗免费次数。');
   closeDialog(dom.keyDialog);
-  refreshQuota();
-  if (state.route && state.route.name === 'search') {
-    const dec = getDecision(state.route.id);
-    if (dec && (dec.search.status === 'quota' || dec.search.status === 'error')) {
-      renderRoute({ focus: false });
-    }
-  }
+  refreshAfterKeyChange();
 }
 
 function clearStoredKey() {
@@ -1378,14 +1558,8 @@ function clearStoredKey() {
   dom.keyInput.value = '';
   dom.keyClear.hidden = true;
   dom.keyDialogStatus.textContent = '已从本机清除。';
-  refreshQuota();
+  refreshAfterKeyChange();
   showToast('已清除本机 Key。');
-  if (state.route && state.route.name === 'search') {
-    const dec = getDecision(state.route.id);
-    if (dec && (dec.search.status === 'quota' || dec.search.status === 'error')) {
-      renderRoute({ focus: false });
-    }
-  }
 }
 
 function showQuotaDialog(message) {
@@ -2918,14 +3092,46 @@ function summaryCitation(decision, point) {
   return unique.find((n) => cardNs.has(n)) ?? (unique.length ? unique[0] : null);
 }
 
-function buildTopRegretCard(decision, { label, point, fallback }) {
+/* v0.6 top cards prefer the backend synthesis: `SearchResult.summary` for
+   buy_or_not and `option_regrets[].summary` for compare. The first accepted
+   regret point is only the fallback for old payloads; its detail is never
+   presented as the top synthesis when a real summary exists. */
+function topSummaryText(value) {
+  const raw = textValue(value, '')
+    .replace(/[\[［]\s*\d{1,2}\s*[\]］]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!raw) return '';
+  const safe = resultSafeText(raw);
+  const runes = Array.from(safe);
+  if (runes.length <= 120) return safe;
+  return runes.slice(0, 118).join('').replace(/[，。；：、,.!?！？;\s]+$/, '') + '…';
+}
+
+function topSummaryForOption(search, label) {
+  const key = optionKey(label);
+  for (const item of (search && search.optionRegrets) || []) {
+    if (!item || !item.option) continue;
+    if (optionKey(item.option.label) !== key) continue;
+    const summary = topSummaryText(item.summary);
+    if (summary) return summary;
+  }
+  return '';
+}
+
+function buildTopRegretCard(decision, { label, point, summary, fallback }) {
   const card = h('article', { class: 'top-regret-card' });
   if (label) card.append(h('p', { class: 'top-regret-label' }, `选${label}`));
-  const body = h('p', { class: 'top-regret-text' }, point ? summarySentence(point) : resultSafeText(fallback));
-  const n = point ? summaryCitation(decision, point) : null;
-  if (n !== null) {
-    body.append(document.createTextNode(' '));
-    body.append(makeCiteChip(n, decision));
+  const synthesis = topSummaryText(summary);
+  const body = synthesis
+    ? h('p', { class: 'top-regret-text' }, synthesis)
+    : h('p', { class: 'top-regret-text' }, point ? summarySentence(point) : resultSafeText(fallback));
+  if (!synthesis && point) {
+    const n = summaryCitation(decision, point);
+    if (n !== null) {
+      body.append(document.createTextNode(' '));
+      body.append(makeCiteChip(n, decision));
+    }
   }
   card.append(body);
   return card;
@@ -2962,6 +3168,7 @@ function renderTopRegret(decision, slot) {
         buildTopRegretCard(decision, {
           label: textValue(option.label, ''),
           point: firstAcceptedPoint(group.points),
+          summary: topSummaryForOption(search, option.label),
           fallback: '按你确认的条件，这一组的常见坑基本都排除了。',
         }),
       );
@@ -2971,6 +3178,7 @@ function renderTopRegret(decision, slot) {
     grid.append(
       buildTopRegretCard(decision, {
         point: firstAcceptedPoint(all),
+        summary: textValue(search.summary, ''),
         fallback: '按你确认的条件，这次常见的坑基本都排除了。',
       }),
     );
@@ -3527,7 +3735,7 @@ function buildReaderDocument(card, decision) {
     ['来源', sourceKindLabel(card) + (host ? ` · ${host}` : '')],
     ['作者', textValue(card.author, '未提供')],
     ['年份', evidenceYear(card) ? evidenceYear(card) + ' 年' : '未提供'],
-    ['赞同', Number.isFinite(Number(card.votes)) ? formatInt(card.votes) : '未提供'],
+    ['赞同', Number.isFinite(Number(card.votes)) && Number(card.votes) > 0 ? formatInt(card.votes) : '未提供'],
     ['评论摘录', card.comments.length ? `${card.comments.length} 条` : '无'],
     ['发布时间', card.created_at ? formatDate(card.created_at) : '未提供'],
   ];
@@ -5380,6 +5588,23 @@ function buildFeedbackCard(item) {
 
 function bindHeaderEvents() {
   dom.keyButton.addEventListener('click', openKeyDialog);
+  dom.welcomeButton.addEventListener('click', openWelcomeDialog);
+  dom.welcomeFree.addEventListener('click', closeWelcomeDialog);
+  dom.welcomeKeySave.addEventListener('click', saveWelcomeKey);
+  dom.welcomeKeyInput.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    saveWelcomeKey();
+  });
+  dom.welcomeKeyReveal.addEventListener('click', () => {
+    const showing = dom.welcomeKeyInput.type === 'text';
+    dom.welcomeKeyInput.type = showing ? 'password' : 'text';
+    dom.welcomeKeyReveal.textContent = showing ? '显示' : '隐藏';
+    dom.welcomeKeyReveal.setAttribute('aria-pressed', showing ? 'false' : 'true');
+    dom.welcomeKeyInput.focus();
+  });
+  dom.welcomeDialog.addEventListener('close', markWelcomeSeen);
+  bindDialogOutsideClose(dom.welcomeDialog);
   dom.keyForm.addEventListener('submit', (event) => {
     event.preventDefault();
     saveKeyFromDialog();
@@ -5468,6 +5693,7 @@ async function init() {
   renderRoute({ focus: false });
   refreshQuota();
   refreshAuth();
+  maybeShowWelcome();
 
   window.addEventListener('hashchange', onHashChange);
 }

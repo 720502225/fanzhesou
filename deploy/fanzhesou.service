@@ -1,0 +1,32 @@
+# FanZheSou v0.6 systemd unit.
+# Install:
+#   sudo install -m 0644 deploy/fanzhesou.service /etc/systemd/system/fanzhesou.service
+#   sudo systemctl daemon-reload && sudo systemctl enable --now fanzhesou
+# The binary reads /opt/fanzhesou/.env itself; EnvironmentFile is a belt-and-braces
+# copy so `systemctl show` and manual restarts behave consistently.
+[Unit]
+Description=FanZheSou decision engine
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fanzhesou
+Group=fanzhesou
+WorkingDirectory=/opt/fanzhesou
+ExecStart=/opt/fanzhesou/fanzhesou-linux
+EnvironmentFile=-/opt/fanzhesou/.env
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/fanzhesou/logs
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

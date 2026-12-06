@@ -79,6 +79,14 @@ const requiredShellIds = [
   'nav-community',
   'quota-chip',
   'key-button',
+  'welcome-button',
+  'welcome-dialog',
+  'welcome-oauth-slot',
+  'welcome-key-input',
+  'welcome-key-reveal',
+  'welcome-key-save',
+  'welcome-key-status',
+  'welcome-free',
   'auth-chip',
   'main',
   'workbench',
@@ -153,6 +161,7 @@ check(/type="password"/.test(files.html), 'DeepSeek key field is a password inpu
 check(/autocomplete="off"/.test(files.html), 'key field disables autocomplete');
 check(/aria-labelledby="key-dialog-title"/.test(files.html), 'key dialog has labelled heading');
 check(/aria-labelledby="quota-dialog-title"/.test(files.html), 'quota dialog has labelled heading');
+check(/aria-labelledby="welcome-title"/.test(files.html), 'welcome dialog has labelled heading');
 check(/role="separator"/.test(files.html), 'split divider has separator role');
 check(/aria-orientation="vertical"/.test(files.html), 'split divider orientation is declared');
 check(/inert/.test(files.html), 'closed reader starts inert');
@@ -708,6 +717,118 @@ check(
   /const cleaned = normalizeQuote\(quote\);/.test(files.app) &&
     !/normalizeQuote\(quote\)[\s\S]{0,80}\.replace\(\/\[\\s\\u3000\]\+\/g, ''\)/.test(files.app),
   'fragment snippet never concatenates punctuation-stripped text',
+);
+
+/* ---------------------------------------------------------------------------
+   v0.6 first-visit welcome modal + backend summary top cards
+   ------------------------------------------------------------------------- */
+
+check(
+  /id="welcome-key-input"[^>]*type="password"[^>]*placeholder="sk-\.\.\."/.test(files.html),
+  'welcome key input is a password field with the sk-... placeholder',
+);
+check(
+  /id="welcome-key-save"[^>]*>保存 Key（不限次数使用）</.test(files.html),
+  'welcome key save copy is exact',
+);
+check(
+  /id="welcome-free"[^>]*>暂不配置，先免费体验 2 次 →</.test(files.html),
+  'welcome bottom CTA closes to the free path',
+);
+check(
+  files.app.includes("const WELCOME_SEEN = 'fzs.welcome.seen.v1';") &&
+    /sessionStorage\.getItem\(WELCOME_SEEN\) === '1'/.test(files.app) &&
+    /sessionStorage\.setItem\(WELCOME_SEEN, '1'\)/.test(files.app),
+  'welcome shows once per browser session via sessionStorage',
+);
+check(
+  /function maybeShowWelcome/.test(files.app) &&
+    /function openWelcomeDialog/.test(files.app) &&
+    /function closeWelcomeDialog/.test(files.app),
+  'welcome modal opens on first visit and can be reopened/closed',
+);
+check(
+  /dom\.welcomeButton\.addEventListener\('click', openWelcomeDialog\)/.test(files.app),
+  'topbar welcome/account button reopens the modal',
+);
+check(
+  /fetch\('\/healthz'/.test(files.app) &&
+    /typeof data\.oauth_enabled === 'boolean'/.test(files.app),
+  'welcome OAuth slot reads oauth_enabled from /healthz',
+);
+check(
+  files.app.includes('使用知乎账号登录') &&
+    files.app.includes('`${API_BASE}/auth/zhihu/login`'),
+  'enabled OAuth slot links to /api/v1/auth/zhihu/login',
+);
+check(
+  files.app.includes('知乎登录（待绑定赛事 AppID/Key 后自动启用）') &&
+    /disabled: true/.test(files.app),
+  'disabled OAuth slot keeps the neutral, disabled label',
+);
+check(
+  /function saveWelcomeKey[\s\S]{0,1400}localStorage\.setItem\(STORAGE\.key, raw\)/.test(files.app) &&
+    /function saveWelcomeKey[\s\S]{0,1400}renderKeyButton\(\)/.test(files.app),
+  'welcome key save uses the existing localStorage key and updates the topbar',
+);
+check(
+  /function topSummaryText/.test(files.app) &&
+    /function topSummaryForOption/.test(files.app) &&
+    /summary: topSummaryForOption\(search, option\.label\)/.test(files.app) &&
+    /summary: textValue\(search\.summary, ''\)/.test(files.app),
+  'top cards use SearchResult.summary and option_regrets[].summary when present',
+);
+check(
+  /const synthesis = topSummaryText\(summary\);/.test(files.app) &&
+    /!synthesis && point/.test(files.app),
+  'top cards only fall back to the first accepted regret point (old payloads)',
+);
+check(
+  /normalizeOptionRegrets[\s\S]{0,420}summary: textValue\(item\.summary, ''\)/.test(files.app),
+  'option_regrets normalize the new summary field',
+);
+check(
+  /RESULT_BANNED_RE = \/\(反悔代价\|使用代价\|退出成本\|证据\)\//.test(files.app),
+  'result text guard also bans 使用代价',
+);
+check(
+  (files.mock.match(/summary: mockSummary\(/g) || []).length >= 4 &&
+    /MOCK_PARAMS\.get\('summary'\) === '0'/.test(files.mock),
+  'mock ships buy/compare summaries and a legacy no-summary mode',
+);
+check(
+  /url\.pathname === '\/healthz'/.test(files.mock) &&
+    /oauth_enabled: Boolean\(store\.auth\.oauthEnabled\)/.test(files.mock) &&
+    /MOCK_PARAMS\.get\('oauth'\) === '1'/.test(files.mock),
+  'mock serves /healthz oauth modes and honors ?oauth=1/?oauth=0',
+);
+check(
+  /runWelcome/.test(files.smoke) &&
+    /#welcome-dialog\[open\]/.test(files.smoke) &&
+    /#welcome-oauth-disabled/.test(files.smoke) &&
+    /#welcome-key-input/.test(files.smoke) &&
+    /#welcome-free/.test(files.smoke),
+  'smoke covers first-visit modal, reopen, disabled OAuth, key save and free CTA',
+);
+check(
+  /assertTopSummary[\s\S]{0,3000}not the first quote/.test(files.smoke) &&
+    /使用代价/.test(files.smoke) &&
+    /runLegacySummary/.test(files.smoke),
+  'smoke asserts top summaries are synthesis, not the first quote, plus old-payload fallback',
+);
+check(
+  !files.mock.includes('使用代价'),
+  'mock never ships the banned 使用代价 phrase',
+);
+
+check(
+  /function buildReaderDocument[\s\S]{0,900}Number\(card\.votes\) > 0[\s\S]{0,80}未提供/.test(files.app) &&
+    /赞同[\s\S]{0,120}Number\(card\.votes\) > 0/.test(files.app),
+  'reader metadata treats zero/missing votes as 未提供 (never 赞同 0)',
+);
+check(
+  /votes: 0,/.test(files.mock) && /comment candidates carry no inherited upvote count/.test(files.mock),
+  'mock comment cards carry no inherited upvote count',
 );
 
 /* ---------------------------------------------------------------------------

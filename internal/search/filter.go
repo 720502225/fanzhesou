@@ -36,7 +36,7 @@ type Candidate struct {
 	Title        string
 	URL          string
 	SourceKind   string // zhihu_argument | zhihu_comment | global
-	ContentType  string // raw source content type: answer | article | question ... (observation only)
+	ContentType  string // raw source content type: answer | article | question ... (lower-cased; used by the source-type order and traced)
 	Body         string // answer body; empty for rescued-comment candidates
 	Comments     []string
 	Votes        int
@@ -68,7 +68,7 @@ type SourceItem struct {
 	Author      string
 	Published   time.Time
 	IsGlobal    bool
-	ContentType string // raw source content type copied onto Candidate (observation only)
+	ContentType string // raw source content type copied onto Candidate (lower-cased; drives the source-type order)
 }
 
 const (
@@ -141,9 +141,92 @@ var adPhrases = []string{
 	"官方旗舰店", "品牌方提供",
 }
 
+// advertorialMarkers are single-occurrence marketing tells. Unlike reviewWords
+// they need no second hit: a genuine regret post does not call its author a
+// "资深体验官" or advertise an "行业首创" feature. They catch the v0.6 leak where
+// whole advertorial bodies ("…给出了硬核的工程学解法", "…家庭用户的优选之作")
+// entered the pool as if they were evidence.
+var advertorialMarkers = []string{
+	"资深体验官", "行业首创", "硬核的工程学解法", "优选之作", "全能旗舰",
+}
+
+// featureBraggingWords are the parameter/feature names that turn a bare
+// "搭载了" into a spec brag ("搭载了60℃热活水喷淋", "搭载了双RGB双目视觉").
+// "搭载了" without one of these names in the same sentence is not decisive.
+var featureBraggingWords = []string{
+	"处理器", "芯片", "引擎", "电机", "马达", "系统", "平台", "算法",
+	"传感器", "雷达", "摄像头", "镜头", "屏幕", "刷新率", "分辨率",
+	"电池", "续航", "吸力", "风道", "压缩机", "变频", "蒸汽", "除菌",
+	"抑菌", "大模型", "双目", "视觉", "毫米", "厘米", "英寸", "分贝",
+	"转速", "档位", "pa", "mah", "hz", "kg", "nm", "tops",
+}
+
+// modelBrandNames are product brands named by multi-product recommendation
+// lists. Brand-only roundups ("科沃斯、石头、云鲸都推荐") carry no alphanumeric
+// model token, so the brand count is a second detector.
+var modelBrandNames = []string{
+	// floor care / cleaning
+	"科沃斯", "石头", "云鲸", "追觅", "添可", "必胜", "卡赫", "鲨客",
+	"小狗", "莱克", "德尔玛", "米家", "由利",
+	// home appliance
+	"小米", "红米", "美的", "海尔", "格力", "奥克斯", "华凌", "大金",
+	"三菱", "日立", "海信", "tcl", "创维", "松下", "西门子", "博世",
+	"戴森", "徕芬", "苏泊尔", "九阳", "小熊", "摩飞", "北鼎",
+	// consumer electronics / GPU
+	"华为", "荣耀", "苹果", "三星", "索尼", "戴尔", "联想", "惠普",
+	"华硕", "微星", "技嘉", "七彩虹", "影驰", "索泰", "蓝宝石",
+	"迪兰", "撼讯", "盈通", "铭瑄", "英特尔", "amd", "英伟达", "nvidia",
+	// projector
+	"极米", "坚果", "当贝", "峰米", "爱普生", "明基", "奥图码",
+}
+
+// recommendationWords are the positive recommendation markers of a list. A
+// negated occurrence ("不推荐", "不建议") does not count.
+var recommendationWords = []string{
+	"更值得", "推荐", "首选", "建议选", "优先选", "值得入手",
+}
+
+// modelTokenRE matches one alphanumeric model name inside prose: T90S, P10
+// Pro, X12, RTX 4060, 云鲸J4, G30S. Pure numbers (prices, durations) and
+// resolution/unit tokens (8000Pa, 180分钟, 1080P) do not start with a letter and
+// are therefore never counted as models.
+var modelTokenRE = regexp.MustCompile(`\b[A-Za-z]{1,8}[ -]?[0-9]{1,4}[A-Za-z]{0,6}\b`)
+
+// commentPleasantries are whole-comment filler: once they are removed, nothing
+// that could be evidence remains ("同问", "插眼", "马克", "感谢分享").
+var commentPleasantries = []string{
+	"同问", "插眼", "马克", "留名", "打卡", "签到", "顶一下", "帮顶",
+	"支持一下", "支持", "感谢分享", "谢谢分享", "感谢", "谢谢", "红心",
+	"赞同", "点赞", "学到了", "收藏了", "mark", "路过", "沙发", "前排",
+	"蹲一个", "蹲", "求链接", "坐等", "已买", "哈哈", "笑死", "不错", "赞",
+	"楼主好人", "楼主", "围观", "关注", "cy",
+}
+
+// commentComplaintWords are the concrete complaint/loss markers a question-only
+// comment needs before it is kept. It is deliberately broader than
+// hasConcreteLoss ("续航崩了，你们呢？" must survive) but narrow enough that a
+// pure product question ("推荐哪种？") is still dropped.
+var commentComplaintWords = []string{
+	"后悔", "踩坑", "翻车", "避雷", "劝退", "智商税", "垃圾", "鸡肋",
+	"不实用", "故障", "坏", "维修", "售后", "耗材", "闲置", "吃灰",
+	"噪音", "吵", "脏", "臭", "霉", "堵", "漏", "裂", "碎", "崩", "坑",
+	"贵", "浪费", "损失", "麻烦", "退", "换", "清理", "维护", "伤",
+	"发霉", "发臭", "异味", "残留", "刮花", "划痕", "磨损", "卡死",
+}
+
+var (
+	// commentBracketRE strips Zhihu's bracketed emoji markers ("[感谢]").
+	commentBracketRE = regexp.MustCompile(`\[[^\[\]]{0,12}\]`)
+	// commentMentionRE strips @handles ("@知乎直答").
+	commentMentionRE = regexp.MustCompile(`@\S+`)
+)
+
 // IsReviewOrAd applies the hard review/ad classifier. Review/ad items must not
 // contribute their answer body as regret evidence; Search may still rescue their
-// comment samples via RescueComments.
+// comment samples via RescueComments. Besides the guide/review vocabulary it
+// catches single marketing tells (资深体验官, 行业首创, 硬核的工程学解法,
+// 优选之作, 全能旗舰), a parameter/feature brag after 搭载了, and multi-model
+// recommendation lists in the body.
 func IsReviewOrAd(title, body string) bool {
 	return reviewOrAdReason(title, body) != ""
 }
@@ -169,6 +252,25 @@ func reviewOrAdReason(title, body string) string {
 		if strings.Contains(haystack, phrase) {
 			return "ad phrase: " + phrase
 		}
+	}
+	// Marketing tells are decisive on a single hit, in the title or the body.
+	// A genuine regret post never advertises itself with these phrases.
+	for _, marker := range advertorialMarkers {
+		if strings.Contains(title, marker) {
+			return "title marker: " + marker
+		}
+		if strings.Contains(body, marker) {
+			return "body marker: " + marker
+		}
+	}
+	if featureBraggingAfter(title) {
+		return "title phrase: 搭载了 + 参数/特性"
+	}
+	if featureBraggingAfter(body) {
+		return "body phrase: 搭载了 + 参数/特性"
+	}
+	if list := recommendationListReason(body); list != "" {
+		return "body list: " + list
 	}
 	titleHits, bodyHits := 0, 0
 	titleReason := ""
@@ -227,6 +329,186 @@ func reviewTitlePhraseHit(title string) string {
 	return ""
 }
 
+// featureBraggingAfter reports whether one "搭载了" in text is followed, inside
+// the same sentence and a short window, by a concrete parameter/feature name or
+// a number. That is the commercial "搭载了…" brag ("搭载了双RGB双目视觉",
+// "搭载了60℃热活水喷淋"). A bare "搭载了" that names no spec stays undecided so
+// a genuine post is not rejected on the phrase alone.
+func featureBraggingAfter(text string) bool {
+	if text == "" {
+		return false
+	}
+	lower := strings.ToLower(text)
+	const marker = "搭载了"
+	for offset := 0; offset < len(lower); {
+		at := strings.Index(lower[offset:], marker)
+		if at < 0 {
+			return false
+		}
+		at += offset
+		// The brag is local: stop at the sentence end and cap the window so a
+		// later, unrelated spec sentence cannot decide this one.
+		window := lower[at+len(marker):]
+		if cut := strings.IndexAny(window, "。！？!?\n"); cut >= 0 {
+			window = window[:cut]
+		}
+		if runes := []rune(window); len(runes) > 40 {
+			window = string(runes[:40])
+		}
+		for _, feature := range featureBraggingWords {
+			if strings.Contains(window, feature) {
+				return true
+			}
+		}
+		if hasASCIIDigit(window) {
+			return true
+		}
+		offset = at + len(marker)
+	}
+	return false
+}
+
+// distinctModelTokens returns the distinct alphanumeric model names in body,
+// sorted for a deterministic trace reason. Specs and prices start with digits
+// (8000Pa, 1080P, 24小时) and are therefore never model tokens.
+func distinctModelTokens(body string) []string {
+	matches := modelTokenRE.FindAllString(body, -1)
+	seen := make(map[string]bool, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, match := range matches {
+		key := strings.ToLower(strings.Join(strings.Fields(match), ""))
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, strings.TrimSpace(match))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// distinctKnownBrands returns the known product brands named by body.
+func distinctKnownBrands(body string) []string {
+	lower := strings.ToLower(body)
+	out := make([]string, 0, 3)
+	for _, brand := range modelBrandNames {
+		if strings.Contains(lower, brand) {
+			out = append(out, brand)
+		}
+	}
+	return out
+}
+
+// positiveRecommendation returns the first unnegated recommendation marker of
+// body, or false when every occurrence is negated ("不推荐", "不建议推荐").
+func positiveRecommendation(body string) (string, bool) {
+	for _, word := range recommendationWords {
+		for offset := 0; offset < len(body); {
+			at := strings.Index(body[offset:], word)
+			if at < 0 {
+				break
+			}
+			at += offset
+			if !recommendationNegated(body, at) {
+				return word, true
+			}
+			offset = at + len(word)
+		}
+	}
+	return "", false
+}
+
+// recommendationNegated reports whether the marker at byte offset at is
+// directly preceded by a negation.
+func recommendationNegated(body string, at int) bool {
+	prefix := []rune(body[:at])
+	if len(prefix) > 4 {
+		prefix = prefix[len(prefix)-4:]
+	}
+	tail := string(prefix)
+	for _, negation := range []string{"不", "别", "没", "无", "非", "勿", "莫", "免"} {
+		if strings.Contains(tail, negation) {
+			return true
+		}
+	}
+	return false
+}
+
+// recommendationListReason detects a multi-product recommendation list in a
+// body: several model names (or at least three known brands) plus a positive
+// 推荐/首选/更值得. A genuine regret post that names one product model stays
+// below the threshold ("我买的科沃斯T90S Pro…" is one brand plus one model), so
+// it is never rejected by this rule. Returns a trace-ready reason, or "".
+func recommendationListReason(body string) string {
+	if strings.TrimSpace(body) == "" {
+		return ""
+	}
+	word, ok := positiveRecommendation(body)
+	if !ok {
+		return ""
+	}
+	brands := distinctKnownBrands(body)
+	models := distinctModelTokens(body)
+	if len(models) < 2 && len(brands) < 3 {
+		return ""
+	}
+	names := make([]string, 0, 3)
+	names = append(names, brands...)
+	names = append(names, models...)
+	seen := make(map[string]bool, 3)
+	unique := make([]string, 0, 3)
+	for _, name := range names {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		unique = append(unique, name)
+		if len(unique) == 3 {
+			break
+		}
+	}
+	return strings.Join(unique, "/") + " + " + word
+}
+
+// candidateSourceRank is the primary candidate-ordering key inside one source
+// family: native Answers (0) before Zhihu Articles/专栏 (1) before rescued
+// comment samples (2). A rescue candidate never inherits the excluded
+// review/ad item's VoteUpCount, so the comment rank also keeps it behind every
+// answer and article. An empty ContentType is treated as an answer (legacy
+// official-API items and fixtures), and a Zhihu column URL is recognized even
+// when the content type is missing. Global candidates share one rank so their
+// existing votes/year order is unchanged; the caller sorts the two families
+// separately.
+func candidateSourceRank(candidate Candidate) int {
+	if !candidate.FromZhihu {
+		return 0
+	}
+	if candidate.SourceKind == "zhihu_comment" || candidate.IsReviewOrAd {
+		return 2
+	}
+	contentType := strings.ToLower(strings.TrimSpace(candidate.ContentType))
+	switch contentType {
+	case "answer":
+		return 0
+	case "article", "column":
+		return 1
+	case "":
+		if isZhihuArticleURL(candidate.URL) {
+			return 1
+		}
+		return 0
+	default:
+		// question / zvideo / other non-answer Zhihu content is not native
+		// Answer evidence, so it shares the Article rank.
+		return 1
+	}
+}
+
+// isZhihuArticleURL reports a Zhihu 专栏 (zhuanlan) URL.
+func isZhihuArticleURL(raw string) bool {
+	return strings.Contains(strings.ToLower(raw), "zhuanlan.zhihu.com")
+}
+
 var (
 	// rawSentenceRE splits strictly on sentence-final punctuation and newlines,
 	// keeping the punctuation at the end of each sentence. Commas and semicolons
@@ -244,7 +526,9 @@ var (
 // pointer disables the accounting entirely.
 type SplitStats struct {
 	// LowValue counts fragments dropped by IsLowValueSentence (slogans, greetings,
-	// parameter dumps and short lines without a concrete loss).
+	// parameter dumps and short lines without a concrete loss) and, for rescued
+	// comments, by isLowValueComment (emoji reactions, @mentions, pleasantries,
+	// punctuation-only text and question-only comments).
 	LowValue int
 }
 
@@ -346,6 +630,13 @@ func trimSentence(s string) string {
 // without a concrete loss/cause are dropped, and the total is capped so a single
 // thread cannot dominate the prompt. A review/ad article whose comments produce
 // no usable sentence yields nil (no card).
+//
+// RescueComments is stricter than SplitNumbered because a comment is only
+// evidence when it reports something: pure emoji reactions ("[感谢][红心]"),
+// @知乎直答 mentions, pleasantries ("同问", "插眼", "马克"), pure punctuation and
+// question-only comments with no concrete loss ("我看还有那种滚筒的拖布，
+// 推荐哪种？") are all dropped, while a concrete complaint is kept even when it
+// ends in a question ("售后这么差，谁敢买？").
 func RescueComments(comments []string) []SplitSentence {
 	return rescueCommentsObserved(comments, nil)
 }
@@ -371,6 +662,15 @@ func rescueCommentsObserved(comments []string, stats *SplitStats) []SplitSentenc
 		if text == "" {
 			continue
 		}
+		// A comment with no letter or digit at all (pure emoji reaction or
+		// punctuation) has no fragment to split, but the trace still counts it as
+		// a discarded comment sample.
+		if !hasLexicalComment(text) {
+			if stats != nil {
+				stats.LowValue++
+			}
+			continue
+		}
 		contributed := false
 		for _, part := range rawSentenceRE.FindAllString(text, -1) {
 			part = trimSentence(part)
@@ -383,6 +683,12 @@ func rescueCommentsObserved(comments []string, stats *SplitStats) []SplitSentenc
 					continue
 				}
 				if IsLowValueSentence(sentence) {
+					if stats != nil {
+						stats.LowValue++
+					}
+					continue
+				}
+				if isLowValueComment(sentence) {
 					if stats != nil {
 						stats.LowValue++
 					}
@@ -404,6 +710,107 @@ func rescueCommentsObserved(comments []string, stats *SplitStats) []SplitSentenc
 		}
 	}
 	return out
+}
+
+// isLowValueComment rejects a comment sample that passed IsLowValueSentence but
+// still carries no evidence: pure emoji/bracketed reactions, @知乎直答 mentions,
+// pleasantries ("同问", "插眼", "马克"), punctuation-only text, and comments that
+// are only a question with no concrete loss ("推荐哪种？"). A concrete complaint
+// is always kept, even when it is phrased as a question.
+func isLowValueComment(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return true
+	}
+	// A concrete loss/complaint is evidence, however the comment is phrased.
+	if hasConcreteLoss(s) || hasCommentComplaint(s) {
+		return false
+	}
+	// A bot/user mention without concrete content is a prompt, not evidence.
+	if strings.HasPrefix(s, "@") || strings.Contains(s, "@知乎直答") {
+		return true
+	}
+	// Nothing but emoji, bracketed reactions and punctuation remains.
+	if !hasLexicalComment(s) {
+		return true
+	}
+	if isQuestionOnlyComment(s) {
+		return true
+	}
+	return isPleasantryOnly(s)
+}
+
+// hasCommentComplaint recognizes the complaint vocabulary that hasConcreteLoss
+// does not list but that still makes a question worth keeping
+// ("续航崩了，你们呢？", "拖布发臭，每周都要拆下来洗").
+func hasCommentComplaint(s string) bool {
+	for _, word := range commentComplaintWords {
+		if strings.Contains(s, word) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasLexicalComment reports whether a comment still contains a letter or digit
+// once bracketed Zhihu emoji markers and @mentions are removed.
+func hasLexicalComment(s string) bool {
+	cleaned := commentBracketRE.ReplaceAllString(s, "")
+	cleaned = commentMentionRE.ReplaceAllString(cleaned, "")
+	for _, r := range cleaned {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return true
+		}
+	}
+	return false
+}
+
+// isQuestionOnlyComment reports a comment whose last meaningful rune is a
+// question mark and which has no statement after it. The caller has already
+// ruled out a concrete loss/complaint, so this only matches questions such as
+// "推荐哪种？" or "我看还有那种滚筒的拖布，推荐哪种？".
+func isQuestionOnlyComment(s string) bool {
+	runes := []rune(strings.TrimSpace(s))
+	question := false
+	const closers = " \t\"'”’）)】]》>」』~～"
+	for index := len(runes) - 1; index >= 0; index-- {
+		r := runes[index]
+		if unicode.IsSpace(r) || strings.ContainsRune(closers, r) {
+			continue
+		}
+		switch r {
+		case '？', '?':
+			question = true
+			continue
+		case '。', '！', '!':
+			// Stacked terminal marks stay attached ("推荐哪种？！").
+			continue
+		}
+		// The first real word after the trailing marks: the comment is
+		// question-only exactly when no question mark was seen.
+		return question
+	}
+	return question
+}
+
+// isPleasantryOnly reports a comment that consists only of filler pleasantries
+// once brackets, mentions, punctuation and whitespace are removed.
+func isPleasantryOnly(s string) bool {
+	cleaned := commentBracketRE.ReplaceAllString(s, " ")
+	cleaned = commentMentionRE.ReplaceAllString(cleaned, " ")
+	cleaned = strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || unicode.IsPunct(r) || unicode.IsSymbol(r) {
+			return -1
+		}
+		return r
+	}, cleaned)
+	if cleaned == "" {
+		return true
+	}
+	for _, pleasantry := range commentPleasantries {
+		cleaned = strings.ReplaceAll(cleaned, pleasantry, "")
+	}
+	return strings.TrimSpace(cleaned) == ""
 }
 
 var sloganPhrases = []string{
@@ -579,9 +986,10 @@ func PickByID(sentences []SplitSentence, id string) (SplitSentence, bool) {
 }
 
 // TopThree orders selected candidates and returns at most three cards: Zhihu
-// arguments/comments first, ordered by VoteUpCount, then global user complaints
-// by quality (PainScore of the picked quote, then votes). URLs are de-duplicated;
-// a candidate without a selected quote is never returned.
+// arguments/comments first, ordered by source type (answer, article, rescued
+// comment) then VoteUpCount, then global user complaints by quality (PainScore
+// of the picked quote, then votes). URLs are de-duplicated; a candidate without
+// a selected quote is never returned.
 func TopThree(candidates []Candidate) []Candidate {
 	eligible := make([]Candidate, 0, len(candidates))
 	for _, candidate := range candidates {
@@ -596,6 +1004,9 @@ func TopThree(candidates []Candidate) []Candidate {
 			return left.FromZhihu
 		}
 		if left.FromZhihu {
+			if leftRank, rightRank := candidateSourceRank(left), candidateSourceRank(right); leftRank != rightRank {
+				return leftRank < rightRank
+			}
 			if left.Votes != right.Votes {
 				return left.Votes > right.Votes
 			}

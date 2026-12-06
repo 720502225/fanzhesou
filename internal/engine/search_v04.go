@@ -27,7 +27,6 @@ type retrievalOutcomeV04 struct {
 	globalCalls      int
 	failures         int
 	tech             bool
-	preprobeUsed     bool
 	hasZhihu         bool
 }
 
@@ -387,37 +386,23 @@ func (s *Service) fetchRetrievalV04(
 	outcome := retrievalOutcomeV04{tech: isTechDecision(decisionText)}
 	if client == nil || !client.HasSecret() {
 		if tr != nil {
-			tr.recordDispatchedQueries(dispatchedQueriesFor(plan, outcome.tech, false, false))
+			tr.recordDispatchedQueries(dispatchedQueriesFor(plan, outcome.tech, false))
 		}
 		emitStage(emit, "zhihu", "skipped", "知乎反向搜索", "未配置知乎凭证，跳过真实检索")
 		emitStage(emit, "global", "skipped", "全网实时信息", "未配置知乎凭证，跳过真实检索")
 		return outcome
 	}
 	outcome.hasZhihu = true
-	preprobeItems, preprobeUsed := s.loadPreprobeItems(ctx, decisionText)
-	outcome.preprobeUsed = preprobeUsed
-	if preprobeUsed {
-		if tr != nil {
-			tr.noteCacheHit("preprobe")
-		}
-		for _, item := range preprobeItems {
-			item.IsGlobal = false
-			outcome.items = append(outcome.items, searchItemV04{item: item, origin: 0})
-		}
-	}
 	queries := plan.queries()
 	if len(queries) > 6 {
 		queries = queries[:6]
 	}
-	allQueries := queries
-	if preprobeUsed && len(queries) > 0 {
-		// Clarify already spent one zhihu_search on the pre-probe. Reuse that
-		// angle and execute only the remaining plan queries.
-		queries = queries[1:]
-	}
+	// Every planned query is a real dispatch. v0.6 removed the clarify
+	// pre-probe, so nothing can replace, reorder or skip the planner's first
+	// precise angle.
 	outcome.zhihuSearchCalls = len(queries)
 	if tr != nil {
-		tr.recordDispatchedQueries(dispatchedQueriesFor(plan, outcome.tech, true, preprobeUsed))
+		tr.recordDispatchedQueries(dispatchedQueriesFor(plan, outcome.tech, true))
 	}
 
 	var mu = make(chan struct{}, 1)
@@ -522,18 +507,6 @@ func (s *Service) fetchRetrievalV04(
 	outcome.globalCalls = globalCalls
 	outcome.failures = failures
 	if tr != nil {
-		if preprobeUsed && len(allQueries) > 0 {
-			// The reused clarify pre-probe angle appears as its own raw retrieval
-			// entry: no query was spent here, but its items entered this search.
-			tr.appendRawQuery(rawQueryTrace{
-				Query:             allQueries[0].Query,
-				Option:            allQueries[0].Option,
-				Source:            "preprobe",
-				Count:             len(preprobeItems),
-				Items:             traceRawItems(preprobeItems),
-				SkippedByPreprobe: true,
-			})
-		}
 		for _, observation := range observations {
 			tr.appendRawQuery(traceRawQueryObservation(observation.query, "zhihu", observation.elapsed, observation.err, observation.items))
 		}
@@ -544,9 +517,6 @@ func (s *Service) fetchRetrievalV04(
 	}
 	zhihuCount := countV04(outcome.items, 0, 1)
 	zhihuDetail := fmt.Sprintf("%d 次查询，%d 条结果", outcome.zhihuSearchCalls, zhihuCount)
-	if preprobeUsed {
-		zhihuDetail += "，复用澄清预探（未重复调用）"
-	}
 	if failures > 0 {
 		zhihuDetail += "，部分查询失败"
 	}
@@ -1090,9 +1060,9 @@ func (t *searchTrace) recordStanceGate(
 	stats stanceStats,
 	callErr error,
 	pool []search.AtomicSentence,
-	plan QueryPlan,
 	expected []string,
 	verdicts []stanceVerdict,
+	batches []stanceBatchTrace,
 ) {
 	if t == nil {
 		return
@@ -1119,50 +1089,40 @@ func (t *searchTrace) recordStanceGate(
 			SourceKey:     sentence.SourceKey,
 			Option:        expectedOption,
 			Stance:        verdict.stance,
-			Reason:        verdict.reason,
 			Kept:          keptIDs[sentence.ID],
+			DropReason:    verdict.reason,
 			TextPreview80: truncateRunes(strings.TrimSpace(sentence.Text), 80),
 		}
-		if !entry.Kept {
+		if !entry.Kept && entry.DropReason == "" {
 			if callErr != nil {
-				// The gate never produced a judgment for this batch, so the
-				// per-sentence verdicts are absent, not "missing" from the model.
+				// The gate never produced a judgment, so the per-sentence
+				// verdicts are absent, not "missing" from the model.
 				entry.DropReason = "judgment unavailable (gate error)"
 			} else {
-				entry.DropReason = stanceDropReason(plan, sentence, expectedOption, verdict)
+				entry.DropReason = "not kept"
 			}
 		}
 		judgments = append(judgments, entry)
 	}
-	t.stance = stanceGateTraceSection{
-		ElapsedMS:    elapsed.Milliseconds(),
-		Error:        errorString(callErr),
-		Stats:        stanceStatsTrace{Judged: stats.Judged, Regret: stats.Regret, Negative: stats.Negative, Rejected: stats.Rejected},
-		KeptBySource: keptBySource,
-		Judgments:    judgments,
+	if batches == nil {
+		batches = []stanceBatchTrace{}
 	}
-}
-
-// stanceDropReason explains why one pool sentence did not survive the gate. It
-// re-derives only the checks the gate already made; it never feeds back.
-func stanceDropReason(plan QueryPlan, sentence search.AtomicSentence, expectedOption string, verdict stanceVerdict) string {
-	switch {
-	case plan.isCompare() && expectedOption == "":
-		return "not sent: no resolvable compare option"
-	case !verdict.seen:
-		return "missing judgment"
-	case !verdict.wellFormed:
-		return "malformed stance"
-	case verdict.duplicate:
-		return "duplicate judgment"
-	case verdict.stance == stanceReject:
-		return "stance REJECT"
-	case plan.isCompare() && !stanceOptionMatches(plan, verdict.option, expectedOption):
-		return "option mismatch: expected " + expectedOption + ", got " + verdict.option
-	case verdict.stance == stanceNegative:
-		return "NEGATIVE not needed (option shortfall already filled)"
-	default:
-		return "not kept"
+	t.stance = stanceGateTraceSection{
+		ElapsedMS: elapsed.Milliseconds(),
+		Error:     errorString(callErr),
+		Stats: stanceStatsTrace{
+			Batches:      stats.Batches,
+			Judged:       stats.Judged,
+			Picked:       stats.Picked,
+			Regret:       stats.Regret,
+			Negative:     stats.Negative,
+			Rejected:     stats.Rejected,
+			MissingCount: stats.MissingCount,
+		},
+		MissingCount: stats.MissingCount,
+		KeptBySource: keptBySource,
+		Batches:      batches,
+		Judgments:    judgments,
 	}
 }
 
@@ -1236,9 +1196,17 @@ func (t *searchTrace) recordGapSearch(data gapTraceData) {
 		Queries:        nonNilStrings(data.Queries),
 		PlannedQueries: nonNilStrings(data.PlannedQueries),
 		RawCount:       data.RawCount,
-		GateStats:      stanceStatsTrace{Judged: data.GateStats.Judged, Regret: data.GateStats.Regret, Negative: data.GateStats.Negative, Rejected: data.GateStats.Rejected},
-		Contributed:    data.Contributed,
-		Calls:          data.Calls,
+		GateStats: stanceStatsTrace{
+			Batches:      data.GateStats.Batches,
+			Judged:       data.GateStats.Judged,
+			Picked:       data.GateStats.Picked,
+			Regret:       data.GateStats.Regret,
+			Negative:     data.GateStats.Negative,
+			Rejected:     data.GateStats.Rejected,
+			MissingCount: data.GateStats.MissingCount,
+		},
+		Contributed: data.Contributed,
+		Calls:       data.Calls,
 	}
 }
 
@@ -1272,6 +1240,9 @@ func (t *searchTrace) finalize(result model.SearchResult, searchErr error) {
 	}
 	if t.stance.Judgments == nil {
 		t.stance.Judgments = []stanceJudgmentTrace{}
+	}
+	if t.stance.Batches == nil {
+		t.stance.Batches = []stanceBatchTrace{}
 	}
 	if t.stance.KeptBySource == nil {
 		t.stance.KeptBySource = map[string]int{}
@@ -1342,11 +1313,10 @@ type plannerPlanTrace struct {
 }
 
 type dispatchedQueryTrace struct {
-	Query             string `json:"query"`
-	Option            string `json:"option"`
-	Source            string `json:"source"`
-	SkippedByPreprobe bool   `json:"skipped_by_preprobe"`
-	Dispatched        bool   `json:"dispatched"`
+	Query      string `json:"query"`
+	Option     string `json:"option"`
+	Source     string `json:"source"`
+	Dispatched bool   `json:"dispatched"`
 }
 
 type plannerTraceSection struct {
@@ -1372,14 +1342,13 @@ type rawItemTrace struct {
 }
 
 type rawQueryTrace struct {
-	Query             string         `json:"query"`
-	Source            string         `json:"source"`
-	Option            string         `json:"option"`
-	ElapsedMS         int64          `json:"elapsed_ms"`
-	Error             string         `json:"error"`
-	Count             int            `json:"count"`
-	SkippedByPreprobe bool           `json:"skipped_by_preprobe"`
-	Items             []rawItemTrace `json:"items"`
+	Query     string         `json:"query"`
+	Source    string         `json:"source"`
+	Option    string         `json:"option"`
+	ElapsedMS int64          `json:"elapsed_ms"`
+	Error     string         `json:"error"`
+	Count     int            `json:"count"`
+	Items     []rawItemTrace `json:"items"`
 }
 
 type filterDroppedTrace struct {
@@ -1432,17 +1401,39 @@ type atomicPoolTraceSection struct {
 }
 
 type stanceStatsTrace struct {
-	Judged   int `json:"judged"`
-	Regret   int `json:"regret"`
-	Negative int `json:"negative"`
-	Rejected int `json:"rejected"`
+	Batches      int `json:"batches"`
+	Judged       int `json:"judged"`
+	Picked       int `json:"picked"`
+	Regret       int `json:"regret"`
+	Negative     int `json:"negative"`
+	Rejected     int `json:"rejected"`
+	MissingCount int `json:"missing_count"`
+}
+
+// stanceBatchTrace is one stance-gate LLM call. It exists so a truncated or
+// failed batch is visible in the trace instead of only shrinking the pool: the
+// sentence count, the articles it carried, its elapsed time, its error, whether
+// the provider cut it off at max_tokens and the ids it picked are recorded for
+// every batch.
+type stanceBatchTrace struct {
+	Index         int      `json:"index"`
+	ArticleIDs    []string `json:"article_ids"`
+	SentenceCount int      `json:"sentence_count"`
+	ElapsedMS     int64    `json:"elapsed_ms"`
+	Error         string   `json:"error"`
+	Attempts      int      `json:"attempts"`
+	Truncated     bool     `json:"truncated"`
+	Picked        []string `json:"picked"`
 }
 
 type stanceJudgmentTrace struct {
-	ID            string `json:"id"`
-	SourceKey     string `json:"source_key"`
-	Option        string `json:"option"`
-	Stance        string `json:"stance"`
+	ID        string `json:"id"`
+	SourceKey string `json:"source_key"`
+	Option    string `json:"option"`
+	Stance    string `json:"stance"`
+	// Reason is kept for schema stability: the v0.6 contract no longer asks the
+	// model for reasons (they cost completion tokens without changing a
+	// decision), so it stays empty.
 	Reason        string `json:"reason"`
 	Kept          bool   `json:"kept"`
 	DropReason    string `json:"drop_reason"`
@@ -1453,7 +1444,9 @@ type stanceGateTraceSection struct {
 	ElapsedMS    int64                 `json:"elapsed_ms"`
 	Error        string                `json:"error"`
 	Stats        stanceStatsTrace      `json:"stats"`
+	MissingCount int                   `json:"missing_count"`
 	KeptBySource map[string]int        `json:"kept_by_source"`
+	Batches      []stanceBatchTrace    `json:"batches"`
 	Judgments    []stanceJudgmentTrace `json:"judgments"`
 }
 
@@ -1554,22 +1547,22 @@ func plannerPlanTraceFor(plan QueryPlan) plannerPlanTrace {
 }
 
 // dispatchedQueriesFor lists the plan's executable queries plus the global and
-// GitHub dispatches. reachable is false when no Zhihu client is configured;
-// preprobeUsed marks the first planned angle as the reused clarify pre-probe.
-func dispatchedQueriesFor(plan QueryPlan, tech, reachable, preprobeUsed bool) []dispatchedQueryTrace {
+// GitHub dispatches. reachable is false when no Zhihu client is configured.
+// Every planned query is a real dispatch; v0.6 removed the clarify pre-probe
+// that used to replace the first angle, so nothing can mark a planned query as
+// skipped.
+func dispatchedQueriesFor(plan QueryPlan, tech, reachable bool) []dispatchedQueryTrace {
 	queries := plan.queries()
 	if len(queries) > 6 {
 		queries = queries[:6]
 	}
 	out := make([]dispatchedQueryTrace, 0, len(queries)+2)
-	for index, query := range queries {
-		skipped := preprobeUsed && index == 0
+	for _, query := range queries {
 		out = append(out, dispatchedQueryTrace{
-			Query:             query.Query,
-			Option:            query.Option,
-			Source:            "zhihu",
-			SkippedByPreprobe: skipped,
-			Dispatched:        reachable && !skipped,
+			Query:      query.Query,
+			Option:     query.Option,
+			Source:     "zhihu",
+			Dispatched: reachable,
 		})
 	}
 	globalQuery := plan.GlobalQuery

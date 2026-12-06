@@ -35,6 +35,7 @@
       </nav>
 
       <div class="header-actions">
+        <button id="welcome-button" class="ghost-chip welcome-chip" type="button" aria-haspopup="dialog" title="欢迎 / 账号：重新打开登录与 Key 配置"><span class="welcome-chip-wide">欢迎 / 账号</span><span class="welcome-chip-narrow">欢迎</span></button>
         <span id="quota-chip" class="quota-chip" role="status" title="每次新的反搜消耗 1 次免费额度；查看档案与填写反馈不消耗。">免费 2/2</span>
         <button id="key-button" class="ghost-chip" type="button" aria-haspopup="dialog" title="配置 DeepSeek API Key（只保存在本机）">配置 Key</button>
         <div id="auth-chip" class="auth-slot"></div>
@@ -167,6 +168,44 @@
       <div class="dialog-actions">
         <button id="account-cancel" class="btn btn-quiet" type="button">返回</button>
         <button id="logout-button" class="btn btn-quiet" type="button">退出登录</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="welcome-dialog" class="dialog welcome-dialog" aria-labelledby="welcome-title" tabindex="-1">
+    <div class="dialog-form welcome-form">
+      <div class="welcome-head">
+        <p class="welcome-kicker">WELCOME / 欢迎</p>
+        <h2 id="welcome-title" class="dialog-title">先看后悔，再做决定</h2>
+        <p class="welcome-copy">两项配置都可以跳过：不登录、不填 Key，也能先免费体验 2 次。</p>
+      </div>
+
+      <section class="welcome-section" aria-labelledby="welcome-section-oauth">
+        <div class="welcome-section-head">
+          <h3 id="welcome-section-oauth" class="welcome-section-title">A · 知乎账号</h3>
+          <span class="welcome-section-note">可选</span>
+        </div>
+        <div id="welcome-oauth-slot" class="welcome-oauth-slot"></div>
+      </section>
+
+      <section class="welcome-section" aria-labelledby="welcome-section-key">
+        <div class="welcome-section-head">
+          <h3 id="welcome-section-key" class="welcome-section-title">B · DeepSeek Key</h3>
+          <span class="welcome-section-note">可选，不限次数</span>
+        </div>
+        <label class="field-label welcome-key-label" for="welcome-key-input">DeepSeek API Key</label>
+        <div class="key-input-wrap">
+          <input id="welcome-key-input" class="text-input" type="password" autocomplete="off" spellcheck="false" placeholder="sk-..." aria-describedby="welcome-key-hint">
+          <button id="welcome-key-reveal" class="key-reveal" type="button" aria-label="显示或隐藏 Key" aria-pressed="false">显示</button>
+        </div>
+        <p id="welcome-key-hint" class="field-hint">只保存在这台浏览器的 localStorage，只通过 <code class="mono">X-DeepSeek-Key</code> 请求头发送，不会写进服务器日志或数据库。</p>
+        <button id="welcome-key-save" class="btn btn-quiet welcome-key-save" type="button">保存 Key（不限次数使用）</button>
+        <p id="welcome-key-status" class="key-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <div class="welcome-free-wrap">
+        <button id="welcome-free" class="welcome-free" type="button">暂不配置，先免费体验 2 次 →</button>
+        <p class="welcome-fine">免费体验按新的决定计数；查看档案与填写反馈不消耗额度。</p>
       </div>
     </div>
   </dialog>

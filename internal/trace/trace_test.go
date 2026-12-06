@@ -271,11 +271,16 @@ func TestUntouchedSearchTraceHasRequiredSchema(t *testing.T) {
 	}
 
 	stance := requireMap(t, doc["stance_gate"], "stance_gate")
-	requireExactKeys(t, stance, "stance_gate", "elapsed_ms", "error", "stats", "kept_by_source", "judgments")
+	requireExactKeys(t, stance, "stance_gate",
+		"elapsed_ms", "error", "stats", "missing_count", "kept_by_source", "batches", "judgments")
 	stats := requireMap(t, stance["stats"], "stance_gate.stats")
-	requireExactKeys(t, stats, "stance_gate.stats", "judged", "regret", "negative", "rejected")
+	requireExactKeys(t, stats, "stance_gate.stats",
+		"batches", "judged", "picked", "regret", "negative", "rejected", "missing_count")
 	if got := len(requireMap(t, stance["kept_by_source"], "stance_gate.kept_by_source")); got != 0 {
 		t.Fatalf("stance_gate.kept_by_source = %d, want 0", got)
+	}
+	if got := len(requireSlice(t, stance["batches"], "stance_gate.batches")); got != 0 {
+		t.Fatalf("stance_gate.batches = %d, want 0", got)
 	}
 	if got := len(requireSlice(t, stance["judgments"], "stance_gate.judgments")); got != 0 {
 		t.Fatalf("stance_gate.judgments = %d, want 0", got)

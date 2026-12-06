@@ -6,53 +6,47 @@ import (
 	"testing"
 )
 
-// TestClarifyWithMetaExposesPreprobeTrace pins the observation contract the
-// v0.5 clarify trace relies on: the exact pre-probe query, the raw returned
-// titles and the fallback flag are reported without changing any question.
-func TestClarifyWithMetaExposesPreprobeTrace(t *testing.T) {
+// TestClarifyWithMetaExposesPlanWithoutPreprobe pins the v0.6 clarify
+// observation contract: Clarify exposes its deterministic plan and the fallback
+// flag, but performs no Zhihu pre-probe and leaves the pre-probe trace fields
+// empty.
+func TestClarifyWithMetaExposesPlanWithoutPreprobe(t *testing.T) {
 	cache := newFakeCache()
-	zhihuFake := newFakeZhihu(t)
-	client := newZhihuClient(t, zhihuFake, cache)
 	llm := newFakeLLM(t, defaultLLMReply)
-	svc := newService(t, newFakeStore(), cache, llm, client)
+	svc := newService(t, newFakeStore(), cache, llm, nil)
 	decision := testDecision("想买一台扫地机器人，租房，家里有长毛猫")
 
 	questions, meta, err := svc.ClarifyWithMeta(context.Background(), decision, "")
 	if err != nil {
 		t.Fatalf("ClarifyWithMeta: %v", err)
 	}
-	if len(questions) < 2 {
-		t.Fatalf("questions = %d, want at least 2", len(questions))
+	if len(questions) != 3 {
+		t.Fatalf("questions = %d, want exactly 3", len(questions))
 	}
-	if meta.PreprobeQuery == "" || !strings.Contains(meta.PreprobeQuery, "后悔") {
-		t.Fatalf("preprobe query = %q, want the bounded regret query", meta.PreprobeQuery)
+	if meta.Plan.Mode == "" || meta.Topic == "" {
+		t.Fatalf("plan metadata is empty: %+v", meta)
 	}
-	if len(meta.PreprobeTitles) == 0 {
-		t.Fatal("preprobe raw titles are empty, want the returned Zhihu titles")
-	}
-	for _, title := range meta.PreprobeTitles {
-		if strings.TrimSpace(title) == "" {
-			t.Fatalf("preprobe titles contain an empty entry: %v", meta.PreprobeTitles)
-		}
-		if runeLenEngine(title) > 120 {
-			t.Fatalf("preprobe title was not capped for the trace: %q", title)
-		}
+	if meta.PreprobeQuery != "" || len(meta.PreprobeTitles) != 0 || meta.PreprobeCacheHit {
+		t.Fatalf("v0.6 must not expose pre-probe observations: %+v", meta)
 	}
 	if meta.UsedFallback {
 		t.Fatal("a healthy model answer must not be reported as fallback")
 	}
-	if got := zhihuFake.callCount(); got != 1 {
-		t.Fatalf("zhihu calls = %d, want exactly 1 pre-probe", got)
+	if got := llm.callCount(); got != 1 {
+		t.Fatalf("LLM calls = %d, want exactly 1 clarify heuristic call", got)
 	}
 
-	// A second call is still served from the clarify cache, and the trace meta
-	// stays available (titles came from the cached pre-probe items).
+	// A second call is still served from the clarify cache and keeps the same
+	// observation contract.
 	_, meta2, err := svc.ClarifyWithMeta(context.Background(), decision, "")
 	if err != nil {
 		t.Fatalf("cached ClarifyWithMeta: %v", err)
 	}
-	if len(meta2.PreprobeTitles) == 0 {
-		t.Fatal("cached clarify lost the raw preprobe titles")
+	if meta2.Plan.Mode == "" {
+		t.Fatal("cached clarify lost the plan metadata")
+	}
+	if meta2.PreprobeQuery != "" || len(meta2.PreprobeTitles) != 0 {
+		t.Fatalf("cached clarify exposed stale pre-probe data: %+v", meta2)
 	}
 }
 

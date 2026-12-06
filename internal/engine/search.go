@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 
 	"fanzhesou/internal/model"
-	"fanzhesou/internal/preprobe"
 	"fanzhesou/internal/trace"
 	"fanzhesou/internal/zhihu"
 )
@@ -322,55 +321,10 @@ func searchCacheKeyV04(decisionText string, answers []model.ClarifyAnswer, plan 
 	}
 	sort.Strings(normalized)
 	parts = append(parts, normalized...)
-	return cacheKey("engine:search:v10:", parts...)
-}
-
-func (s *Service) loadPreprobeItems(ctx context.Context, decisionText string) ([]zhihu.Item, bool) {
-	if s.deps.Cache == nil || strings.TrimSpace(decisionText) == "" {
-		return nil, false
-	}
-	data, ok := preprobe.Load(ctx, s.deps.Cache, decisionText)
-	if !ok {
-		return nil, false
-	}
-	items := decodePreprobeItems(data)
-	if len(items) == 0 {
-		return nil, false
-	}
-	return items, true
-}
-
-// decodePreprobeItems accepts both the Go-marshalled []zhihu.Item payload and a
-// raw search envelope, because Clarify may cache either form.
-func decodePreprobeItems(data []byte) []zhihu.Item {
-	var items []zhihu.Item
-	if err := json.Unmarshal(data, &items); err == nil && hasUsablePreprobeItem(items) {
-		return items
-	}
-	var wrapped struct {
-		Items []zhihu.Item `json:"Items"`
-		Data  struct {
-			Items []zhihu.Item `json:"Items"`
-		} `json:"Data"`
-	}
-	if err := json.Unmarshal(data, &wrapped); err == nil {
-		if len(wrapped.Items) == 0 {
-			wrapped.Items = wrapped.Data.Items
-		}
-		if hasUsablePreprobeItem(wrapped.Items) {
-			return wrapped.Items
-		}
-	}
-	return nil
-}
-
-func hasUsablePreprobeItem(items []zhihu.Item) bool {
-	for _, item := range items {
-		if strings.TrimSpace(item.Title) != "" && itemURL(item) != "" {
-			return true
-		}
-	}
-	return false
+	// v11: v0.6 changed the stance gate, summary synthesis and candidate order,
+	// so a v10 cached result would serve pre-v0.6 cards from Redis. Bumping the
+	// version retires every stale entry instead of mixing generations.
+	return cacheKey("engine:search:v11:", parts...)
 }
 
 // bannedQueryWords must never appear in a reverse query: they turn the search

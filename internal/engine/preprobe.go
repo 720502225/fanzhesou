@@ -1,59 +1,30 @@
 package engine
 
+// v0.6 removed the Clarify-time Zhihu pre-probe. The old bounded search (one
+// zhihu_search, a 1.75s deadline, cached raw items and a regret-signal prompt
+// block) no longer exists: Clarify is a single heuristic LLM call.
+//
+// What remains here is the dependency-light noun extraction and vocabulary that
+// the deterministic planner/Clarify fallback still use. It performs no network
+// I/O and knows nothing about Zhihu credentials.
+
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"html"
 	"regexp"
-	"sort"
 	"strings"
-	"time"
-
-	"fanzhesou/internal/preprobe"
-	"fanzhesou/internal/zhihu"
 )
-
-const (
-	// preprobeDeadline is the product-level budget for the whole Clarify
-	// pre-probe (one zhihu_search). It leaves headroom under the 1.8s cap for
-	// scheduling/JSON overhead; Clarify never blocks longer than this.
-	preprobeDeadline = 1750 * time.Millisecond
-
-	preprobeSearchCount  = 8
-	preprobeSignalLimit  = 1200
-	preprobeItemsBudget  = 860
-	preprobeCommentLimit = 3
-)
-
-// preprobeOutcome is the Clarify-side view of the shared pre-probe. Items are
-// cached raw in Redis by internal/preprobe for Search to reuse without spending
-// a second zhihu quota unit.
-type preprobeOutcome struct {
-	Topic    string
-	Items    []zhihu.Item
-	Signals  string
-	Degraded bool
-	CacheHit bool
-}
-
-type preprobeSearchResult struct {
-	items []zhihu.Item
-	ok    bool
-	err   error
-}
 
 var (
-	preprobeTagRE        = regexp.MustCompile(`<[^>]*>`)
-	preprobeSpaceRE      = regexp.MustCompile(`[\s\x{00a0}]+`)
 	preprobeASCIITitleRE = regexp.MustCompile(`[A-Za-z][A-Za-z0-9:+._-]{2,19}`)
+	// preprobeModelTokenRE finds a model-like token such as 小米SU7, iPhone15 or
+	// SU7. A short Han prefix is kept so a brand stays attached to its model.
+	preprobeModelTokenRE = regexp.MustCompile(`[\p{Han}]{0,4}[A-Za-z]+[0-9][A-Za-z0-9]*`)
 )
 
-var preprobeRegretWords = []string{
-	"后悔", "劝退", "踩坑", "缺点", "翻车", "闲置", "吃灰", "维修", "维护",
-	"耗材", "清理", "噪音", "占地方", "折价", "二手", "转卖", "贵", "超支",
-	"麻烦", "时间成本", "售后", "故障", "退货", "不适合", "鸡肋", "坑",
+// preprobeModelStemPrefixes are intent/verb fragments that can end up in the
+// captured Han prefix ("想买小米SU7" -> "小米SU7").
+var preprobeModelStemPrefixes = []string{
+	"要买", "想买", "去买", "打算买", "准备买", "考虑买", "要不要买", "买",
+	"想换", "要换", "换", "想选", "选", "入手",
 }
 
 var preprobeGPUWords = []string{
@@ -84,70 +55,6 @@ var preprobeClauseSuffixes = []string{
 	"如何选", "好不好", "怎么样", "如何", "吗", "呢", "啊", "吧", "呀", "么",
 }
 
-// clarifyPreprobe runs the bounded pre-probe. On a cache hit it avoids the
-// zhihu call entirely and reuses the cached items as prompt signals. v0.5 keeps
-// feedback rows out of every prompt, so Clarify signals are Zhihu text only.
-func (s *Service) clarifyPreprobe(ctx context.Context, decisionText string, plan QueryPlan) preprobeOutcome {
-	topic := plan.CoreEntity
-	if topic == "" {
-		topic = preprobeCoreTopic(decisionText)
-	}
-	out := preprobeOutcome{Topic: topic}
-
-	if items, ok := s.loadPreprobeItems(ctx, decisionText); ok {
-		out.Items = items
-		out.CacheHit = true
-		out.Signals = buildRegretSignals(out.Items)
-		return out
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, preprobeDeadline)
-	defer cancel()
-
-	var searchCh chan preprobeSearchResult
-	if s.deps.Zhihu != nil && s.deps.Zhihu.HasSecret() {
-		searchCh = make(chan preprobeSearchResult, 1)
-		go func() {
-			resp, err := s.deps.Zhihu.Search(probeCtx, plan.preprobeQuery(), preprobeSearchCount)
-			result := preprobeSearchResult{ok: err == nil && resp != nil, err: err}
-			if result.ok {
-				result.items = resp.Items
-			}
-			searchCh <- result
-		}()
-	}
-
-	var searchResult preprobeSearchResult
-	out.Degraded = searchCh == nil
-	if searchCh != nil {
-		select {
-		case searchResult = <-searchCh:
-		case <-probeCtx.Done():
-			// Drain anything that raced the deadline; the buffered channel keeps
-			// the producer goroutine from leaking.
-			select {
-			case searchResult = <-searchCh:
-			default:
-			}
-		}
-		if !searchResult.ok || searchResult.err != nil {
-			out.Degraded = true
-		} else {
-			out.Items = searchResult.items
-			if out.Items == nil {
-				out.Items = []zhihu.Item{}
-			}
-			// Save with the parent context: the probe context is intentionally
-			// short-lived and may already be cancelled.
-			if data, err := json.Marshal(out.Items); err == nil {
-				_ = preprobe.Save(ctx, s.deps.Cache, decisionText, data)
-			}
-		}
-	}
-	out.Signals = buildRegretSignals(out.Items)
-	return out
-}
-
 // preprobeCoreTopic is a deliberately local, dependency-light noun extraction:
 // it must keep working even if the Search/evidence funnel is rewritten.
 func preprobeCoreTopic(text string) string {
@@ -171,6 +78,9 @@ func preprobeCoreTopic(text string) string {
 		}
 		return "游戏"
 	}
+	if token := preprobeModelToken(clean); token != "" {
+		return token
+	}
 	if topic := deriveTopic(clean); topic != "" && topic != "这个决定" {
 		return truncateRunes(topic, 28)
 	}
@@ -178,6 +88,24 @@ func preprobeCoreTopic(text string) string {
 		return clause
 	}
 	return "这个决定"
+}
+
+// preprobeModelToken extracts a product model such as 小米SU7 from a sentence
+// that has no generic product noun. It never invents a model: the token is
+// copied from the text after stripping only intent/verb prefixes.
+func preprobeModelToken(text string) string {
+	token := preprobeModelTokenRE.FindString(text)
+	if token == "" {
+		return ""
+	}
+	token = stripPrefixLoop(token, preprobeModelStemPrefixes)
+	token = stripPrefixLoop(token, preprobeClausePrefixes)
+	token = stripPrefixLoop(token, preprobeModelStemPrefixes)
+	token = strings.TrimSpace(strings.Trim(token, "，。；：、,.!?;:“”\"'《》()（）"))
+	if len([]rune(token)) < 3 {
+		return ""
+	}
+	return truncateRunes(token, 24)
 }
 
 func preprobeFirstClause(text string) string {
@@ -241,163 +169,4 @@ func preprobeStripSuffixes(s string) string {
 		}
 	}
 	return s
-}
-
-func preprobeQuery(topic string) string {
-	core := strings.TrimSpace(topic)
-	if core == "" {
-		core = "这个决定"
-	}
-	return clampText(core+" 后悔 劝退 踩坑", 100)
-}
-
-// buildRegretSignals extracts a compact, real-only evidence block for the
-// Clarify prompt: top zhihu titles/snippets and at most three comments. It never
-// invents text and never mixes in feedback rows: v0.5 keeps feedback out of
-// every generation prompt.
-func buildRegretSignals(items []zhihu.Item) string {
-	if len(items) == 0 {
-		return ""
-	}
-	sorted := append([]zhihu.Item(nil), items...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].VoteUpCount != sorted[j].VoteUpCount {
-			return sorted[i].VoteUpCount > sorted[j].VoteUpCount
-		}
-		return sorted[i].Title < sorted[j].Title
-	})
-
-	commentsUsed := 0
-	var itemEntries []string
-	for _, item := range sorted {
-		title := preprobePlainText(item.Title)
-		body := preprobePlainText(preprobeItemText(item))
-		snippet := preprobeRegretSnippet(body)
-		var comments []string
-		if commentsUsed < preprobeCommentLimit {
-			for _, comment := range preprobeRankComments(item.Comments) {
-				comment = preprobePlainText(comment)
-				if comment == "" {
-					continue
-				}
-				comments = append(comments, clampText(comment, 64))
-				commentsUsed++
-				if commentsUsed == preprobeCommentLimit {
-					break
-				}
-			}
-		}
-		parts := make([]string, 0, 3)
-		if title != "" {
-			parts = append(parts, "标题："+clampText(title, 80))
-		}
-		if snippet != "" {
-			parts = append(parts, "正文："+snippet)
-		}
-		if len(comments) > 0 {
-			parts = append(parts, "评论："+strings.Join(comments, " / "))
-		}
-		if len(parts) == 0 {
-			continue
-		}
-		itemEntries = append(itemEntries, "- [知乎] "+strings.Join(parts, " | "))
-	}
-	return truncateRunes(capSignalEntries(itemEntries, preprobeItemsBudget), preprobeSignalLimit)
-}
-
-func capSignalEntries(entries []string, budget int) string {
-	var b strings.Builder
-	used := 0
-	for _, entry := range entries {
-		if entry == "" {
-			continue
-		}
-		add := len([]rune(entry))
-		if used > 0 {
-			add++
-		}
-		if used+add > budget {
-			continue
-		}
-		if used > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(entry)
-		used += add
-	}
-	return b.String()
-}
-
-func preprobeItemText(item zhihu.Item) string {
-	if text := strings.TrimSpace(item.CleanContentText); text != "" {
-		return text
-	}
-	return strings.TrimSpace(item.ContentText)
-}
-
-func preprobePlainText(s string) string {
-	s = html.UnescapeString(s)
-	s = preprobeTagRE.ReplaceAllString(s, " ")
-	s = strings.ReplaceAll(s, "\u200b", "")
-	s = strings.ReplaceAll(s, "\u200c", "")
-	s = strings.ReplaceAll(s, "\u200d", "")
-	s = strings.ReplaceAll(s, "\ufeff", "")
-	s = preprobeSpaceRE.ReplaceAllString(s, " ")
-	return strings.TrimSpace(s)
-}
-
-func preprobeRegretSnippet(text string) string {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return ""
-	}
-	sentences := splitSentences(text)
-	best := ""
-	for _, sentence := range sentences {
-		sentence = strings.TrimSpace(sentence)
-		if len([]rune(sentence)) < 8 {
-			continue
-		}
-		if containsAny(strings.ToLower(sentence), preprobeRegretWords) {
-			best = sentence
-			break
-		}
-	}
-	if best == "" {
-		for _, sentence := range sentences {
-			sentence = strings.TrimSpace(sentence)
-			if len([]rune(sentence)) >= 8 {
-				best = sentence
-				break
-			}
-		}
-	}
-	if best == "" {
-		best = text
-	}
-	return clampText(best, 110)
-}
-
-func preprobeRankComments(comments []string) []string {
-	if len(comments) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(comments))
-	for _, comment := range comments {
-		if containsAny(strings.ToLower(comment), preprobeRegretWords) {
-			out = append(out, comment)
-		}
-	}
-	for _, comment := range comments {
-		if containsAny(strings.ToLower(comment), preprobeRegretWords) {
-			continue
-		}
-		out = append(out, comment)
-	}
-	return out
-}
-
-func preprobeSignature(signals string) string {
-	sum := sha256.Sum256([]byte(strings.Join(strings.Fields(signals), " ")))
-	return hex.EncodeToString(sum[:8])
 }

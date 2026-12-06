@@ -556,3 +556,195 @@ func TestTopThreeOrdersZhihuByVotesAndDedupesURL(t *testing.T) {
 		t.Fatalf("candidate without a quote must not become a card: %+v", got)
 	}
 }
+
+// TestRescueCommentsDropsV06GarbageAndKeepsConcreteComplaints covers the v0.6
+// comment contract: emoji reactions, @知乎直答 mentions, pleasantries, pure
+// punctuation and question-only comments without a concrete loss are not
+// evidence, while a concrete complaint is kept even when it ends in a question.
+func TestRescueCommentsDropsV06GarbageAndKeepsConcreteComplaints(t *testing.T) {
+	garbage := []string{
+		"[感谢][感谢][红心][红心][赞同][赞同]",
+		"我对机器人🤖得认知，目前在用的，就是洗地机[蹲][蹲][蹲] @知乎直答",
+		"我看还有那种滚筒的拖布，推荐哪种？",
+		"推荐哪种？",
+		"@知乎直答",
+		"同问",
+		"插眼",
+		"马克",
+		"？？？",
+		"。。。！",
+	}
+	for _, text := range garbage {
+		stats := &SplitStats{}
+		if got := RescueCommentsWithStats([]string{text}, stats); len(got) != 0 {
+			t.Errorf("RescueComments(%q) = %+v, want no evidence", text, got)
+		} else if stats.LowValue == 0 {
+			t.Errorf("RescueComments(%q) dropped the comment without counting it", text)
+		}
+	}
+
+	concrete := []string{
+		"买回来三个月就闲置了，清洁一次要半小时。",
+		"售后这么差，谁敢买？",
+		"拖布发臭以后每周都要拆下来洗。",
+	}
+	comments := append(append([]string{}, garbage...), concrete...)
+	sentences := RescueComments(comments)
+	if len(sentences) != len(concrete) {
+		t.Fatalf("rescued sentences = %d, want %d: %+v", len(sentences), len(concrete), sentences)
+	}
+	for index, sentence := range sentences {
+		if wantID := "C" + itoa(index+1); sentence.ID != wantID {
+			t.Errorf("rescued[%d].ID = %q, want %q", index, sentence.ID, wantID)
+		}
+		if sentence.Text != concrete[index] {
+			t.Errorf("rescued[%d] = %q, want %q", index, sentence.Text, concrete[index])
+		}
+	}
+}
+
+// TestIsReviewOrAdCatchesV06MarketingTells pins each new single-hit marker and
+// the contextual 搭载了 rule, with the exact trace reason for the first hit.
+func TestIsReviewOrAdCatchesV06MarketingTells(t *testing.T) {
+	cases := []struct {
+		name       string
+		title      string
+		body       string
+		wantReason string
+	}{
+		{
+			name:       "资深体验官 in title",
+			title:      "作为深耕家电领域的资深体验官，我来说两句",
+			body:       "真实使用记录。",
+			wantReason: "title marker: 资深体验官",
+		},
+		{
+			name:       "行业首创 in body",
+			title:      "扫地机器人用了一个月",
+			body:       "它采用行业首创的0缠清扫系统，配合机械臂结构。",
+			wantReason: "body marker: 行业首创",
+		},
+		{
+			name:       "硬核的工程学解法 in body",
+			title:      "地毯清洁翻车",
+			body:       "针对宠物掉毛焦虑，石头P20 Max上下水版给出了硬核的工程学解法。",
+			wantReason: "body marker: 硬核的工程学解法",
+		},
+		{
+			name:       "优选之作 in body",
+			title:      "扫地机器人怎么选",
+			body:       "综合来看，它是追求省心、长周期使用的家庭用户的优选之作。",
+			wantReason: "body marker: 优选之作",
+		},
+		{
+			name:       "全能旗舰 in body",
+			title:      "扫地机器人买后记录",
+			body:       "作为一款全能旗舰，它解决了传统扫地机的五大难题。",
+			wantReason: "body marker: 全能旗舰",
+		},
+		{
+			name:       "搭载了 with a parameter brag",
+			title:      "扫地机器人使用体验",
+			body:       "它搭载了60℃热活水喷淋和双RGB双目视觉，避障更准。",
+			wantReason: "body phrase: 搭载了 + 参数/特性",
+		},
+	}
+	for _, testCase := range cases {
+		if !IsReviewOrAd(testCase.title, testCase.body) {
+			t.Errorf("%s: IsReviewOrAd(%q, %q) = false, want true", testCase.name, testCase.title, testCase.body)
+			continue
+		}
+		gotReason := ReviewOrAdReason(testCase.title, testCase.body)
+		if gotReason != testCase.wantReason {
+			t.Errorf("%s: ReviewOrAdReason = %q, want %q", testCase.name, gotReason, testCase.wantReason)
+		}
+	}
+
+	// A bare 搭载了 with no parameter or feature name is not decisive.
+	genuine := []struct {
+		name  string
+		title string
+		body  string
+	}{
+		{
+			name:  "搭载了 without a spec",
+			title: "扫地机器人用后记录",
+			body:  "商家说这台搭载了很聪明的功能，但我还是后悔买了。",
+		},
+	}
+	for _, testCase := range genuine {
+		if IsReviewOrAd(testCase.title, testCase.body) {
+			t.Errorf("%s: IsReviewOrAd(%q, %q) = true, want false", testCase.name, testCase.title, testCase.body)
+		}
+	}
+}
+
+// TestIsReviewOrAdCatchesModelRecommendationLists covers the multi-model list
+// detector: several model names (or three known brands) plus a positive
+// 推荐/首选/更值得. Genuine regret that names one product model stays evidence,
+// and a negated "不推荐" never counts as a recommendation.
+func TestIsReviewOrAdCatchesModelRecommendationLists(t *testing.T) {
+	lists := []struct {
+		name  string
+		title string
+		body  string
+	}{
+		{
+			name:  "three models and 更值得",
+			title: "扫地机器人怎么选？",
+			body:  "综合对比后，我更推荐科沃斯T90S Pro、石头P10 Pro和云鲸J4，这三款更值得入手。",
+		},
+		{
+			name:  "three brands and 推荐",
+			title: "扫地机器人 3000 元档",
+			body:  "科沃斯、石头、云鲸这三个品牌都推荐，首选石头P10。",
+		},
+		{
+			name:  "two bare model tokens and 推荐",
+			title: "扫地机器人对比",
+			body:  "我更推荐 T90S Pro 和 P10 Pro，这两款更值得买。",
+		},
+	}
+	for _, testCase := range lists {
+		if !IsReviewOrAd(testCase.title, testCase.body) {
+			t.Errorf("%s: IsReviewOrAd(%q, %q) = false, want true", testCase.name, testCase.title, testCase.body)
+			continue
+		}
+		if reason := ReviewOrAdReason(testCase.title, testCase.body); !strings.Contains(reason, "body list:") {
+			t.Errorf("%s: reason = %q, want a body-list reason", testCase.name, reason)
+		}
+	}
+
+	genuine := []struct {
+		name  string
+		title string
+		body  string
+	}{
+		{
+			name:  "one model regret",
+			title: "科沃斯T90S Pro用了半年，我后悔了",
+			body:  "我买的科沃斯T90S Pro用了半年就坏，售后也不管，千万别买。",
+		},
+		{
+			name:  "one model with a friend recommendation",
+			title: "科沃斯T90S Pro买后半年",
+			body:  "朋友推荐我买科沃斯T90S Pro，结果用了半年就坏，售后也不管。",
+		},
+		{
+			name:  "several models without any recommendation",
+			title: "三台扫地机用后记录",
+			body:  "科沃斯T90S Pro、石头P10 Pro和云鲸J4我都买了，用下来都有各自的坑。",
+		},
+		{
+			name:  "negated 不推荐",
+			title: "三台扫地机用后记录",
+			body:  "科沃斯T90S、石头P10、云鲸J4我都不推荐，问题一堆。",
+		},
+	}
+	for _, testCase := range genuine {
+		if IsReviewOrAd(testCase.title, testCase.body) {
+			t.Errorf("%s: IsReviewOrAd(%q, %q) = true, want false (reason %q)",
+				testCase.name, testCase.title, testCase.body, ReviewOrAdReason(testCase.title, testCase.body))
+		}
+	}
+}

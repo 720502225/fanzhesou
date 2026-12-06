@@ -16,6 +16,9 @@ qa/browser/.profiles/
 qa/browser/artifacts/
 qa/v04/evidence/
 qa/v05/evidence/
+qa/v06/evidence/
+qa/v06/browser/evidence/
+qa/v06/browser/_scratch*.mjs
 web/_evidence/
 *.out
 coverage.*

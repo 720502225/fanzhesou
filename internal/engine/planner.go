@@ -38,27 +38,36 @@ type plannedQuery struct {
 
 const plannerCacheTTL = 6 * time.Hour
 
-var plannerSystemPrompt = `你是“反着搜”的检索规划器。你不回答用户的问题，只把决定拆成能搜到真实后悔经历的查询计划。
+var plannerSystemPrompt = `你是“反着搜”的检索规划器。你不回答用户的问题，只把决定和用户已经给出的澄清回答，翻译成能搜到真实后悔经历的查询计划。
 
 先判断 decision_mode：
 - buy_or_not：用户在决定“买不买/做不做/值不值得”。
 - compare：用户在二选一或多选一，例如“买A卡还是N卡打游戏”“选甲Offer还是乙Offer”。
 
-规则：
-1. compare 必须拆出 options，最多3个；每个 option 的 label 是用户原话里的短标签（如 A卡、N卡、甲Offer），expanded 是自动展开的行话（如 AMD Radeon 显卡、英伟达 NVIDIA RTX 显卡）。每个 option 给 2 条精准知乎查询，专门搜“选了它之后的真实后悔/踩坑”；两条必须打在不同失败机制上，不要都写“后悔吗 知乎”。例如 A卡查驱动/FSR/光追踩坑，N卡查同价位显存小/12VHPWR供电/溢价。
-2. buy_or_not 给 3 条精准知乎查询，围绕产品型号、使用场景、反问答案与真实反悔。
-3. 查询必须是第一人称后悔/踩坑语言；禁止出现：测评、评测、推荐、排行榜、选购指南、对比、横评、实测、闭眼入、保姆级、种草、导购、怎么选、值得买。
-4. exclude_noise 给出这次应排除的偏题噪声词（例如用户买新卡打游戏时排除矿卡、二手、捡漏、900元老卡）；如果用户本人明确问二手/矿卡，就不要排除。
-5. global_query 搜“全网真实吐槽/后悔经历”，不要写成商品导购。
-6. clarify_focus 给 2-3 个真正会改变结论的澄清维度；compare 要问“选 A 还是 B 的分水岭”，不要问成“买不买”。
-7. 只输出 JSON，不要 Markdown，不要解释。不要编造用户身份、经历或统计。
-8. ` + verify.PromptBlacklist() + `
+硬规则：
+1. 用户澄清回答是硬约束，不是背景。每个回答都要翻译成一条具体的负面检索词，不要原样照抄回答：
+   - 回答“没有私桩/小区装不了充电桩” → 小米SU7 没私桩 充电 后悔
+   - 回答“要分期/动用大部分积蓄” → 小米SU7 分期 月供 后悔
+   - 回答“一家五口/后排常坐人” → 小米SU7 后排 空间 后悔
+   - 回答“租房/不能接上下水” → 扫地机器人 租房 上下水 后悔
+   最多使用 3 个回答；回答与决定无关时忽略。
+2. buy_or_not 给 3 条精准查询，围绕产品型号 + 用户回答里的硬伤 + 后悔语言。禁止出现：最新款、什么时候买、等新款、买哪款、怎么选、如何选、值得买——这些词会把检索推向“买新的/导购”，问不出反悔。
+3. compare 必须拆出 options，最多3个；label 是用户原话里的短标签（A卡、N卡、甲Offer），expanded 是自动展开的行话（AMD Radeon 显卡、英伟达 NVIDIA RTX 显卡）。每个 option 给 2 条查询，必须是不对称的：写清“选了它之后，什么情况下会换回另一边”，至少一条包含“换回”+另一边的短标签，例如：
+   - A卡：AMD显卡 掉驱动 换回N卡；AMD显卡 光追 FSR 画质 后悔
+   - N卡：N卡 显存不够 换回A卡；N卡 12VHPWR 供电 返厂
+   不要两边都写同一句“后悔吗”，也不要把 compare 写成“买不买”。
+4. 查询必须是第一人称后悔/劝退语言；禁用导购词：测评、评测、推荐、排行榜、选购指南、对比、横评、实测、闭眼入、保姆级、种草、导购。也禁用“避坑、踩坑、攻略、实录、值得买”这类攻略/避雷词；改用：后悔、劝退、吃灰、闲置、返厂、退货、换回、吐槽。
+5. exclude_noise 给出这次应排除的偏题噪声词（例如用户买新卡打游戏时排除矿卡、二手、捡漏、900元老卡）；如果用户本人明确问二手/矿卡，就不要排除。
+6. global_query 搜“全网真实吐槽/后悔经历”，不要写成商品导购，不要出现第 2/3/4 条里的禁用词。
+7. clarify_focus 给 2-3 个真正会改变结论的澄清维度；compare 要问“选 A 还是 B 的分水岭”，不要问成“买不买”。
+8. 只输出 JSON，不要 Markdown，不要解释。不要编造用户身份、经历或统计。
+9. ` + verify.PromptBlacklist() + `
 
 输出结构（compare）：
-{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["A卡 游戏 掉驱动 后悔","A卡 光追 FSR 画质 劝退"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["N卡 同价位 显存小 后悔","N卡 12VHPWR 供电 踩坑"]}],"global_query":"显卡 A卡 N卡 后悔 代价 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["你主要玩什么类型游戏","电源和机箱是否够用","你更怕掉驱动还是溢价"]}
+{"decision_mode":"compare","core_entity":"显卡","options":[{"label":"A卡","expanded":"AMD Radeon 显卡","queries":["AMD Radeon 显卡 掉驱动 换回 N卡","AMD Radeon 显卡 光追 画质 后悔"]},{"label":"N卡","expanded":"英伟达 NVIDIA RTX 显卡","queries":["英伟达 NVIDIA RTX 显卡 显存不够 换回 A卡","英伟达 NVIDIA RTX 显卡 12VHPWR 供电 返厂"]}],"global_query":"显卡 A卡 N卡 后悔 吐槽 真实体验","exclude_noise":["矿卡","二手","捡漏"],"clarify_focus":["你主要玩什么类型游戏","你的电源和机箱能不能装下","你更怕掉驱动还是显存不够"]}
 
 输出结构（buy_or_not）：
-{"decision_mode":"buy_or_not","core_entity":"扫地机器人","queries":["扫地机器人 基站 清洗 后悔","扫地机器人 养猫 缠毛 劝退","扫地机器人 吃灰 真实体验"],"global_query":"扫地机器人 后悔 代价 真实体验","exclude_noise":["测评","广告"],"clarify_focus":["家里谁清理基站","能不能接上下水","是否愿意每天维护"]}`
+{"decision_mode":"buy_or_not","core_entity":"小米SU7","queries":["小米SU7 没私桩 充电 后悔","小米SU7 后排 空间 后悔","小米SU7 分期 月供 后悔"],"global_query":"小米SU7 后悔 吐槽 真实体验","exclude_noise":["测评","广告"],"clarify_focus":["你的充电条件","后排是否常坐人","这笔钱怎么出"]}`
 
 // planDecision performs the single lightweight planning call and always returns
 // a usable plan: LLM output is validated, otherwise a deterministic planner
@@ -77,7 +86,7 @@ func (s *Service) planDecision(ctx context.Context, decision *model.Decision, an
 		}
 		traceRecorder.recordPlanner(time.Since(started), plan, usedFallback, source, cacheHit)
 	}
-	key := cacheKey("engine:planner:v1:", strings.TrimSpace(decision.DecisionText), formatPlanAnswers(answers), purpose)
+	key := cacheKey("engine:planner:v2:", strings.TrimSpace(decision.DecisionText), formatPlanAnswers(answers), purpose)
 	if data, ok := s.cacheGet(ctx, key); ok {
 		var cached QueryPlan
 		if json.Unmarshal(data, &cached) == nil {
@@ -122,7 +131,7 @@ func buildPlannerUserPrompt(decision *model.Decision, answers []model.ClarifyAns
 	b.WriteString(truncateRunes(decision.DecisionText, 1200))
 	b.WriteString("</decision>\n\n【用户澄清回答】\n<answers>\n")
 	b.WriteString(formatAnswersForPrompt(decision, answers))
-	b.WriteString("\n</answers>\n\n请输出 planning JSON。")
+	b.WriteString("\n</answers>\n\n把每个回答翻译成具体的负面检索词（见规则 1），不要原样照抄；然后输出 planning JSON。")
 	return b.String()
 }
 
@@ -136,22 +145,23 @@ func formatPlanAnswers(answers []model.ClarifyAnswer) string {
 
 var compareSplitRE = regexp.MustCompile(`(?i)(?:还是|或者|or|vs\.?|对比|二选一)\s*`)
 
-// fallbackPlan is the no-LLM planner. It still detects the two decision modes
-// and expands common GPU shorthand, so a provider outage never collapses a
-// compare decision into "这个决定".
+// fallbackPlan is the no-LLM planner. It still detects the two decision modes,
+// expands common GPU shorthand, and turns the user's clarify answers into
+// precise negative query terms, so a provider outage never collapses the plan
+// into "这个决定" or drops the risks the user already named.
 func fallbackPlan(decisionText string, answers []model.ClarifyAnswer) QueryPlan {
 	text := strings.TrimSpace(decisionText)
 	core := fallbackCoreEntity(text)
 	options := detectOptions(text)
 	if len(options) >= 2 {
 		for index := range options {
-			options[index].Queries = optionQueries(options[index])
+			options[index].Queries = optionQueries(options[index], options[(index+1)%len(options)], answers, index)
 		}
 		return normalizePlan(QueryPlan{
 			Mode:         "compare",
 			CoreEntity:   core,
 			Options:      options,
-			GlobalQuery:  core + " 后悔 代价 真实体验",
+			GlobalQuery:  core + " 后悔 吐槽 真实体验",
 			ExcludeNoise: fallbackNoise(text),
 			ClarifyFocus: fallbackClarifyFocus(text, true),
 		}, text, answers)
@@ -159,8 +169,8 @@ func fallbackPlan(decisionText string, answers []model.ClarifyAnswer) QueryPlan 
 	return normalizePlan(QueryPlan{
 		Mode:         "buy_or_not",
 		CoreEntity:   core,
-		BuyQueries:   []string{core + " 后悔 劝退", core + " 踩坑 吐槽 崩溃", core + " 闲置 避雷 真实体验"},
-		GlobalQuery:  core + " 后悔 吐槽 避雷 真实体验",
+		BuyQueries:   buildBuyQueries(text, core, answerRiskFacets(answers)),
+		GlobalQuery:  core + " 后悔 吐槽 真实体验",
 		ExcludeNoise: fallbackNoise(text),
 		ClarifyFocus: fallbackClarifyFocus(text, false),
 	}, text, answers)
@@ -184,7 +194,7 @@ func detectOptions(text string) []PlanOption {
 		return nil
 	}
 	left := cleanOptionLabel(parts[0])
-	right := cleanOptionLabel(parts[1])
+	right := cleanOptionLabelRight(parts[1])
 	if left == "" || right == "" || left == right {
 		return nil
 	}
@@ -196,11 +206,24 @@ func detectOptions(text string) []PlanOption {
 }
 
 func cleanOptionLabel(s string) string {
+	// The left side ends with the first option: "我想买显卡，我买A卡" -> "我买A卡".
+	return cleanOptionToken(s, true)
+}
+
+func cleanOptionLabelRight(s string) string {
+	// The right side starts with the second option: "A卡，主要玩GTA6" -> "A卡".
+	return cleanOptionToken(s, false)
+}
+
+func cleanOptionToken(s string, keepLastClause bool) string {
 	s = strings.TrimSpace(s)
 	s = strings.Trim(s, "，。；：！？、,.!?;: ")
-	// Keep only the final clause: "我现在想买一块显卡打游戏，我买A卡" -> "我买A卡".
-	if idx := strings.LastIndexAny(s, "，,。；;"); idx >= 0 {
-		s = strings.TrimSpace(s[idx+1:])
+	if keepLastClause {
+		if idx := strings.LastIndexAny(s, "，,。；;"); idx >= 0 {
+			s = strings.TrimSpace(s[idx+1:])
+		}
+	} else if idx := strings.IndexAny(s, "，,。；;"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
 	}
 	// Drop the user's verb/context immediately before the option noun.
 	for _, verb := range []string{"购买", "买", "选", "换", "用"} {
@@ -233,15 +256,147 @@ func optionForLabel(label string) PlanOption {
 	}
 }
 
-func optionQueries(option PlanOption) []string {
+// optionQueries builds the deterministic 2-query compare plan for one option.
+// Every query is asymmetric: the first spells out the failure mechanism that
+// makes the buyer switch back to the other side ("换回"), the second searches a
+// different regret angle (answer-driven when the user answered).
+func optionQueries(option, other PlanOption, answers []model.ClarifyAnswer, index int) []string {
 	base := strings.TrimSpace(option.Expanded)
 	if base == "" {
 		base = option.Label
 	}
-	return []string{
-		base + " 后悔 踩坑",
-		base + " 缺点 真实体验 劝退",
+	otherLabel := strings.TrimSpace(other.Label)
+	if otherLabel == "" {
+		otherLabel = "另一边"
 	}
+	primary := optionFailureMechanism(option)
+	switchQuery := cleanPlanQuery(base + " " + primary + " 换回 " + otherLabel)
+	if switchQuery == "" {
+		switchQuery = cleanPlanQuery(base + " 后悔 换回 " + otherLabel)
+	}
+
+	secondary := optionSecondaryMechanism(option)
+	if facets := answerRiskFacets(answers); len(facets) > 0 {
+		secondary = facets[index%len(facets)]
+	}
+	secondQuery := cleanPlanQuery(base + " " + secondary + " 后悔")
+	if secondQuery == "" {
+		secondQuery = cleanPlanQuery(base + " 长期使用 吐槽")
+	}
+	return []string{switchQuery, secondQuery}
+}
+
+// optionFailureMechanism is the deterministic "why I switched back" risk for
+// the two dominant GPU options; other compare labels get a neutral regret axis.
+func optionFailureMechanism(option PlanOption) string {
+	lower := strings.ToLower(option.Label + " " + option.Expanded)
+	switch {
+	case containsAny(lower, []string{"a卡", "a 卡", "amd", "radeon"}):
+		return "掉驱动"
+	case containsAny(lower, []string{"n卡", "n 卡", "nvidia", "英伟达", "rtx"}):
+		return "显存不够"
+	default:
+		return "长期使用"
+	}
+}
+
+func optionSecondaryMechanism(option PlanOption) string {
+	lower := strings.ToLower(option.Label + " " + option.Expanded)
+	switch {
+	case containsAny(lower, []string{"a卡", "a 卡", "amd", "radeon"}):
+		return "光追 画质"
+	case containsAny(lower, []string{"n卡", "n 卡", "nvidia", "英伟达", "rtx"}):
+		return "供电 返厂"
+	default:
+		return "长期使用"
+	}
+}
+
+// buildBuyQueries is the deterministic answer-driven buy plan. It keeps 3
+// queries: one per risk the user already acknowledged, then category-aware
+// defaults for the remaining angles.
+func buildBuyQueries(decisionText, core string, facets []string) []string {
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	appendUnique := func(query string) {
+		query = cleanPlanQuery(query)
+		if query == "" || seen[query] || len(out) >= 3 {
+			return
+		}
+		seen[query] = true
+		out = append(out, query)
+	}
+	regretWords := []string{"后悔", "劝退", "吐槽"}
+	for index, facet := range facets {
+		appendUnique(core + " " + facet + " " + regretWords[index%len(regretWords)])
+	}
+	for _, query := range defaultBuyQueries(decisionText, core) {
+		appendUnique(query)
+	}
+	return out
+}
+
+// defaultBuyQueries is the no-answer fallback per decision type. Cars and other
+// large-ticket decisions lead with the hard constraints (charging/space/money),
+// small consumer purchases lead with idle/maintenance pain.
+func defaultBuyQueries(decisionText, core string) []string {
+	switch {
+	case plannerIsCarDecision(decisionText):
+		return []string{
+			core + " 充电 续航 后悔",
+			core + " 后排 空间 后悔",
+			core + " 分期 月供 后悔",
+		}
+	case plannerIsLargeTicketStudy(decisionText):
+		return []string{
+			core + " 学费 回报 后悔",
+			core + " 脱产 时间 后悔",
+			core + " 分期 压力 吐槽",
+		}
+	case classifyDecision(decisionText) == categoryHousing:
+		return []string{
+			core + " 月供 压力 后悔",
+			core + " 通勤 后悔 吐槽",
+			core + " 转手 折价 吐槽",
+		}
+	case classifyDecision(decisionText) == categoryPurchase:
+		return []string{
+			core + " 吃灰 闲置 后悔",
+			core + " 维护 清理 吐槽",
+			core + " 返厂 退货 后悔",
+		}
+	default:
+		return []string{
+			core + " 后悔 劝退",
+			core + " 长期 吐槽 后悔",
+			core + " 真实体验 后悔",
+		}
+	}
+}
+
+// plannerIsCarDecision detects a car (especially an EV) decision around model
+// names such as 小米SU7 that are not in the generic product dictionary.
+func plannerIsCarDecision(text string) bool {
+	lower := strings.ToLower(text)
+	return containsAny(lower, []string{
+		"汽车", "新能源车", "纯电", "增程", "插混", "suv", "轿车", "提车", "试驾",
+		"买车", "换车", "车贷", "油车", "新车", "充电桩", "私桩", "家充",
+		"小米su7", "su7", "model y", "model 3",
+		"比亚迪", "特斯拉", "蔚来", "小鹏", "理想l", "问界", "极氪", "领克",
+		"智界", "深蓝", "零跑", "哪吒", "汉ev", "海豹",
+	})
+}
+
+// plannerIsLargeTicketStudy separates expensive overseas/training/elective
+// decisions (must ask cash capacity) from ordinary 读研/考研 (must ask the
+// three-year bottom line).
+func plannerIsLargeTicketStudy(text string) bool {
+	lower := strings.ToLower(text)
+	if !containsAny(lower, []string{"留学", "海外", "mba", "emba", "培训", "报班", "课程", "择校", "进修", "游学", "硕士", "本科", "国际学校"}) {
+		return false
+	}
+	return containsAny(lower, []string{"万", "学费", "总花费", "预算", "贷款", "积蓄", "脱产", "出国"}) ||
+		containsAny(lower, []string{"留学", "海外", "mba", "emba", "国际学校", "择校"})
 }
 
 func fallbackNoise(text string) []string {
@@ -292,7 +447,7 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 		plan.CoreEntity = canonical
 	}
 	if plan.Mode == "compare" {
-		for _, option := range in.Options {
+		for index, option := range in.Options {
 			label := clampText(option.Label, 12)
 			expanded := clampText(option.Expanded, 30)
 			if label == "" || label == "其他" || label == "都行" {
@@ -301,9 +456,11 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 			if expanded == "" {
 				expanded = label
 			}
+			view := PlanOption{Label: label, Expanded: expanded}
+			other := otherPlanOption(in.Options, index)
 			queries := cleanPlanQueries(option.Queries, 2)
 			if len(queries) < 2 {
-				for _, fallbackQuery := range optionQueries(PlanOption{Label: label, Expanded: expanded}) {
+				for _, fallbackQuery := range optionQueries(view, other, answers, len(plan.Options)) {
 					if len(queries) == 2 {
 						break
 					}
@@ -320,6 +477,7 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 				}
 			}
 			queries = ensureOptionExpansion(queries, expanded)
+			queries = ensureAsymmetricQuery(queries, view, other)
 			plan.Options = append(plan.Options, PlanOption{Label: label, Expanded: expanded, Queries: queries})
 			if len(plan.Options) == 3 {
 				break
@@ -329,7 +487,7 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 			return fallbackPlan(decisionText, answers)
 		}
 		if plan.GlobalQuery == "" {
-			plan.GlobalQuery = plan.CoreEntity + " 后悔 吐槽 避雷 真实体验"
+			plan.GlobalQuery = plan.CoreEntity + " 后悔 吐槽 真实体验"
 		}
 		return plan
 	}
@@ -338,34 +496,206 @@ func normalizePlan(in QueryPlan, decisionText string, answers []model.ClarifyAns
 		plan.BuyQueries = cleanPlanQueries(in.Options[0].Queries, 3)
 	}
 	if len(plan.BuyQueries) == 0 {
-		plan.BuyQueries = []string{
-			plan.CoreEntity + " 后悔 劝退",
-			plan.CoreEntity + " 踩坑 真实体验",
-			plan.CoreEntity + " 长期使用 缺点",
-		}
+		plan.BuyQueries = defaultBuyQueries(decisionText, plan.CoreEntity)
 	}
-	// Make the fallback query reflect the user's first clarify answer. The LLM
-	// planner normally does this itself; a provider outage must not throw the
-	// answer away.
-	if facet := firstAnswerFacet(answers); facet != "" && !strings.Contains(plan.BuyQueries[0], facet) {
-		plan.BuyQueries[0] = cleanPlanQuery(plan.CoreEntity + " " + facet + " " + stripLeadingCore(plan.BuyQueries[0], plan.CoreEntity))
-	}
+	plan.BuyQueries = padBuyQueries(plan.BuyQueries, decisionText, plan.CoreEntity)
+	// The LLM planner normally translates answers itself; a provider outage or a
+	// lazy model must not throw the user's stated risks away.
+	plan.BuyQueries = applyAnswerRiskFacets(plan.BuyQueries, plan.CoreEntity, answers)
 	if plan.GlobalQuery == "" {
-		plan.GlobalQuery = plan.CoreEntity + " 后悔 吐槽 避雷 真实体验"
+		plan.GlobalQuery = plan.CoreEntity + " 后悔 吐槽 真实体验"
 	}
 	return plan
 }
 
-func firstAnswerFacet(answers []model.ClarifyAnswer) string {
-	for _, answer := range answers {
-		for _, raw := range []string{answer.Extra, answer.Chip} {
-			value := cleanFacet(raw)
-			if value != "" {
-				return value
-			}
+// otherPlanOption returns the next valid compare side, used for the "换回"
+// asymmetry query. Empty when the plan has no second usable option.
+func otherPlanOption(options []PlanOption, index int) PlanOption {
+	if len(options) < 2 {
+		return PlanOption{}
+	}
+	for offset := 1; offset < len(options); offset++ {
+		candidate := options[(index+offset)%len(options)]
+		label := clampText(candidate.Label, 12)
+		if label == "" || label == "其他" || label == "都行" {
+			continue
+		}
+		expanded := clampText(candidate.Expanded, 30)
+		if expanded == "" {
+			expanded = label
+		}
+		return PlanOption{Label: label, Expanded: expanded}
+	}
+	return PlanOption{}
+}
+
+func padBuyQueries(queries []string, decisionText, core string) []string {
+	out := append([]string(nil), queries...)
+	if len(out) >= 3 {
+		return out[:3]
+	}
+	seen := make(map[string]bool, len(out))
+	for _, query := range out {
+		seen[query] = true
+	}
+	for _, candidate := range defaultBuyQueries(decisionText, core) {
+		query := cleanPlanQuery(candidate)
+		if query == "" || seen[query] {
+			continue
+		}
+		seen[query] = true
+		out = append(out, query)
+		if len(out) == 3 {
+			break
 		}
 	}
-	return ""
+	return out
+}
+
+// applyAnswerRiskFacets rewrites up to one buy query per clarified risk so the
+// plan always carries the precise negative term the answer implies.
+func applyAnswerRiskFacets(queries []string, core string, answers []model.ClarifyAnswer) []string {
+	facets := answerRiskFacets(answers)
+	if len(facets) == 0 {
+		return queries
+	}
+	out := append([]string(nil), queries...)
+	for index, facet := range facets {
+		token := strings.Fields(facet)[0]
+		if anyQueryContains(out, token) {
+			continue
+		}
+		if len(out) == 0 {
+			if query := cleanPlanQuery(core + " " + facet + " 后悔"); query != "" {
+				out = append(out, query)
+			}
+			continue
+		}
+		target := index
+		if target >= len(out) {
+			target = len(out) - 1
+		}
+		replaced := cleanPlanQuery(core + " " + facet + " " + stripLeadingCore(out[target], core))
+		if replaced == "" || !strings.Contains(replaced, token) {
+			replaced = cleanPlanQuery(core + " " + facet + " 后悔")
+		}
+		if replaced != "" {
+			out[target] = replaced
+		}
+	}
+	return out
+}
+
+func anyQueryContains(queries []string, token string) bool {
+	if strings.TrimSpace(token) == "" {
+		return false
+	}
+	for _, query := range queries {
+		if strings.Contains(query, token) {
+			return true
+		}
+	}
+	return false
+}
+
+// answerRiskFacets translates the user's clarify answers into short negative
+// search terms. It deliberately skips answers that describe a satisfied
+// condition ("全款轻松", "有私桩"), because they are not risks to search.
+func answerRiskFacets(answers []model.ClarifyAnswer) []string {
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	for _, answer := range answers {
+		raw := strings.TrimSpace(answer.Extra)
+		if raw == "" {
+			raw = strings.TrimSpace(answer.Chip)
+		}
+		facet := riskFacetForAnswer(raw)
+		if facet == "" || seen[facet] {
+			continue
+		}
+		seen[facet] = true
+		out = append(out, facet)
+		if len(out) == 3 {
+			break
+		}
+	}
+	return out
+}
+
+var satisfiedAnswerWords = []string{
+	"全款轻松", "全款", "不影响生活", "完全够", "够用", "有私桩", "有私人充电桩",
+	"有充电桩", "私人充电桩", "家充", "固定车位", "确定定居", "已经达标", "可以脱产",
+	"完全能接受", "每天都用", "每周几次", "不需要分期", "没有压力", "轻松拿下",
+	"不常坐人", "基本自己开", "不常开",
+}
+
+type answerRiskRule struct {
+	facet string
+	words []string
+}
+
+// answerRiskRules is ordered: the first matching risk wins. It is heuristic
+// world knowledge, not a user profile; it only chooses which regret term to
+// search, never asserts a fact about the user.
+var answerRiskRules = []answerRiskRule{
+	{"没私桩 充电", []string{"没有私桩", "没私桩", "无私人充电桩", "不能装桩", "装不了充电桩", "小区不能装", "没有固定车位", "无固定车位", "公共充电", "只能公共充电", "公司充电", "单位充电"}},
+	{"分期 月供", []string{"需要分期", "分期", "贷款", "月供", "大部分积蓄", "动用大部分积蓄", "掏空积蓄", "首付借", "借钱", "压力大", "吃力"}},
+	{"后排 空间", []string{"后排", "空间", "一家五口", "一家四口", "坐满", "常坐人", "接送孩子", "有孩子", "带娃", "老人"}},
+	{"续航 长途", []string{"续航", "长途", "高速", "跨城", "回老家", "自驾"}},
+	{"通勤 频率", []string{"通勤", "每天开", "上下班"}},
+	{"吃灰 闲置", []string{"吃灰", "闲置", "偶尔用", "很少用", "用得少", "大概率吃灰", "不用"}},
+	{"维护 清理", []string{"维护", "清理", "保养", "耗材", "清洗", "洗基站", "缠毛", "掉毛", "长毛", "宠物", "猫", "狗"}},
+	{"上下水 水箱", []string{"上下水", "接上下水", "水箱", "接水", "换水"}},
+	{"门槛 地毯", []string{"门槛", "地毯", "台阶", "爬坡"}},
+	{"游戏 光追", []string{"游戏", "光追", "3a", "gta", "渲染", "帧数", "画质"}},
+	{"显存 训练", []string{"显存", "训练", "模型", "炼丹"}},
+	{"电源 供电", []string{"电源", "功率", "供电", "机箱", "瓦"}},
+	{"驱动 折腾", []string{"驱动", "cuda", "rocm", "兼容", "黑屏", "闪退"}},
+	{"租房 搬家", []string{"租房", "搬家", "不能打孔", "不能安装"}},
+	{"发售 跳票", []string{"未发售", "预售", "预购", "跳票", "发售", "前作"}},
+	{"预算 超支", []string{"超支", "太贵", "价格", "预算"}},
+}
+
+func riskFacetForAnswer(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	lower := strings.ToLower(raw)
+	if isSatisfiedAnswer(lower) {
+		return ""
+	}
+	for _, rule := range answerRiskRules {
+		if containsAny(lower, rule.words) {
+			return rule.facet
+		}
+	}
+	return cleanFacet(raw)
+}
+
+// isSatisfiedAnswer recognizes answers that describe a satisfied condition. A
+// positive phrase inside a negation ("没有私桩") is not satisfaction, so the
+// short window before the phrase is checked for a negation.
+func isSatisfiedAnswer(lower string) bool {
+	for _, phrase := range satisfiedAnswerWords {
+		index := strings.Index(lower, phrase)
+		if index < 0 {
+			continue
+		}
+		if index > 0 && beforeHasNegation(lower[:index]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func beforeHasNegation(s string) bool {
+	runes := []rune(s)
+	if len(runes) > 4 {
+		runes = runes[len(runes)-4:]
+	}
+	return strings.ContainsAny(string(runes), "没无不必非缺")
 }
 
 func stripLeadingCore(query, core string) string {
@@ -404,6 +734,45 @@ func ensureOptionExpansion(queries []string, expanded string) []string {
 	return out
 }
 
+// ensureAsymmetricQuery guarantees every compare option carries at least one
+// "换回另一边" query. The LLM normally writes it itself; this keeps the
+// asymmetric A-vs-B contract when it does not.
+func ensureAsymmetricQuery(queries []string, option, other PlanOption) []string {
+	otherLabel := strings.TrimSpace(other.Label)
+	if otherLabel == "" {
+		return queries
+	}
+	for _, query := range queries {
+		if strings.Contains(query, "换回") && optionMentionedIn(query, other) {
+			return queries
+		}
+	}
+	out := append([]string(nil), queries...)
+	for index := range out {
+		candidate := cleanPlanQuery(out[index] + " 换回 " + otherLabel)
+		if candidate == "" || !strings.Contains(candidate, "换回") {
+			continue
+		}
+		if strings.Contains(strings.ToLower(candidate), strings.ToLower(otherLabel)) || optionMentionedIn(candidate, other) {
+			out[index] = candidate
+			return out
+		}
+	}
+	base := strings.TrimSpace(option.Expanded)
+	if base == "" {
+		base = option.Label
+	}
+	candidate := cleanPlanQuery(base + " 后悔 换回 " + otherLabel)
+	if candidate == "" {
+		return queries
+	}
+	if len(out) == 0 {
+		return []string{candidate}
+	}
+	out[0] = candidate
+	return out
+}
+
 func cleanPlanQueries(in []string, limit int) []string {
 	out := make([]string, 0, limit)
 	seen := map[string]bool{}
@@ -421,8 +790,34 @@ func cleanPlanQueries(in []string, limit int) []string {
 	return out
 }
 
+// plannerPoisonTerms are shopping-guide/avoid-list words that turn a reverse
+// search into a "how to buy" feed. They are replaced with a regret term instead
+// of being deleted so the query keeps a negative angle.
+var plannerPoisonReplacements = []struct {
+	old string
+	new string
+}{
+	{"避坑", "后悔"},
+	{"踩坑", "吐槽"},
+	{"攻略", "吐槽"},
+	{"实录", "吐槽"},
+}
+
+// plannerTimingBiasTerms bias retrieval toward buying the newest model and must
+// never enter a plan query.
+var plannerTimingBiasTerms = []string{
+	"最新款", "最新型号", "等新款", "等不等新款", "什么时候买", "什么时候入手",
+	"何时买", "何时入手", "买哪款", "买哪款配置", "哪款配置",
+}
+
 func cleanPlanQuery(raw string) string {
 	query := sanitizeQueryCore(raw)
+	for _, replacement := range plannerPoisonReplacements {
+		query = strings.ReplaceAll(query, replacement.old, replacement.new)
+	}
+	for _, term := range plannerTimingBiasTerms {
+		query = strings.ReplaceAll(query, term, " ")
+	}
 	query = strings.Join(strings.Fields(query), " ")
 	query = strings.ReplaceAll(query, "知乎", " ")
 	query = strings.Join(strings.Fields(query), " ")
@@ -519,21 +914,7 @@ func (p QueryPlan) primaryQuery() string {
 	if core == "" {
 		core = "这个决定"
 	}
-	return core + " 后悔 劝退 踩坑"
-}
-
-// preprobeQuery is deliberately a little broader than the first search query:
-// Clarify runs before answers exist, so the pre-probe needs all three regret
-// angles in one compact query.
-func (p QueryPlan) preprobeQuery() string {
-	if p.isCompare() && len(p.Options) > 0 && len(p.Options[0].Queries) > 0 {
-		return p.Options[0].Queries[0]
-	}
-	core := p.CoreEntity
-	if core == "" {
-		core = "这个决定"
-	}
-	return core + " 后悔 劝退 踩坑"
+	return core + " 后悔 劝退 吐槽"
 }
 
 func (p QueryPlan) optionLabels() []string {
